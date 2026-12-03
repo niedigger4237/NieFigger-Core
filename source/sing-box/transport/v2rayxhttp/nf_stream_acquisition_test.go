@@ -158,8 +158,8 @@ func TestNFPatch0014aDialFailureReleasesResources(t *testing.T) {
 			mainLease, downLease := &XmuxClient{}, &XmuxClient{}
 			c := &Client{
 				options: &option.V2RayXHTTPOptions{Mode: tc.mode},
-				getHTTPClient: func() (DialerClient, *XmuxClient) { return main, mainLease },
-				getHTTPClient2: func() (DialerClient, *XmuxClient) { return down, downLease },
+				getHTTPClient: func() (DialerClient, *XmuxClient) { mainLease.AddOpenUsage(1); return main, mainLease },
+				getHTTPClient2: func() (DialerClient, *XmuxClient) { downLease.AddOpenUsage(1); return down, downLease },
 			}
 			if tc.mode != "stream-one" {
 				c.xmuxManager2 = &XmuxManager{}

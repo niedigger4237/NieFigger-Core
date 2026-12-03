@@ -71,7 +71,7 @@ func NewClient(ctx context.Context, logger log.ContextLogger, dialer N.Dialer, s
 		return createHTTPClient(ctx, dest, dialer, &options.V2RayXHTTPBaseOptions, tlsConfig)
 	})
 	getHTTPClient := func() (DialerClient, *XmuxClient) {
-		xmuxClient := xmuxManager.GetXmuxClient(ctx)
+		xmuxClient := xmuxManager.AcquireXmuxClient(ctx)
 		return xmuxClient.XmuxConn.(DialerClient), xmuxClient
 	}
 	baseRequestURL2 := baseRequestURL
@@ -110,7 +110,7 @@ func NewClient(ctx context.Context, logger log.ContextLogger, dialer N.Dialer, s
 			return createHTTPClient(ctx, dest2, dialer2, &options2.V2RayXHTTPBaseOptions, tlsConfig2)
 		})
 		getHTTPClient2 = func() (DialerClient, *XmuxClient) {
-			xmuxClient2 := xmuxManager2.GetXmuxClient(ctx)
+			xmuxClient2 := xmuxManager2.AcquireXmuxClient(ctx)
 			return xmuxClient2.XmuxConn.(DialerClient), xmuxClient2
 		}
 	}
@@ -140,12 +140,8 @@ func (c *Client) DialContext(ctx context.Context) (net.Conn, error) {
 	if c.xmuxManager2 != nil {
 		httpClient2, xmuxClient2 = c.getHTTPClient2()
 	}
-	if xmuxClient != nil {
-		xmuxClient.AddOpenUsage(1)
-	}
-	if xmuxClient2 != nil && xmuxClient2 != xmuxClient {
-		xmuxClient2.AddOpenUsage(1)
-	}
+	// The manager already reserved each selected client. Shared download
+	// uses the same reservation; a separate manager owns its own.
 	var closed atomic.Int32
 	reader, writer := io.Pipe()
 	conn := splitConn{
@@ -231,11 +227,21 @@ func (c *Client) DialContext(ctx context.Context) (net.Conn, error) {
 		previousClose()
 	}
 	download := conn.reader
+	// Keep the worker's current upload client alive independently of the
+	// connection reservation, which may be released concurrently on Close.
+	if xmuxClient != nil {
+		xmuxClient.AddOpenUsage(1)
+	}
 	go func() {
 		var seq int64
 		var lastWrite time.Time
 		dynamicHTTPClient := httpClient
 		dynamicXmuxClient := xmuxClient
+		defer func() {
+			if dynamicXmuxClient != nil {
+				dynamicXmuxClient.AddOpenUsage(-1)
+			}
+		}()
 		for uploadCtx.Err() == nil {
 			// by offloading the uploads into a buffered pipe, multiple conn.Write
 			// calls get automatically batched together into larger POST requests.
@@ -271,9 +277,24 @@ func (c *Client) DialContext(ctx context.Context) (net.Conn, error) {
 				lastWrite = time.Now()
 				if dynamicXmuxClient != nil && (dynamicXmuxClient.LeftRequests.Add(-1) <= 0 ||
 					(dynamicXmuxClient.UnreusableAt != time.Time{} && lastWrite.After(dynamicXmuxClient.UnreusableAt))) {
+					old := dynamicXmuxClient
 					dynamicHTTPClient, dynamicXmuxClient = c.getHTTPClient()
+					old.AddOpenUsage(-1)
 				}
-				go func(hClient DialerClient) {
+				if uploadCtx.Err() != nil {
+					buf.ReleaseMulti(chunk)
+					break
+				}
+				// The worker holds a reservation while adding this request
+				// reservation. Rotation or stream close cannot retire an
+				// in-flight POST before its own release.
+				if dynamicXmuxClient != nil {
+					dynamicXmuxClient.AddOpenUsage(1)
+				}
+				go func(hClient DialerClient, lease *XmuxClient) {
+					if lease != nil {
+						defer lease.AddOpenUsage(-1)
+					}
 					err := hClient.PostPacket(
 						requestCtx,
 						requestURL.String(),
@@ -287,7 +308,7 @@ func (c *Client) DialContext(ctx context.Context) (net.Conn, error) {
 						uploadPipeReader.Interrupt()
 						_ = download.Close()
 					}
-				}(dynamicHTTPClient)
+				}(dynamicHTTPClient, dynamicXmuxClient)
 				if _, ok := dynamicHTTPClient.(*DefaultDialerClient); ok {
 					select {
 					case <-wroteRequest.Wait():

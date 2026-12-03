@@ -86,10 +86,12 @@ func TestNFPatch0014PoolSelection(t *testing.T) {
 				options: &option.V2RayXHTTPOptions{Mode: tc.mode},
 				getHTTPClient: func() (DialerClient, *XmuxClient) {
 					mainCalls++
+					mainLease.AddOpenUsage(1)
 					return main, mainLease
 				},
 				getHTTPClient2: func() (DialerClient, *XmuxClient) {
 					downCalls++
+					downLease.AddOpenUsage(1)
 					return down, downLease
 				},
 			}

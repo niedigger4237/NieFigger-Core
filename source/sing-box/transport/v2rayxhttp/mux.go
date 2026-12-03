@@ -102,6 +102,20 @@ func (m *XmuxManager) newXmuxClient() *XmuxClient {
 func (m *XmuxManager) GetXmuxClient(ctx context.Context) *XmuxClient {
 	m.mtx.Lock()
 	defer m.mtx.Unlock()
+	return m.getXmuxClientLocked()
+}
+
+// Acquire reserves usage under the same lock as selection and retirement.
+// Every successful acquisition must be paired with one AddOpenUsage(-1).
+func (m *XmuxManager) AcquireXmuxClient(ctx context.Context) *XmuxClient {
+	m.mtx.Lock()
+	defer m.mtx.Unlock()
+	client := m.getXmuxClientLocked()
+	client.AddOpenUsage(1)
+	return client
+}
+
+func (m *XmuxManager) getXmuxClientLocked() *XmuxClient {
 	var evicted []*XmuxClient
 	for i := 0; i < len(m.xmuxClients); {
 		xmuxClient := m.xmuxClients[i]
