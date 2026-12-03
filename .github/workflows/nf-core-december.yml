@@ -64,3 +64,6 @@ jobs:
       - name: Targeted NF-Core 0019 ROOT dial handover regression with race detector
         working-directory: source/sing-box
         run: go test -race -count=1 -tags 'with_gvisor,with_quic,with_dhcp,with_wireguard,with_utls,with_clash_api,badlinkname,tfogo_checklinkname0' -run '^TestNFPatch0019' -v ./common/dialer
+      - name: Targeted NF-Core 0020 ROOT WireGuard rebind regression with race detector
+        working-directory: source/sing-box
+        run: go test -race -count=1 -tags 'with_gvisor,with_quic,with_dhcp,with_wireguard,with_utls,with_clash_api,badlinkname,tfogo_checklinkname0' -run '^TestNFPatch0020' -v ./protocol/wireguard ./transport/wireguard

@@ -334,10 +334,48 @@ func (e *Endpoint) Lookup(address netip.Addr) *device.Peer {
 }
 
 func (e *Endpoint) BindUpdate() error {
+	e.stateAccess.Lock()
+	defer e.stateAccess.Unlock()
 	if e.device == nil {
 		return nil
 	}
 	return e.device.BindUpdate()
+}
+
+// Restart only the WireGuard device, retaining the sing-box endpoint and TUN stack.
+// Down stops peers and clears keypairs/handshake state; Up opens the new sockets.
+func (e *Endpoint) RestartAfterInterfaceChange() error {
+	e.stateAccess.Lock()
+	defer e.stateAccess.Unlock()
+	if e.device == nil {
+		return net.ErrClosed
+	}
+	if e.pause != nil && e.pause.IsNetworkPaused() {
+		return tun.ErrNoRoute
+	}
+	if err := e.device.Down(); err != nil {
+		// Down has transitioned the device even on a close error. Attempt Up below.
+		e.options.Logger.Warn(E.Cause(err, "ROOT WireGuard down"))
+	}
+	if err := e.options.Context.Err(); err != nil {
+		return err
+	}
+	if e.pause != nil && e.pause.IsNetworkPaused() {
+		return tun.ErrNoRoute // NetworkWake will bring the device back up.
+	}
+	if err := e.device.Up(); err != nil {
+		return err
+	}
+	// Request a fresh handshake even with persistent_keepalive disabled.
+	for _, configured := range e.peers {
+		var key device.NoisePublicKey
+		if key.FromHex(configured.publicKeyHex) == nil {
+			if peer := e.device.LookupPeer(key); peer != nil {
+				peer.SendKeepalive()
+			}
+		}
+	}
+	return nil
 }
 
 func (e *Endpoint) onPauseUpdated(event int) {

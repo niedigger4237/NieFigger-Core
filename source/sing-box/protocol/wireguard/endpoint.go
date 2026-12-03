@@ -47,6 +47,9 @@ type Endpoint struct {
 	endpoint       *wireguard.Endpoint
 	bindAccess     sync.Mutex
 	started        atomic.Bool
+	nfRootRebind   bool
+	nfRootNetwork  nfRootBindNetwork
+	nfRootDirty    bool
 }
 
 func NewEndpoint(ctx context.Context, router adapter.Router, logger log.ContextLogger, tag string, options option.WireGuardEndpointOptions) (adapter.Endpoint, error) {
@@ -109,6 +112,11 @@ func NewEndpoint(ctx context.Context, router adapter.Router, logger log.ContextL
 		}
 	}
 	networkManager := service.FromContext[adapter.NetworkManager](ctx)
+	// Only direct Android CLI endpoints with automatic interface selection.
+	ep.nfRootRebind = C.IsAndroid && service.FromContext[adapter.PlatformInterface](ctx) == nil &&
+		networkManager.AutoDetectInterface() && networkManager.DefaultOptions().BindInterface == "" &&
+		options.Detour == "" && options.BindInterface == "" && options.NetNs == "" &&
+		options.Inet4BindAddress == nil && options.Inet6BindAddress == nil
 	wgEndpoint, err := wireguard.NewEndpoint(wireguard.EndpointOptions{
 		Context:         ctx,
 		Logger:          logger,
@@ -172,6 +180,9 @@ func (w *Endpoint) Start(stage adapter.StartStage, scope *adapter.Scope) error {
 	case adapter.StartStateInitialize:
 		scope.Add(w.endpoint.Close)
 	case adapter.StartStateStart:
+		if w.nfRootRebind {
+			w.nfRootNetwork = w.nfCurrentBindNetwork()
+		}
 		return w.endpoint.Start(false)
 	case adapter.StartStatePostStart:
 		err := w.endpoint.Start(true)
@@ -206,10 +217,47 @@ func (w *Endpoint) updateBind(ctx context.Context) {
 	if ctx.Err() != nil || !w.started.Load() {
 		return
 	}
-	err := w.endpoint.BindUpdate()
-	if err != nil {
-		w.logger.Error(E.Cause(err, "update bind"))
+	if !w.nfRootRebind {
+		if err := w.endpoint.BindUpdate(); err != nil {
+			w.logger.Error(E.Cause(err, "update bind"))
+		}
+		return
 	}
+	network := w.nfCurrentBindNetwork()
+	if !nfRootBindNeedsReset(w.nfRootNetwork, network, w.nfRootDirty) {
+		return
+	}
+	start := time.Now()
+	w.nfRootDirty = true
+	w.logger.Info("ROOT WireGuard restart: ", w.nfRootNetwork.name, " -> ", network.name)
+	attempts, err := nfRetryRootBind(ctx, func() error {
+		if w.nfCurrentBindNetwork() != network {
+			return context.Canceled
+		}
+		return w.endpoint.RestartAfterInterfaceChange()
+	}, nfRootBindWait)
+	if ctx.Err() != nil || !w.started.Load() {
+		return
+	}
+	if err != nil {
+		w.logger.Error(E.Cause(err, "ROOT WireGuard restart failed after ", attempts, " attempts"))
+		return
+	}
+	w.nfRootNetwork = network
+	w.nfRootDirty = false
+	w.logger.Info("ROOT WireGuard restart: device restarted; handshake requested; attempts=", attempts, " elapsed=", time.Since(start))
+}
+
+func (w *Endpoint) nfCurrentBindNetwork() nfRootBindNetwork {
+	manager := service.FromContext[adapter.NetworkManager](w.ctx)
+	if manager == nil || manager.InterfaceMonitor() == nil {
+		return nfRootBindNetwork{}
+	}
+	iif := manager.InterfaceMonitor().DefaultInterface()
+	if iif == nil {
+		return nfRootBindNetwork{}
+	}
+	return nfRootBindNetwork{name: iif.Name, index: iif.Index}
 }
 
 func (w *Endpoint) PreMatchFlow(network string, destination netip.Addr) adapter.PreMatchAction {
