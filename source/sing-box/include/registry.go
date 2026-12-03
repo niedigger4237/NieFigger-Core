@@ -184,6 +184,7 @@ func DNSTransportRegistry() *dns.TransportRegistry {
 	transport.RegisterSDNS(registry)
 	hosts.RegisterTransport(registry)
 	local.RegisterTransport(registry)
+	registerNieFiggerAndroidDNS(registry)
 	mdns.RegisterTransport(registry)
 	fakeip.RegisterTransport(registry)
 	fallback.RegisterTransport(registry)

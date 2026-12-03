@@ -58,6 +58,32 @@ func (t *Transport) serverSetFor(systemConfig *systemconfig.Config) (*localServe
 }
 
 func (t *Transport) exchangeAsync(ctx context.Context, message *mDNS.Msg, systemConfig *systemconfig.Config, domain string, callback func(response *mDNS.Msg, err error)) {
+	if systemconfig.IsManagedSource(t.ctx) {
+		systemConfig = t.configSource.Configuration()
+		if len(systemConfig.Servers) == 0 {
+			go func() {
+				config := systemconfig.WaitManagedConfiguration(ctx)
+				if err := ctx.Err(); err != nil {
+					callback(nil, err)
+					return
+				}
+				t.exchangeWithConfiguration(ctx, message, config, domain, callback)
+			}()
+			return
+		}
+	}
+	t.exchangeWithConfiguration(ctx, message, systemConfig, domain, callback)
+}
+
+func (t *Transport) exchangeWithConfiguration(ctx context.Context, message *mDNS.Msg, systemConfig *systemconfig.Config, domain string, callback func(response *mDNS.Msg, err error)) {
+	if err := ctx.Err(); err != nil {
+		callback(nil, err)
+		return
+	}
+	if len(systemConfig.Servers) == 0 {
+		callback(nil, E.New("system DNS unavailable: no eligible network DNS or Android Private DNS active"))
+		return
+	}
 	serverSet, err := t.serverSetFor(systemConfig)
 	if err != nil {
 		callback(nil, err)

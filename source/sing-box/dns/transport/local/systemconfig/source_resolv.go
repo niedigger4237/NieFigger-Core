@@ -33,6 +33,7 @@ type Source struct {
 	updateAccess sync.Mutex
 	lastChecked  time.Time
 	current      atomic.Pointer[resolvConfig]
+	managed bool
 }
 
 type resolvConfig struct {
@@ -41,13 +42,16 @@ type resolvConfig struct {
 	noReload bool
 }
 
-func NewSource(_ context.Context) *Source {
-	source := &Source{lastChecked: time.Now()}
-	source.current.Store(readResolvConfig(resolvConfPath))
+func NewSource(ctx context.Context) *Source {
+	source := &Source{lastChecked: time.Now(), managed: isManagedSource(ctx)}
+	if !source.managed {
+		source.current.Store(readResolvConfig(resolvConfPath))
+	}
 	return source
 }
 
 func (s *Source) Configuration() *Config {
+	if s.managed { return managedConfiguration() }
 	s.tryUpdate()
 	return s.current.Load().config
 }

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/sagernet/sing-box"
+	"github.com/sagernet/sing-box/common/androidcli/manageddns"
 	C "github.com/sagernet/sing-box/constant"
 	"github.com/sagernet/sing-box/log"
 	"github.com/sagernet/sing-box/option"
@@ -188,8 +189,17 @@ func run() error {
 	signal.Notify(osSignals, os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 	defer signal.Stop(osSignals)
 	for {
+		managed := false
+		if options.DNS != nil {
+			for _, server := range options.DNS.Servers {
+				if server.Type == "nf-android-system" { managed = true; break }
+			}
+		}
+		stopDNS, dnsErr := manageddns.Start(".", managed)
+		if dnsErr != nil { return dnsErr }
 		instance, cancel, createErr := create(options)
 		if createErr != nil {
+			stopDNS()
 			return createErr
 		}
 		runtimeDebug.FreeOSMemory()
@@ -208,6 +218,8 @@ func run() error {
 			go closeMonitor(closeCtx)
 			err = instance.Close()
 			closed()
+			stopDNS()
+			if manageddns.ExitCode() != 0 { return E.New("managed system DNS observer failed") }
 			if osSignal != syscall.SIGHUP {
 				if err != nil {
 					log.Error(E.Cause(err, "sing-box did not closed properly"))
