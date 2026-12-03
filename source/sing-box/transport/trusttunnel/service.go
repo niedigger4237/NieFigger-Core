@@ -62,24 +62,6 @@ func (s *Service) UpdateUsers(users map[string]string) {
 	}
 }
 
-func (s *Service) trackConn(username string, conn io.Closer) {
-	s.mu.Lock()
-	s.conns[username] = append(s.conns[username], conn)
-	s.mu.Unlock()
-}
-
-func (s *Service) untrackConn(username string, conn io.Closer) {
-	s.mu.Lock()
-	conns := s.conns[username]
-	for i, c := range conns {
-		if c == conn {
-			s.conns[username] = append(conns[:i], conns[i+1:]...)
-			break
-		}
-	}
-	s.mu.Unlock()
-}
-
 func (s *Service) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 	authorization := request.Header.Get("Proxy-Authorization")
 	username, loaded := s.verify(authorization)
@@ -167,6 +149,31 @@ func (s *Service) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 	}
 }
 
+func (s *Service) trackConn(username string, conn io.Closer) {
+	s.mu.Lock()
+	s.conns[username] = append(s.conns[username], conn)
+	s.mu.Unlock()
+}
+
+func (s *Service) untrackConn(username string, conn io.Closer) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	connections := s.conns[username]
+	for index, connection := range connections {
+		if connection != conn {
+			continue
+		}
+		remaining := append(connections[:index], connections[index+1:]...)
+		connections[len(remaining)] = nil
+		if len(remaining) == 0 {
+			delete(s.conns, username)
+		} else {
+			s.conns[username] = remaining
+		}
+		return
+	}
+}
+
 func (s *Service) verify(authorization string) (username string, loaded bool) {
 	username, password, loaded := parseBasicAuth(authorization)
 	if !loaded {
@@ -215,4 +222,8 @@ func (w *h2ConnWrapper) CloseWrapper() {
 	w.access.Lock()
 	defer w.access.Unlock()
 	w.closed = true
+}
+
+func (w *h2ConnWrapper) NeedAdditionalReadDeadline() bool {
+	return true
 }

@@ -79,7 +79,6 @@ type DialerOptionsWrapper interface {
 
 type DialerOptions struct {
 	Detour string `json:"detour,omitempty" reference:"outbound"`
-	NFChainCounter string `json:"nf_chain_counter,omitempty"`
 	AbstractDialerOptions
 }
 
@@ -183,7 +182,7 @@ type ServerOptionsWrapper interface {
 
 type ServerOptions struct {
 	Server     string `json:"server"`
-	ServerPort uint16 `json:"server_port"`
+	ServerPort uint16 `json:"server_port,omitempty"`
 }
 
 func (o ServerOptions) Build() M.Socksaddr {

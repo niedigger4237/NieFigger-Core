@@ -12,6 +12,7 @@ import (
 
 	"github.com/sagernet/sing-box/adapter"
 	"github.com/sagernet/sing-box/common/compatible"
+	"github.com/sagernet/sing-box/common/interrupt"
 	C "github.com/sagernet/sing-box/constant"
 	"github.com/sagernet/sing/common"
 	E "github.com/sagernet/sing/common/exceptions"
@@ -287,17 +288,7 @@ func (c *Client) beginExchange(ctx context.Context, transport adapter.DNSTranspo
 				return it.Option() == dns.EDNS0SUBNET
 			}))
 	message = c.prepareExchangeMessage(message, options)
-	managedCache := transport.Type() == "nf-android-system"
-	if managedCache {
-		options.DisableOptimisticCache = true
-	}
 	disableCache := !isSimpleRequest || c.disableCache || options.DisableCache
-	if managedCache {
-		ready, ok := transport.(interface{ ManagedCacheReady() bool })
-		// RDRC is not environment-scoped; never share it for managed DNS.
-		// Persistent and non-expiring caches are deliberately excluded.
-		disableCache = disableCache || c.dnsCache != nil || c.disableExpire || responseChecker != nil || !ok || !ready.ManagedCacheReady()
-	}
 	ctx = contextWithTransportStack(ctx, append(transportStack, transport.Tag()))
 	operation := &exchangeOperation{
 		message:         message,
@@ -320,19 +311,22 @@ func (c *Client) beginExchange(ctx context.Context, transport adapter.DNSTranspo
 		}
 		for {
 			response, ttl, isStale := c.loadResponse(cacheKey)
-			if response != nil && (!managedCache || c.environmentHash(transport) == cacheKey.environment) {
-				if isStale && !options.DisableOptimisticCache {
-					c.backgroundRefreshDNS(transport, cacheKey, message.Copy(), options, responseChecker)
-					logOptimisticResponse(c.logger, ctx, response)
-					response.Id = message.Id
-					operation.release()
-					return nil, response, exchangeDone, nil
-				} else if !isStale {
-					logCachedResponse(c.logger, ctx, response, ttl)
-					response.Id = message.Id
-					operation.release()
-					return nil, response, exchangeDone, nil
+			if response != nil && (!isStale || !options.DisableOptimisticCache) {
+				operation.release()
+				if isStale {
+					c.backgroundRefreshDNS(transport, cacheKey, message.Copy(), options)
 				}
+				if responseChecker != nil && !responseChecker(response) {
+					logRejectedResponse(c.logger, ctx, response)
+					return nil, nil, exchangeDone, ErrResponseRejectedCached
+				}
+				if isStale {
+					logOptimisticResponse(c.logger, ctx, response)
+				} else {
+					logCachedResponse(c.logger, ctx, response, ttl)
+				}
+				response.Id = message.Id
+				return nil, response, exchangeDone, nil
 			}
 			if !loaded {
 				break
@@ -355,7 +349,7 @@ func (c *Client) beginExchange(ctx context.Context, transport adapter.DNSTranspo
 		}
 	}
 
-	operation.ctx = adapter.ContextWithDNSTransportTag(ctx, transport.Tag())
+	operation.ctx = adapter.ContextWithDNSTransportTag(interrupt.ContextWithIsExternalConnection(ctx, false), transport.Tag())
 	if !disableCache && responseChecker != nil && c.rdrc != nil {
 		rejected := c.rdrc.LoadRDRC(transport.Tag(), question.Name, question.Qtype)
 		if rejected {
@@ -557,8 +551,7 @@ func (c *Client) lookupToExchange(ctx context.Context, transport adapter.DNSTran
 		},
 		Question: []dns.Question{question},
 	}
-	// Managed DNS always goes through the environment-checked Exchange path.
-	disableCache := c.disableCache || options.DisableCache || transport.Type() == "nf-android-system"
+	disableCache := c.disableCache || options.DisableCache
 	if !disableCache {
 		cachedAddresses, err := c.questionCache(ctx, transport, &message, options, responseChecker)
 		if err != ErrNotCached {
@@ -586,7 +579,13 @@ func (c *Client) questionCache(ctx context.Context, transport adapter.DNSTranspo
 		if options.DisableOptimisticCache {
 			return nil, ErrNotCached
 		}
-		c.backgroundRefreshDNS(transport, cacheKey, c.prepareExchangeMessage(message.Copy(), options), options, responseChecker)
+		c.backgroundRefreshDNS(transport, cacheKey, c.prepareExchangeMessage(message.Copy(), options), options)
+	}
+	if responseChecker != nil && !responseChecker(response) {
+		logRejectedResponse(c.logger, ctx, response)
+		return nil, ErrResponseRejectedCached
+	}
+	if isStale {
 		logOptimisticResponse(c.logger, ctx, response)
 	}
 	if response.Rcode != dns.RcodeSuccess {
@@ -680,7 +679,7 @@ func applyResponseOptions(question dns.Question, response *dns.Msg, options adap
 	return timeToLive
 }
 
-func (c *Client) backgroundRefreshDNS(transport adapter.DNSTransport, key dnsCacheKey, message *dns.Msg, options adapter.DNSQueryOptions, responseChecker func(response *dns.Msg) bool) {
+func (c *Client) backgroundRefreshDNS(transport adapter.DNSTransport, key dnsCacheKey, message *dns.Msg, options adapter.DNSQueryOptions) {
 	_, loaded := c.backgroundRefresh.LoadOrStore(key, struct{}{})
 	if loaded {
 		return
@@ -701,23 +700,7 @@ func (c *Client) backgroundRefreshDNS(transport adapter.DNSTransport, key dnsCac
 			}
 			return
 		}
-		if responseChecker != nil {
-			var rejected bool
-			if response.Rcode != dns.RcodeSuccess && response.Rcode != dns.RcodeNameError {
-				rejected = true
-			} else {
-				rejected = !responseChecker(response)
-			}
-			if rejected {
-				if c.logger != nil {
-					c.logger.DebugContext(ctx, "optimistic refresh rejected for ", FqdnToDomain(key.Name))
-				}
-				if c.rdrc != nil {
-					c.rdrc.SaveRDRCAsync(transport.Tag(), key.Name, key.Qtype, c.logger)
-				}
-				return
-			}
-		} else if response.Rcode != dns.RcodeSuccess && response.Rcode != dns.RcodeNameError {
+		if response.Rcode != dns.RcodeSuccess && response.Rcode != dns.RcodeNameError {
 			return
 		}
 		storeKey, storable := c.finishCacheKey(transport, key)

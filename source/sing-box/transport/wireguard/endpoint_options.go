@@ -5,7 +5,6 @@ import (
 	"net/netip"
 	"time"
 
-	"github.com/sagernet/sing-box/common/chainstats"
 	"github.com/sagernet/sing-tun"
 	"github.com/sagernet/sing/common/control"
 	"github.com/sagernet/sing/common/json/badoption"
@@ -15,7 +14,6 @@ import (
 )
 
 type EndpointOptions struct {
-	NFChainPeerCounter string
 	Context      context.Context
 	Logger       logger.ContextLogger
 	System       bool
@@ -25,14 +23,10 @@ type EndpointOptions struct {
 	UDPMapping   tun.NATMapping
 	UDPFiltering tun.NATFiltering
 	UDPNATMax    uint32
-	ChainCounter *chainstats.Counter
 
 	InterfaceFinder            control.InterfaceFinder
 	EgressPoolOptions          tun.UDPEgressPoolOptions
 	Dialer                     N.Dialer
-	AndroidSocketControl       func(fd int) error
-	NFHandshakeRecovery        bool
-	NFRootHandoverPending      func() bool
 	CreateDialer               func(interfaceName string) N.Dialer
 	Tag                        string
 	Name                       string
@@ -41,7 +35,6 @@ type EndpointOptions struct {
 	PrivateKey                 string
 	ListenPort                 uint16
 	ResolvePeer                func(domain string) ([]netip.Addr, error)
-	ResolvePeerFresh           func(domain string) ([]netip.Addr, error)
 	Peers                      []PeerOptions
 	Workers                    int
 	PreallocatedBuffersPerPool uint32
@@ -55,7 +48,6 @@ type PeerOptions struct {
 	PreSharedKey                string
 	AllowedIPs                  []netip.Prefix
 	PersistentKeepaliveInterval uint16
-	Reserved                    []uint8
 }
 
 type AmneziaOptions struct {

@@ -4,9 +4,12 @@ import (
 	"errors"
 	"os"
 	"runtime"
+	"slices"
 	"sync"
+	"syscall"
 	"time"
 
+	"github.com/sagernet/netlink/nl"
 	E "github.com/sagernet/sing/common/exceptions"
 	"github.com/sagernet/sing/common/logger"
 	"github.com/sagernet/sing/common/x/list"
@@ -22,16 +25,6 @@ const (
 		unix.RTMGRP_IPV6_ROUTE
 	netlinkReceiveBufferSize = 1 << 20
 )
-
-// Android selects its default network through policy routing rules.
-// A rule-only change must wake the existing coalesced rescan path.
-func nfNetworkMonitorGroups(goos string) uint32 {
-	groups := uint32(netlinkGroups)
-	if goos == "android" {
-		groups |= 1<<(unix.RTNLGRP_IPV4_RULE-1) | 1<<(unix.RTNLGRP_IPV6_RULE-1)
-	}
-	return groups
-}
 
 type networkUpdateMonitor struct {
 	socket *os.File
@@ -77,21 +70,20 @@ func (m *networkUpdateMonitor) Start() error {
 	if err != nil {
 		return E.Cause(err, "create netlink socket")
 	}
+	groups := uint32(netlinkGroups)
+	if runtime.GOOS == "android" {
+		groups |= unix.RTMGRP_IPV4_RULE | 1<<(unix.RTNLGRP_IPV6_RULE-1)
+	}
 	err = unix.Bind(netlinkSocket, &unix.SockaddrNetlink{
 		Family: unix.AF_NETLINK,
-		Groups: nfNetworkMonitorGroups(runtime.GOOS),
+		Groups: groups,
 	})
-	if runtime.GOOS == "android" && (errors.Is(err, unix.EPERM) || errors.Is(err, unix.EACCES) || errors.Is(err, unix.EINVAL)) {
-		// Preserve the previous monitor on kernels/SELinux policies that
-		// reject the extra multicast groups. Do not hide degraded coverage.
-		m.logger.Warn("Android policy routing rule subscription unavailable: ", err)
-		err = unix.Bind(netlinkSocket, &unix.SockaddrNetlink{
-			Family: unix.AF_NETLINK,
-			Groups: netlinkGroups,
-		})
-	}
 	if err != nil {
 		unix.Close(netlinkSocket)
+		// gVisor rejects these netlink groups with EOPNOTSUPP, or EACCES in releases before 2025-11
+		if E.IsMulti(err, unix.EOPNOTSUPP, unix.EACCES) {
+			return nil
+		}
 		return E.Cause(err, "subscribe netlink groups")
 	}
 	err = unix.SetsockoptInt(netlinkSocket, unix.SOL_SOCKET, unix.SO_RCVBUFFORCE, netlinkReceiveBufferSize)
@@ -107,7 +99,7 @@ func (m *networkUpdateMonitor) Start() error {
 func (m *networkUpdateMonitor) loopRead() {
 	buffer := make([]byte, unix.Getpagesize())
 	for {
-		_, err := m.socket.Read(buffer)
+		n, err := m.socket.Read(buffer)
 		if err != nil && !errors.Is(err, unix.ENOBUFS) {
 			select {
 			case <-m.close:
@@ -116,11 +108,43 @@ func (m *networkUpdateMonitor) loopRead() {
 			}
 			return
 		}
+		if err == nil && runtime.GOOS != "android" && !isNetworkUpdate(buffer[:n]) {
+			continue
+		}
 		select {
 		case m.update <- struct{}{}:
 		default:
 		}
 	}
+}
+
+func isNetworkUpdate(buffer []byte) bool {
+	messages, err := syscall.ParseNetlinkMessage(buffer)
+	if err != nil {
+		return true
+	}
+	return slices.ContainsFunc(messages, func(message syscall.NetlinkMessage) bool {
+		if message.Header.Type != unix.RTM_NEWROUTE && message.Header.Type != unix.RTM_DELROUTE {
+			return true
+		}
+		if nl.DeserializeRtMsg(message.Data).Dst_len == 0 {
+			return true
+		}
+		attributes, err := syscall.ParseNetlinkRouteAttr(&message)
+		if err != nil {
+			return true
+		}
+		var hasInterface, hasNextHop bool
+		for _, attribute := range attributes {
+			switch attribute.Attr.Type {
+			case unix.RTA_OIF:
+				hasInterface = true
+			case unix.RTA_GATEWAY, unix.RTA_VIA:
+				hasNextHop = true
+			}
+		}
+		return hasInterface && !hasNextHop
+	})
 }
 
 func (m *networkUpdateMonitor) loopUpdate(minDuration time.Duration) {

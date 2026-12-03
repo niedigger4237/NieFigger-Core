@@ -26,9 +26,6 @@ type Peer struct {
 	txBytes           atomic.Uint64  // bytes send to peer (endpoint)
 	rxBytes           atomic.Uint64  // bytes received from peer
 	lastHandshakeNano atomic.Int64   // nano seconds since epoch
-	nfHandshake       nfHandshakeDetector
-	// Protected by device.net. Peer.Stop resets detection, not restart cooldown.
-	nfEscalation nfRecoveryEscalation
 
 	sessionState struct {
 		sync.Mutex
@@ -54,7 +51,6 @@ type Peer struct {
 
 	timers struct {
 		retransmitHandshake     *Timer
-		nfExhaustedHandshake   *Timer
 		sendKeepalive           *Timer
 		newHandshake            *Timer
 		sessionExpired          *Timer
@@ -190,7 +186,6 @@ func (peer *Peer) SendBuffers(buffers [][]byte) error {
 	}
 	peer.endpoint.Unlock()
 
-	peer.device.nfWriteReservedBuffers(buffers)
 	err := peer.device.net.bind.Send(buffers, endpoint, MessageEncapsulatingTransportSize)
 	if err == nil {
 		var totalLen uint64
@@ -421,14 +416,6 @@ func (peer *Peer) resolveEndpoints() []conn.Endpoint {
 	if resolver == nil {
 		return nil
 	}
-	// Only the first actual initiation after a successful recovery rebind
-	// may request fresh DNS. Keep ordinary resolution and old candidates.
-	if fresh := peer.device.nfFreshEndpointResolverFn.Load(); fresh != nil &&
-		peer.device.nfHandshakeRecoveryEnabled.Load() && !peer.device.nfRecoveryPaused() &&
-		peer.timersActive() && peer.nfHandshake.takeFreshResolve() {
-		resolver = fresh
-		peer.device.log.Verbosef("NieFigger handshake recovery: requesting fresh endpoint DNS")
-	}
 	resolved, err := (*resolver)(peer.handshake.remoteStatic)
 	peer.endpoint.Lock()
 	defer peer.endpoint.Unlock()
@@ -481,7 +468,6 @@ func (peer *Peer) sendHandshakeBuffers(buffers [][]byte, candidates []conn.Endpo
 
 	var firstErr error
 	sent := false
-	peer.device.nfWriteReservedBuffers(buffers)
 	for _, endpoint := range endpoints {
 		err := peer.device.net.bind.Send(buffers, endpoint, MessageEncapsulatingTransportSize)
 		if err == nil {

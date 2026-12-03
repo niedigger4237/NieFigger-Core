@@ -51,19 +51,7 @@ type Device struct {
 		fwmark        uint32 // mark value (0 = disabled)
 		brokenRoaming bool
 		rebindPending atomic.Bool
-		nfBindGeneration atomic.Uint64
-		nfConfiguredPort uint16
-		nfLastRecovery time.Time
 	}
-
-	nfReserved atomic.Uint32
-	nfHandshakeRecoveryEnabled atomic.Bool
-	nfHandshakeRestartEnabled atomic.Bool
-	// Every external Up/Down request invalidates a deferred repair, even a no-op Down.
-	nfLifecycleGeneration uint64 // protected by state.Lock
-	nfDownRepair atomic.Pointer[nfDownRepairTicket]
-	nfHandshakeRecoveryContext context.Context
-	nfRecoveryIdleUntil atomic.Int64
 
 	staticIdentity struct {
 		sync.RWMutex
@@ -80,7 +68,6 @@ type Device struct {
 	peerStateFn        atomic.Pointer[PeerSessionStateFunc]     // observes peer session state changes, nil if unset
 	priorityMsgFn      atomic.Pointer[PeerPriorityMessageFunc]  // returns a priority message to be sent around session establishment, nil if unset
 	endpointResolverFn atomic.Pointer[PeerEndpointResolverFunc] // resolves candidate endpoints on handshake initiation, nil if unset
-	nfFreshEndpointResolverFn atomic.Pointer[PeerEndpointResolverFunc]
 
 	rate struct {
 		underLoadUntil atomic.Int64
@@ -116,9 +103,6 @@ type Device struct {
 	closed       chan struct{}
 	log          *Logger
 	pauseManager pause.Manager
-	nfTimerPause nfTimerPauseSignal
-	nfTimerPauseClose sync.Once
-	nfTimerPauseUnregister func()
 
 	junk struct {
 		min   atomic.Uint32
@@ -209,8 +193,6 @@ func removePeerLocked(device *Device, peer *Peer, key NoisePublicKey) {
 func (device *Device) changeState(want deviceState) (err error) {
 	device.state.Lock()
 	defer device.state.Unlock()
-	device.nfLifecycleGeneration++
-	device.nfDownRepair.Store(nil)
 	old := device.deviceState()
 	if old == deviceStateClosed {
 		// once closed, always closed
@@ -233,12 +215,6 @@ func (device *Device) changeState(want deviceState) (err error) {
 		if err == nil {
 			err = errDown
 		}
-		// A native NetworkWake/underlay Up may fail after cancelling the
-		// preceding recovery ticket. Up expresses intent to run; only
-		// re-arm after its failure, never on an explicit Down.
-		if want == deviceStateUp && err != nil {
-			device.nfArmNativeUpFailureLocked()
-		}
 	}
 	device.log.Verbosef(
 		"Interface state was %s, requested %s, now %s", old, want, device.deviceState())
@@ -248,31 +224,11 @@ func (device *Device) changeState(want deviceState) (err error) {
 // upLocked attempts to bring the device up and reports whether it succeeded.
 // The caller must hold device.state.mu and is responsible for updating device.state.state.
 func (device *Device) upLocked() error {
-	return device.nfUpLocked(true)
-}
-
-// Recovery starts peers before requesting a handshake from the native timer.
-// The normal Up path retains its existing synchronous keepalive behavior.
-func (device *Device) nfUpLocked(sendKeepalive bool) error {
 	if err := device.BindUpdate(); err != nil {
 		device.log.Errorf("Unable to update bind: %v", err)
 		return err
 	}
 
-	// A real Down -> Up transition reopened the native transport. Peer.Stop
-	// already cleared its episode; reset the device-wide cooldown as well.
-	if device.nfHandshakeRecoveryEnabled.Load() {
-		device.net.Lock()
-		device.net.nfLastRecovery = time.Time{}
-		device.net.Unlock()
-	}
-
-	device.nfStartPeersLocked(sendKeepalive)
-	return nil
-}
-
-// Caller holds state.Lock, not net.Lock: IPC operations may take net.Lock.
-func (device *Device) nfStartPeersLocked(sendKeepalive bool) {
 	// The IPC set operation waits for peers to be created before calling Start() on them,
 	// so if there's a concurrent IPC set request happening, we should wait for it to complete.
 	device.ipcMutex.Lock()
@@ -290,10 +246,11 @@ func (device *Device) nfStartPeersLocked(sendKeepalive bool) {
 	device.peers.RUnlock()
 	for _, peer := range peers {
 		peer.Start()
-		if sendKeepalive && !peer.persistentKeepaliveInterval.Load().IsZero() {
+		if !peer.persistentKeepaliveInterval.Load().IsZero() {
 			peer.SendKeepalive()
 		}
 	}
+	return nil
 }
 
 // downLocked attempts to bring the device down.
@@ -304,25 +261,12 @@ func (device *Device) downLocked() error {
 		device.log.Errorf("Bind close failed: %v", err)
 	}
 
-	device.nfStopPeersLocked()
-	return err
-}
-
-// Caller holds state.Lock, not net.Lock: stopping joins peer timers.
-// Do not retain peers.RLock across Stop. Timer sends may acquire
-// staticIdentity.RLock while concurrent SetPrivateKey owns staticIdentity
-// and waits for peers.Lock. The device is Down/Closed, so IPC must not
-// start newly added peers; Stop itself is idempotent.
-func (device *Device) nfStopPeersLocked() {
 	device.peers.RLock()
-	peers := make([]*Peer, 0, len(device.peers.keyMap))
 	for _, peer := range device.peers.keyMap {
-		peers = append(peers, peer)
-	}
-	device.peers.RUnlock()
-	for _, peer := range peers {
 		peer.Stop()
 	}
+	device.peers.RUnlock()
+	return err
 }
 
 func (device *Device) Up() error {
@@ -404,14 +348,8 @@ func NewDevice(ctx context.Context, tunDevice tun.Device, bind conn.Bind, logger
 	var rang UintRange
 
 	device := new(Device)
-	device.nfHandshakeRecoveryContext = ctx
 	if !disablePauses {
 		device.pauseManager = service.FromContext[pause.Manager](ctx)
-	}
-	if manager := device.pauseManager; manager != nil {
-		device.nfTimerPause.init()
-		callback := manager.RegisterCallback(func(int) { device.nfTimerPause.notify() })
-		device.nfTimerPauseUnregister = func() { manager.UnregisterCallback(callback) }
 	}
 	device.state.state.Store(uint32(deviceStateDown))
 	device.closed = make(chan struct{})
@@ -746,24 +684,7 @@ func (device *Device) SetEndpointResolverFunc(f PeerEndpointResolverFunc) {
 	device.endpointResolverFn.Store(&f)
 }
 
-// SetNieFiggerFreshEndpointResolverFunc registers an optional resolver that
-// bypasses the ordinary DNS cache only on a recovery handshake.
-func (device *Device) SetNieFiggerFreshEndpointResolverFunc(f PeerEndpointResolverFunc) {
-	if f == nil {
-		device.nfFreshEndpointResolverFn.Store(nil)
-		return
-	}
-	device.nfFreshEndpointResolverFn.Store(&f)
-}
-
 func (device *Device) Close() {
-	// A pause callback may invoke Down under the manager lock. Unregister
-	// before taking device.state, never while holding it.
-	device.nfTimerPauseClose.Do(func() {
-		if device.nfTimerPauseUnregister != nil {
-			device.nfTimerPauseUnregister()
-		}
-	})
 	device.state.Lock()
 	defer device.state.Unlock()
 	device.ipcMutex.Lock()
@@ -771,7 +692,6 @@ func (device *Device) Close() {
 	if device.isClosed() {
 		return
 	}
-	device.nfDownRepair.Store(nil)
 	device.state.state.Store(uint32(deviceStateClosed))
 	device.log.Verbosef("Device closing")
 
@@ -816,7 +736,7 @@ func (device *Device) SendKeepalivesToPeersWithCurrentKeypair() {
 	device.peers.RLock()
 	for _, peer := range device.peers.keyMap {
 		peer.keypairs.RLock()
-		sendKeepalive := peer.keypairs.current != nil && !peer.keypairs.current.created.Add(timeout).Before(time.Now())
+		sendKeepalive := peer.keypairs.current != nil && sinceIncludingSleep(peer.keypairs.current.created) <= timeout
 		peer.keypairs.RUnlock()
 		if sendKeepalive {
 			peers = append(peers, peer)
@@ -895,13 +815,7 @@ func (device *Device) scheduleBindUpdate() {
 func (device *Device) BindUpdate() error {
 	device.net.Lock()
 	defer device.net.Unlock()
-	return device.nfBindUpdateLocked(nil)
-}
 
-// Caller holds net.Lock. Existing BindUpdate behavior is unchanged when
-// requestedPort is nil. Recovery may explicitly request port zero.
-func (device *Device) nfBindUpdateLocked(requestedPort *uint16) error {
-	device.net.nfBindGeneration.Add(1)
 	// close existing sockets
 	if err := closeBindLocked(device); err != nil {
 		return err
@@ -916,9 +830,6 @@ func (device *Device) nfBindUpdateLocked(requestedPort *uint16) error {
 	var err error
 	var recvFns []conn.ReceiveFunc
 	netc := &device.net
-	if requestedPort != nil {
-		netc.port = *requestedPort
-	}
 
 	recvFns, netc.port, err = netc.bind.Open(netc.port)
 	if err != nil {
@@ -963,7 +874,6 @@ func (device *Device) nfBindUpdateLocked(requestedPort *uint16) error {
 
 func (device *Device) BindClose() error {
 	device.net.Lock()
-	device.net.nfBindGeneration.Add(1)
 	err := closeBindLocked(device)
 	device.net.Unlock()
 	return err

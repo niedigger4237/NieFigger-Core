@@ -24,12 +24,15 @@ type Timer struct {
 	runningLock   sync.Mutex
 	duration      time.Duration
 	deadline      time.Time
-	pauseCancel   chan struct{}
 }
 
 func (peer *Peer) NewTimer(expirationFunction func(*Peer, time.Duration)) *Timer {
 	timer := &Timer{}
 	timer.Timer = time.AfterFunc(time.Hour, func() {
+		if pauseManager := peer.device.pauseManager; pauseManager != nil {
+			pauseManager.WaitActive()
+		}
+
 		timer.runningLock.Lock()
 		defer timer.runningLock.Unlock()
 
@@ -38,40 +41,11 @@ func (peer *Peer) NewTimer(expirationFunction func(*Peer, time.Duration)) *Timer
 			timer.modifyingLock.Unlock()
 			return
 		}
-		if !peer.timersActive() {
-			timer.duration = 0
-			timer.modifyingLock.Unlock()
-			return
-		}
 		duration := timer.duration
-		manager := peer.device.pauseManager
-		// Only allocate a cancellation channel when actually paused. Mod/Del
-		// cancel this exact expiration without waiting for a device/network wake.
-		if manager != nil && (manager.IsDevicePaused() || manager.IsNetworkPaused()) {
-			cancel := make(chan struct{})
-			timer.pauseCancel = cancel
-			timer.modifyingLock.Unlock()
-			ctx := peer.device.nfHandshakeRecoveryContext
-			active := peer.device.nfTimerPause.wait(ctx, cancel, func() bool {
-				return manager.IsDevicePaused() || manager.IsNetworkPaused()
-			})
-			timer.modifyingLock.Lock()
-			if timer.pauseCancel != cancel {
-				timer.modifyingLock.Unlock()
-				return // Del or Mod invalidated this expiration.
-			}
-			timer.pauseCancel = nil
-			if !active || !peer.timersActive() {
-				timer.duration = 0
-				timer.modifyingLock.Unlock()
-				return
-			}
-		}
 		timer.duration = 0
 		timer.modifyingLock.Unlock()
-		if peer.timersActive() {
-			expirationFunction(peer, duration)
-		}
+
+		expirationFunction(peer, duration)
 	})
 	timer.Stop()
 	return timer
@@ -79,7 +53,6 @@ func (peer *Peer) NewTimer(expirationFunction func(*Peer, time.Duration)) *Timer
 
 func (timer *Timer) Mod(d time.Duration) {
 	timer.modifyingLock.Lock()
-	timer.nfCancelPauseLocked()
 	timer.duration = d
 	timer.deadline = time.Now().Add(d)
 	timer.Reset(d)
@@ -88,19 +61,9 @@ func (timer *Timer) Mod(d time.Duration) {
 
 func (timer *Timer) Del() {
 	timer.modifyingLock.Lock()
-	timer.nfCancelPauseLocked()
 	timer.duration = 0
-	timer.deadline = time.Time{}
 	timer.Stop()
 	timer.modifyingLock.Unlock()
-}
-
-// Caller holds modifyingLock.
-func (timer *Timer) nfCancelPauseLocked() {
-	if timer.pauseCancel != nil {
-		close(timer.pauseCancel)
-		timer.pauseCancel = nil
-	}
 }
 
 func (timer *Timer) DelSync() {
@@ -116,17 +79,16 @@ func (timer *Timer) IsPending() bool {
 	return timer.duration > 0
 }
 
+func sinceIncludingSleep(t time.Time) time.Duration {
+	now := time.Now()
+	return max(now.Sub(t), now.Round(0).Sub(t))
+}
+
 func (peer *Peer) timersActive() bool {
 	return peer.isRunning.Load() && peer.device != nil && peer.device.isUp()
 }
 
 func expiredRetransmitHandshake(peer *Peer, d time.Duration) {
-	if peer.timersActive() {
-		if retries, age, epoch := peer.nfHandshake.observeCandidate(time.Now(), true); epoch != 0 {
-			peer.device.log.Verbosef("NieFigger handshake detector: recovery candidate (at least %d retries, elapsed %d s)", retries, int(age.Seconds()))
-			peer.device.nfScheduleHandshakeRecovery(peer, epoch)
-		}
-	}
 	maxAttempts := peer.timers.maxHandshakeAttempts.Load()
 
 	if peer.timers.handshakeAttempts.Load() > maxAttempts {
@@ -148,7 +110,6 @@ func expiredRetransmitHandshake(peer *Peer, d time.Duration) {
 			peer.timers.zeroKeyMaterial.Mod(peer.device.keychainExpireTime() * 3)
 		}
 		peer.noteSessionHandshakeStopped()
-		peer.nfArmExhaustedHandshake()
 	} else {
 		peer.timers.handshakeAttempts.Add(1)
 		peer.device.log.Verbosef("%s - Handshake did not complete after %d seconds, retrying (try %d)", peer, int(d.Seconds()), peer.timers.handshakeAttempts.Load()+1)
@@ -233,7 +194,6 @@ func (peer *Peer) timersAnyAuthenticatedPacketSent() {
 
 /* Should be called after any type of authenticated packet is received -- keepalive, data, or handshake. */
 func (peer *Peer) timersAnyAuthenticatedPacketReceived() {
-	peer.nfObserveAuthenticatedRecovery()
 	if peer.timersActive() {
 		peer.timers.newHandshake.Del()
 	}
@@ -242,12 +202,6 @@ func (peer *Peer) timersAnyAuthenticatedPacketReceived() {
 /* Should be called after a handshake initiation message is sent. */
 func (peer *Peer) timersHandshakeInitiated() {
 	if peer.timersActive() {
-		peer.nfHandshake.observe(time.Now(), false)
-		if peer.device.nfHandshakeRecoveryEnabled.Load() {
-			peer.timers.nfExhaustedHandshake.Del()
-		}
-	}
-	if peer.timersActive() {
 		peer.timers.retransmitHandshake.Mod(peer.retransmitHandshakeTimeout() + time.Millisecond*time.Duration(fastrandn(RekeyTimeoutJitterMaxMs)))
 	}
 	peer.noteSessionHandshakeStarted()
@@ -255,11 +209,7 @@ func (peer *Peer) timersHandshakeInitiated() {
 
 /* Should be called after a handshake response message is received and processed or when getting key confirmation via the first data message. */
 func (peer *Peer) timersHandshakeComplete() {
-	peer.nfObserveAuthenticatedRecovery()
 	if peer.timersActive() {
-		if peer.nfHandshake.confirmRestart() {
-			peer.device.log.Verbosef("NieFigger handshake recovery: authenticated session confirmed after device restart")
-		}
 		peer.timers.retransmitHandshake.Del()
 	}
 	peer.timers.handshakeAttempts.Store(0)
@@ -292,7 +242,6 @@ func (peer *Peer) timersAnyAuthenticatedPacketTraversal() {
 
 func (peer *Peer) timersInit() {
 	peer.timers.retransmitHandshake = peer.NewTimer(expiredRetransmitHandshake)
-	peer.timers.nfExhaustedHandshake = peer.NewTimer(expiredNieFiggerExhaustedHandshake)
 	peer.timers.sendKeepalive = peer.NewTimer(expiredSendKeepalive)
 	peer.timers.newHandshake = peer.NewTimer(expiredNewHandshake)
 	peer.timers.sessionExpired = peer.NewTimer(expiredSession)
@@ -308,15 +257,12 @@ func (peer *Peer) timersStart() {
 }
 
 func (peer *Peer) timersStop() {
-	peer.nfHandshake.cancelRestartConfirmation()
-	peer.timers.nfExhaustedHandshake.DelSync()
 	peer.timers.retransmitHandshake.DelSync()
 	peer.timers.sendKeepalive.DelSync()
 	peer.timers.newHandshake.DelSync()
 	peer.timers.sessionExpired.DelSync()
 	peer.timers.zeroKeyMaterial.DelSync()
 	peer.timers.persistentKeepalive.DelSync()
-	peer.nfHandshake.reset()
 }
 
 func (peer *Peer) retransmitHandshakeTimeout() time.Duration {

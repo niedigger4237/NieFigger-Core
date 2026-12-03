@@ -6,7 +6,6 @@ import (
 	"sync"
 
 	"github.com/sagernet/sing-box/adapter"
-	"github.com/sagernet/sing-box/common/chainstats"
 	"github.com/sagernet/sing/common"
 	E "github.com/sagernet/sing/common/exceptions"
 	M "github.com/sagernet/sing/common/metadata"
@@ -25,7 +24,6 @@ type DetourDialer struct {
 	dialer                  N.Dialer
 	initOnce                sync.Once
 	initErr                 error
-	nfCounter               *chainstats.Counter
 }
 
 func NewDetour(outboundManager adapter.OutboundManager, detour string, disableEmptyDirectCheck bool) N.Dialer {
@@ -76,11 +74,7 @@ func (d *DetourDialer) DialContext(ctx context.Context, network string, destinat
 	if err != nil {
 		return nil, err
 	}
-	conn, err := dialer.DialContext(ctx, network, destination)
-	if err != nil || d.nfCounter == nil {
-		return conn, err
-	}
-	return d.nfCounter.Conn(conn), nil
+	return dialer.DialContext(ctx, network, destination)
 }
 
 func (d *DetourDialer) ListenPacket(ctx context.Context, destination M.Socksaddr) (net.PacketConn, error) {
@@ -88,11 +82,7 @@ func (d *DetourDialer) ListenPacket(ctx context.Context, destination M.Socksaddr
 	if err != nil {
 		return nil, err
 	}
-	conn, err := dialer.ListenPacket(ctx, destination)
-	if err != nil || d.nfCounter == nil {
-		return conn, err
-	}
-	return d.nfCounter.Packet(conn), nil
+	return dialer.ListenPacket(ctx, destination)
 }
 
 func (d *DetourDialer) Upstream() any {

@@ -14,7 +14,6 @@ import (
 
 	"github.com/sagernet/cors"
 	"github.com/sagernet/sing-box/adapter"
-	"github.com/sagernet/sing-box/common/chainstats"
 	"github.com/sagernet/sing-box/common/trafficcontrol"
 	"github.com/sagernet/sing-box/common/urltest"
 	C "github.com/sagernet/sing-box/constant"
@@ -24,6 +23,8 @@ import (
 	"github.com/sagernet/sing-box/option"
 	E "github.com/sagernet/sing/common/exceptions"
 	"github.com/sagernet/sing/common/json"
+	M "github.com/sagernet/sing/common/metadata"
+	N "github.com/sagernet/sing/common/network"
 	"github.com/sagernet/sing/service"
 	"github.com/sagernet/sing/service/filemanager"
 	"github.com/sagernet/ws"
@@ -114,19 +115,9 @@ func NewServer(ctx context.Context, logFactory log.ObservableFactory, options op
 	chiRouter.Use(cors.Handler)
 	chiRouter.Group(func(r chi.Router) {
 		r.Use(authentication(options.Secret))
-		if runtime.GOOS == "android" && options.Secret != "" && nfRecoveryLoopback(options.ExternalController) {
-			r.Post("/nf/recovery/power", s.nfRecoveryPowerHandler())
-			r.Post("/nf/recovery/underlay", s.nfUnderlayHandler())
-		}
 		r.Get("/", hello(options.ExternalUI != ""))
 		r.Get("/logs", getLogs(s.ctx, logFactory))
 		r.Get("/traffic", traffic(s.ctx, trafficManager))
-		// Never expose the private endpoint through an unauthenticated controller.
-		if registry := service.PtrFromContext[chainstats.Registry](ctx); options.Secret != "" && registry != nil {
-			r.Get("/nf/chain-stats", func(w http.ResponseWriter, r *http.Request) {
-				render.JSON(w, r, render.M{"version": 1, "counters": registry.Snapshot()})
-			})
-		}
 		r.Get("/version", version)
 		r.Mount("/configs", configRouter(s, logFactory))
 		r.Mount("/proxies", proxyRouter(s, s.router))
@@ -170,7 +161,7 @@ func (s *Server) Start(stage adapter.StartStage, scope *adapter.Scope) error {
 			err      error
 		)
 		for range 3 {
-			listener, err = net.Listen("tcp", s.httpServer.Addr)
+			listener, err = net.Listen(M.NetworkFromNetAddr(N.NetworkTCP, M.ParseSocksaddr(s.httpServer.Addr).Addr), s.httpServer.Addr)
 			if runtime.GOOS == "android" && errors.Is(err, syscall.EADDRINUSE) {
 				time.Sleep(100 * time.Millisecond)
 				continue
@@ -240,10 +231,8 @@ func hello(redirect bool) func(w http.ResponseWriter, r *http.Request) {
 }
 
 type Traffic struct {
-	Up            int64 `json:"up"`
-	Down          int64 `json:"down"`
-	UploadTotal   int64 `json:"uploadTotal"`
-	DownloadTotal int64 `json:"downloadTotal"`
+	Up   int64 `json:"up"`
+	Down int64 `json:"down"`
 }
 
 func traffic(ctx context.Context, trafficManager *trafficcontrol.Manager) func(w http.ResponseWriter, r *http.Request) {
@@ -271,17 +260,13 @@ func traffic(ctx context.Context, trafficManager *trafficcontrol.Manager) func(w
 			select {
 			case <-ctx.Done():
 				return
-			case <-r.Context().Done():
-				return
 			case <-tick.C:
 			}
 			buf.Reset()
 			uploadTotalNew, downloadTotalNew := trafficManager.Total()
 			err := json.NewEncoder(buf).Encode(Traffic{
-				Up:            uploadTotalNew - uploadTotal,
-				Down:          downloadTotalNew - downloadTotal,
-				UploadTotal:   uploadTotalNew,
-				DownloadTotal: downloadTotalNew,
+				Up:   uploadTotalNew - uploadTotal,
+				Down: downloadTotalNew - downloadTotal,
 			})
 			if err != nil {
 				break

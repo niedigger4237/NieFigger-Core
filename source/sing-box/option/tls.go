@@ -254,6 +254,4 @@ type OutboundRealityOptions struct {
 	PublicKey             string `json:"public_key,omitempty"`
 	ShortID               string `json:"short_id,omitempty"`
 	SupportX25519MLKEM768 bool   `json:"support_x25519mlkem768,omitempty"`
-	RequireX25519MLKEM768 bool   `json:"require_x25519mlkem768,omitempty"`
-	Mldsa65Verify string `json:"mldsa65_verify,omitempty"`
 }

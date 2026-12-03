@@ -10,7 +10,6 @@ import (
 
 	"github.com/sagernet/sing-box/adapter"
 	"github.com/sagernet/sing-box/adapter/endpoint"
-	"github.com/sagernet/sing-box/common/chainstats"
 	"github.com/sagernet/sing-box/common/dialer"
 	"github.com/sagernet/sing-box/common/iponly"
 	C "github.com/sagernet/sing-box/constant"
@@ -30,6 +29,7 @@ import (
 var (
 	_ adapter.OutboundWithPreferredRoutes = (*Endpoint)(nil)
 	_ adapter.InterfaceUpdateListener     = (*Endpoint)(nil)
+	_ adapter.OutboundWithMultiplex       = (*Endpoint)(nil)
 	_ dialer.PacketDialerWithDestination  = (*Endpoint)(nil)
 )
 
@@ -47,11 +47,6 @@ type Endpoint struct {
 	endpoint       *wireguard.Endpoint
 	bindAccess     sync.Mutex
 	started        atomic.Bool
-	nfRootRebind   bool
-	nfRootNetwork  nfRootBindNetwork
-	nfRootDirty    bool
-	nfVPNRestart   bool
-	nfRootHandover atomic.Bool
 }
 
 func NewEndpoint(ctx context.Context, router adapter.Router, logger log.ContextLogger, tag string, options option.WireGuardEndpointOptions) (adapter.Endpoint, error) {
@@ -65,16 +60,6 @@ func NewEndpoint(ctx context.Context, router adapter.Router, logger log.ContextL
 	}
 	if options.Detour != "" && options.ListenPort != 0 {
 		return nil, E.New("`listen_port` is conflict with `detour`")
-	}
-	// The WireGuard ClientBind can count datagrams directly without wrapping
-	// the transport connection or hiding its optional UDP interfaces.
-	var chainCounter *chainstats.Counter
-	if options.Detour != "" && options.NFChainCounter != "" {
-		registry := service.PtrFromContext[chainstats.Registry](ctx)
-		if registry == nil { return nil, E.New("missing chain counter registry") }
-		chainCounter = registry.Register(options.NFChainCounter)
-		if chainCounter == nil { return nil, E.New("invalid or excessive chain counters") }
-		options.NFChainCounter = "" // do not also instrument DetourDialer
 	}
 	outboundDialer, err := dialer.NewWithOptions(dialer.Options{
 		Context: ctx,
@@ -124,30 +109,9 @@ func NewEndpoint(ctx context.Context, router adapter.Router, logger log.ContextL
 		}
 	}
 	networkManager := service.FromContext[adapter.NetworkManager](ctx)
-	// Only direct Android CLI endpoints with automatic interface selection.
-	ep.nfRootRebind = C.IsAndroid && service.FromContext[adapter.PlatformInterface](ctx) == nil &&
-		networkManager.AutoDetectInterface() && networkManager.DefaultOptions().BindInterface == "" &&
-		options.Detour == "" && options.BindInterface == "" && options.NetNs == "" &&
-		options.Inet4BindAddress == nil && options.Inet6BindAddress == nil
-	platform := service.FromContext[adapter.PlatformInterface](ctx)
-	ep.nfVPNRestart = C.IsAndroid && platform != nil && platform.UsePlatformDefaultInterfaceMonitor() &&
-		networkManager.AutoDetectInterface() && networkManager.DefaultOptions().BindInterface == "" &&
-		options.Detour == "" && options.BindInterface == "" && options.NetNs == "" &&
-		options.Inet4BindAddress == nil && options.Inet6BindAddress == nil
-	var androidSocketControl func(int) error
-	if ep.nfVPNRestart {
-		if binder, ok := platform.(interface{ BindAndroidWireGuardSocket(int) error }); ok {
-			androidSocketControl = binder.BindAndroidWireGuardSocket
-		}
-	}
 	wgEndpoint, err := wireguard.NewEndpoint(wireguard.EndpointOptions{
-		NFChainPeerCounter: options.NFChainPeerCounter,
 		Context:         ctx,
 		Logger:          logger,
-		AndroidSocketControl: androidSocketControl,
-		NFHandshakeRecovery: len(options.Peers) == 1 && !options.DisablePauses &&
-			(ep.nfRootRebind || (ep.nfVPNRestart && androidSocketControl != nil)),
-		NFRootHandoverPending: ep.nfRootHandover.Load,
 		System:          options.System,
 		Handler:         ep,
 		UDPTimeout:      udpTimeout,
@@ -166,7 +130,6 @@ func NewEndpoint(ctx context.Context, router adapter.Router, logger log.ContextL
 			},
 		},
 		Dialer: outboundDialer,
-		ChainCounter: chainCounter,
 		CreateDialer: func(interfaceName string) N.Dialer {
 			return common.Must1(dialer.NewDefault(ctx, option.DialerOptions{
 				AbstractDialerOptions: option.AbstractDialerOptions{
@@ -183,14 +146,6 @@ func NewEndpoint(ctx context.Context, router adapter.Router, logger log.ContextL
 		ResolvePeer: func(domain string) ([]netip.Addr, error) {
 			return ep.dnsRouter.Lookup(ctx, domain, outboundDialer.(dialer.ResolveDialer).QueryOptions())
 		},
-		ResolvePeerFresh: func(domain string) ([]netip.Addr, error) {
-			query := outboundDialer.(dialer.ResolveDialer).QueryOptions()
-			query.DisableCache = true
-			query.DisableOptimisticCache = true
-			lookupCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-			defer cancel()
-			return ep.dnsRouter.Lookup(lookupCtx, domain, query)
-		},
 		Peers: common.Map(options.Peers, func(it option.WireGuardPeer) wireguard.PeerOptions {
 			return wireguard.PeerOptions{
 				Endpoint:                    M.ParseSocksaddrHostPort(it.Address, it.Port),
@@ -198,7 +153,6 @@ func NewEndpoint(ctx context.Context, router adapter.Router, logger log.ContextL
 				PreSharedKey:                it.PreSharedKey,
 				AllowedIPs:                  it.AllowedIPs,
 				PersistentKeepaliveInterval: it.PersistentKeepaliveInterval,
-				Reserved:                    it.Reserved,
 			}
 		}),
 		Workers:                    options.Workers,
@@ -218,9 +172,6 @@ func (w *Endpoint) Start(stage adapter.StartStage, scope *adapter.Scope) error {
 	case adapter.StartStateInitialize:
 		scope.Add(w.endpoint.Close)
 	case adapter.StartStateStart:
-		if w.nfRootRebind {
-			w.nfRootNetwork = w.nfCurrentBindNetwork()
-		}
 		return w.endpoint.Start(false)
 	case adapter.StartStatePostStart:
 		err := w.endpoint.Start(true)
@@ -238,11 +189,11 @@ func (w *Endpoint) Start(stage adapter.StartStage, scope *adapter.Scope) error {
 	return nil
 }
 
+func (w *Endpoint) MultiplexEnabled() bool {
+	return true
+}
+
 func (w *Endpoint) InterfaceUpdated(ctx context.Context) {
-	// The embedded core handles these explicitly, once per endpoint, after resetting other connections.
-	if _, ok := adapter.AndroidNetworkRefreshFromContext(ctx); ok && w.nfVPNRestart {
-		return
-	}
 	if !w.started.Load() {
 		return
 	}
@@ -255,76 +206,10 @@ func (w *Endpoint) updateBind(ctx context.Context) {
 	if ctx.Err() != nil || !w.started.Load() {
 		return
 	}
-	if !w.nfRootRebind {
-		if err := w.endpoint.BindUpdate(); err != nil {
-			w.logger.Error(E.Cause(err, "update bind"))
-		}
-		return
-	}
-	network := w.nfCurrentBindNetwork()
-	if !nfRootBindNeedsReset(w.nfRootNetwork, network, w.nfRootDirty) {
-		return
-	}
-	start := time.Now()
-	// Self-Healing must not start another destructive recovery while
-	// this native handover is settling routes or retrying the bind.
-	w.nfRootHandover.Store(true)
-	defer w.nfRootHandover.Store(false)
-	w.nfRootDirty = true
-	w.logger.Info("ROOT WireGuard restart: ", w.nfRootNetwork.name, " -> ", network.name)
-	attempts, err := nfRetryRootBind(ctx, func() error {
-		if w.nfCurrentBindNetwork() != network {
-			return context.Canceled
-		}
-		return w.endpoint.RestartAfterInterfaceChange()
-	}, nfRootBindWait)
-	if ctx.Err() != nil || !w.started.Load() {
-		return
-	}
+	err := w.endpoint.BindUpdate()
 	if err != nil {
-		w.logger.Error(E.Cause(err, "ROOT WireGuard restart failed after ", attempts, " attempts"))
-		return
+		w.logger.Error(E.Cause(err, "update bind"))
 	}
-	w.nfRootNetwork = network
-	w.nfRootDirty = false
-	w.logger.Info("ROOT WireGuard restart: device restarted; handshake requested; attempts=", attempts, " elapsed=", time.Since(start))
-}
-
-// RefreshAndroidNetwork is called synchronously by the embedded core, whose platform monitor
-// has no default interface. A DNS-only refresh must not tear down the WireGuard session.
-func (w *Endpoint) RefreshAndroidNetwork(ctx context.Context) error {
-	refresh, ok := adapter.AndroidNetworkRefreshFromContext(ctx)
-	if !ok || !w.nfVPNRestart || !refresh.PhysicalChanged {
-		return nil
-	}
-	w.bindAccess.Lock()
-	defer w.bindAccess.Unlock()
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	if !w.started.Load() {
-		return net.ErrClosed
-	}
-	start := time.Now()
-	w.logger.Info("VPN WireGuard restart: network=", refresh.NetworkID, " interface=", refresh.InterfaceName)
-	attempts, err := nfRetryRootBind(ctx, w.endpoint.RestartAndroidAfterInterfaceChange, nfRootBindWait)
-	if err != nil {
-		return E.Cause(err, "VPN WireGuard restart after ", attempts, " attempts")
-	}
-	w.logger.Info("VPN WireGuard restart: device restarted; handshake requested; attempts=", attempts, " elapsed=", time.Since(start))
-	return ctx.Err()
-}
-
-func (w *Endpoint) nfCurrentBindNetwork() nfRootBindNetwork {
-	manager := service.FromContext[adapter.NetworkManager](w.ctx)
-	if manager == nil || manager.InterfaceMonitor() == nil {
-		return nfRootBindNetwork{}
-	}
-	iif := manager.InterfaceMonitor().DefaultInterface()
-	if iif == nil {
-		return nfRootBindNetwork{}
-	}
-	return nfRootBindNetwork{name: iif.Name, index: iif.Index}
 }
 
 func (w *Endpoint) PreMatchFlow(network string, destination netip.Addr) adapter.PreMatchAction {
@@ -349,7 +234,7 @@ func (w *Endpoint) DetachReturn(returnPath tun.Return) error {
 
 func (w *Endpoint) JudgeFlow(network uint8, source netip.AddrPort, destination netip.AddrPort, firstPacket []byte) tun.FlowVerdict {
 	for _, localPrefix := range w.localAddresses {
-		if localPrefix.Contains(destination.Addr()) {
+		if destination.Addr() == localPrefix.Addr() {
 			return tun.FlowVerdict{Action: tun.ActionAccept}
 		}
 	}
@@ -382,7 +267,7 @@ func (w *Endpoint) NewConnectionEx(ctx context.Context, conn net.Conn, source M.
 	metadata.InboundType = w.Type()
 	metadata.Source = source
 	for _, localPrefix := range w.localAddresses {
-		if localPrefix.Contains(destination.Addr) {
+		if destination.Addr == localPrefix.Addr() {
 			metadata.OriginDestination = destination
 			if destination.Addr.Is4() {
 				destination.Addr = netip.AddrFrom4([4]uint8{127, 0, 0, 1})
@@ -405,7 +290,7 @@ func (w *Endpoint) NewPacketConnectionEx(ctx context.Context, conn N.PacketConn,
 	metadata.Source = source
 	metadata.Destination = destination
 	for _, localPrefix := range w.localAddresses {
-		if localPrefix.Contains(destination.Addr) {
+		if destination.Addr == localPrefix.Addr() {
 			metadata.OriginDestination = destination
 			if destination.Addr.Is4() {
 				metadata.Destination.Addr = netip.AddrFrom4([4]uint8{127, 0, 0, 1})

@@ -481,6 +481,21 @@ func (r *NetworkManager) ResetNetwork(ctx context.Context) {
 	r.router.ResetNetwork()
 }
 
+func (r *NetworkManager) FlushSystemDNSCache() {
+	r.interfaceUpdateAccess.Lock()
+	started := r.startedCtx != nil
+	r.interfaceUpdateAccess.Unlock()
+	if !started {
+		return
+	}
+	for _, inbound := range r.inbound.Inbounds() {
+		flusher, isFlusher := inbound.(adapter.SystemDNSCacheFlusher)
+		if isFlusher {
+			flusher.FlushSystemDNSCache()
+		}
+	}
+}
+
 func (r *NetworkManager) notifyInterfaceUpdate(_ *control.Interface, _ int) {
 	r.interfaceUpdateAccess.Lock()
 	defer r.interfaceUpdateAccess.Unlock()
@@ -493,16 +508,6 @@ func (r *NetworkManager) notifyInterfaceUpdate(_ *control.Interface, _ int) {
 func (r *NetworkManager) dispatchInterfaceUpdateLocked() {
 	defaultInterface := r.interfaceMonitor.DefaultInterface()
 	if defaultInterface == nil {
-		// Cancel any update started for the interface that just disappeared.
-		if r.interfaceUpdateCancel != nil {
-			r.interfaceUpdateCancel()
-			r.interfaceUpdateCancel = nil
-		}
-		if r.platformInterface != nil && r.platformInterface.UsePlatformDefaultInterfaceMonitor() {
-			// the platform owns the default network (Android VpnService); a monitor without an
-			// interface must not pause the endpoints
-			return
-		}
 		r.pauseManager.NetworkPause()
 		r.logger.Error("missing default interface")
 		return

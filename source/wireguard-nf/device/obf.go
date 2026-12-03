@@ -3,13 +3,8 @@ package device
 import (
 	"errors"
 	"fmt"
-	"strconv"
 	"strings"
 )
-
-// Bound each CPS datagram to an ordinary IPv4 UDP payload. This is a
-// safety ceiling, not a path MTU. The signature send path uses a nil payload.
-const nfMaxCPSPacketBytes = 65507
 
 type obfBuilder func(val string) (obf, error)
 
@@ -43,7 +38,6 @@ func newObfChain(spec string) (*obfChain, error) {
 		errs []error
 	)
 
-	total := 0
 	remaining := spec[:]
 	for {
 		start := strings.IndexByte(remaining, '<')
@@ -78,18 +72,6 @@ func newObfChain(spec string) (*obfChain, error) {
 			val = parts[1]
 		}
 
-		// Validate before constructing an obfuscator or allocating its bytes.
-		switch key {
-		case "r", "rc", "rd", "dz":
-			length, err := strconv.Atoi(val)
-			if err != nil || length < 0 || length > nfMaxCPSPacketBytes {
-				return nil, fmt.Errorf("invalid CPS <%s> length: expected 0..%d", key, nfMaxCPSPacketBytes)
-			}
-		case "b":
-			if len(strings.TrimPrefix(val, "0x")) > 2*nfMaxCPSPacketBytes {
-				return nil, errors.New("CPS hex argument exceeds UDP payload limit")
-			}
-		}
 		o, err := builder(val)
 		if err != nil {
 			errs = append(errs, fmt.Errorf("failed to build <%s>: %w", key, err))
@@ -97,11 +79,6 @@ func newObfChain(spec string) (*obfChain, error) {
 			continue
 		}
 
-		length := o.ObfuscatedLen(0)
-		if length < 0 || length > nfMaxCPSPacketBytes-total {
-			return nil, errors.New("CPS signature exceeds UDP payload limit")
-		}
-		total += length
 		obfs = append(obfs, o)
 		remaining = remaining[end+1:]
 	}
