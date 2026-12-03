@@ -233,8 +233,10 @@ func hello(redirect bool) func(w http.ResponseWriter, r *http.Request) {
 }
 
 type Traffic struct {
-	Up   int64 `json:"up"`
-	Down int64 `json:"down"`
+	Up            int64 `json:"up"`
+	Down          int64 `json:"down"`
+	UploadTotal   int64 `json:"uploadTotal"`
+	DownloadTotal int64 `json:"downloadTotal"`
 }
 
 func traffic(ctx context.Context, trafficManager *trafficcontrol.Manager) func(w http.ResponseWriter, r *http.Request) {
@@ -262,13 +264,17 @@ func traffic(ctx context.Context, trafficManager *trafficcontrol.Manager) func(w
 			select {
 			case <-ctx.Done():
 				return
+			case <-r.Context().Done():
+				return
 			case <-tick.C:
 			}
 			buf.Reset()
 			uploadTotalNew, downloadTotalNew := trafficManager.Total()
 			err := json.NewEncoder(buf).Encode(Traffic{
-				Up:   uploadTotalNew - uploadTotal,
-				Down: downloadTotalNew - downloadTotal,
+				Up:            uploadTotalNew - uploadTotal,
+				Down:          downloadTotalNew - downloadTotal,
+				UploadTotal:   uploadTotalNew,
+				DownloadTotal: downloadTotalNew,
 			})
 			if err != nil {
 				break
