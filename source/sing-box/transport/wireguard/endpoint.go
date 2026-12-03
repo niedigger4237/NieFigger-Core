@@ -28,6 +28,7 @@ import (
 
 type Endpoint struct {
 	options        EndpointOptions
+	reserved       [3]byte
 	peers          []peerConfig
 	ipcConf        string
 	allowedAddress []netip.Prefix
@@ -55,6 +56,10 @@ func NewEndpoint(options EndpointOptions) (*Endpoint, error) {
 		ipcConf += "\nlisten_port=" + F.ToString(options.ListenPort)
 	}
 	var peers []peerConfig
+	reserved, err := nfValidateReserved(options)
+	if err != nil {
+		return nil, err
+	}
 	for peerIndex, rawPeer := range options.Peers {
 		peer := peerConfig{
 			allowedIPs: rawPeer.AllowedIPs,
@@ -119,6 +124,7 @@ func NewEndpoint(options EndpointOptions) (*Endpoint, error) {
 	}
 	return &Endpoint{
 		options:        options,
+		reserved:       reserved,
 		peers:          peers,
 		ipcConf:        ipcConf,
 		allowedAddress: allowedAddresses,
@@ -152,6 +158,7 @@ func (e *Endpoint) Start(postStart bool) error {
 	}
 	logger := newNFDeviceLogger(e.options.Logger, e.options.Amnezia != nil)
 	wgDevice := device.NewDevice(e.options.Context, e.returnDevice, bind, logger, e.options.Workers, e.options.PreallocatedBuffersPerPool, e.options.DisablePauses)
+	wgDevice.SetNieFiggerReserved(e.reserved)
 	if e.options.Amnezia != nil {
 		// Observe session transitions before IpcSet starts any peers.
 		wgDevice.SetSessionStateFunc(nfAWGSessionLogger(e.options.Logger))
@@ -439,4 +446,28 @@ func (c peerConfig) GenerateIpcLines() string {
 		ipcLines.WriteString("\npersistent_keepalive_interval=" + F.ToString(c.keepalive))
 	}
 	return ipcLines.String()
+}
+
+func nfValidateReserved(options EndpointOptions) ([3]byte, error) {
+	// Reserved modifies the standard WireGuard header. Do not combine it
+	// with Amnezia headers or multiple peers in this experimental implementation.
+	var reserved [3]byte
+	for _, peer := range options.Peers {
+		if len(peer.Reserved) == 0 {
+			continue
+		}
+		if len(peer.Reserved) != 3 {
+			return [3]byte{}, E.New("WireGuard reserved must contain exactly three bytes")
+		}
+		var value [3]byte
+		copy(value[:], peer.Reserved)
+		if value == ([3]byte{}) {
+			continue
+		}
+		if options.Amnezia != nil || len(options.Peers) != 1 {
+			return [3]byte{}, E.New("WireGuard reserved requires a single peer without Amnezia obfuscation")
+		}
+		reserved = value
+	}
+	return reserved, nil
 }

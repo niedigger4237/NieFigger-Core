@@ -358,6 +358,7 @@ func (device *Device) SendHandshakeCookie(initiatingElem *QueueHandshakeElement)
 	rand.Read(trailer)
 
 	// TODO: allocation could be avoided
+	device.nfWriteReservedBuffers([][]byte{buffer})
 	device.net.bind.Send([][]byte{buffer}, initiatingElem.endpoint, MessageEncapsulatingTransportSize)
 	return nil
 }

@@ -53,6 +53,8 @@ type Device struct {
 		rebindPending atomic.Bool
 	}
 
+	nfReserved atomic.Uint32
+
 	staticIdentity struct {
 		sync.RWMutex
 		privateKey NoisePrivateKey

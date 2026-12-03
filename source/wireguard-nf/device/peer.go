@@ -186,6 +186,7 @@ func (peer *Peer) SendBuffers(buffers [][]byte) error {
 	}
 	peer.endpoint.Unlock()
 
+	peer.device.nfWriteReservedBuffers(buffers)
 	err := peer.device.net.bind.Send(buffers, endpoint, MessageEncapsulatingTransportSize)
 	if err == nil {
 		var totalLen uint64
@@ -468,6 +469,7 @@ func (peer *Peer) sendHandshakeBuffers(buffers [][]byte, candidates []conn.Endpo
 
 	var firstErr error
 	sent := false
+	peer.device.nfWriteReservedBuffers(buffers)
 	for _, endpoint := range endpoints {
 		err := peer.device.net.bind.Send(buffers, endpoint, MessageEncapsulatingTransportSize)
 		if err == nil {

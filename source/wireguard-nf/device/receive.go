@@ -149,6 +149,7 @@ func (device *Device) RoutineReceiveIncoming(
 
 			// check size of packet
 			packet := bufsArrs[i][:size]
+			nfClearReserved(packet, device.nfReserved.Load())
 
 			cip, err := device.HeaderProtectionCipher(packet[:HeaderCipherNonceSize])
 			if err != nil {
