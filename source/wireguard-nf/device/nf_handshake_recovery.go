@@ -30,9 +30,7 @@ func (device *Device) nfScheduleHandshakeRecovery(peer *Peer, epoch uint64) {
 	generation := device.net.nfBindGeneration.Load()
 	// Share admission with upstream socket-error recovery. Do not hold timer locks
 	// while entering device.state or net. The caller can be a native timer.
-	if !device.net.rebindPending.CompareAndSwap(false, true) { return }
-	go func() {
-		defer device.net.rebindPending.Store(false)
+	device.nfStartRebindWorker(func() {
 		// Rescan is asynchronous and rate-limited independently of recovery.
 		if device.nfRecoveryLive(peer) && generation == device.net.nfBindGeneration.Load() {
 			if _, active := peer.nfHandshake.candidateAge(epoch,time.Now()); active {
@@ -54,7 +52,7 @@ func (device *Device) nfScheduleHandshakeRecovery(peer *Peer, epoch uint64) {
 			next, ok, _ = device.nfRecoverBind(peer, epoch, next, true)
 		}
 		if ok { peer.nfScheduleRecoveryHandshake(epoch, next) }
-	}()
+	})
 }
 
 // Serialize with Down/Up/Close and ordinary bind updates. A retry repairs

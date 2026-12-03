@@ -65,6 +65,11 @@ type Device struct {
 	nfHandshakeRecoveryContext context.Context
 	nfHandshakeRecoveryCancel context.CancelFunc
 	nfRecoveryIdleUntil atomic.Int64
+	// Admission lock covers Add versus shutdown; never held during work or Wait.
+	nfRebindWorkerMu sync.Mutex
+	nfRebindWorkerClosing atomic.Bool
+	nfRebindWorkers sync.WaitGroup
+	nfTUNEventsDone chan struct{}
 
 	staticIdentity struct {
 		sync.RWMutex
@@ -460,7 +465,11 @@ func NewDevice(ctx context.Context, tunDevice tun.Device, bind conn.Bind, logger
 	device.state.stopping.Add(1)      // RoutineReadFromTUN
 	device.queue.encryption.wg.Add(1) // RoutineReadFromTUN
 	go device.RoutineReadFromTUN()
-	go device.RoutineTUNEventReader()
+	device.nfTUNEventsDone = make(chan struct{})
+	go func() {
+		defer close(device.nfTUNEventsDone)
+		device.RoutineTUNEventReader()
+	}()
 
 	return device
 }
@@ -749,6 +758,11 @@ func (device *Device) SetNieFiggerFreshEndpointResolverFunc(f PeerEndpointResolv
 }
 
 func (device *Device) Close() {
+	// Seal admission before canceling and joining. A queued native socket
+	// worker must not start a new bind during teardown.
+	device.nfRebindWorkerMu.Lock()
+	device.nfRebindWorkerClosing.Store(true)
+	device.nfRebindWorkerMu.Unlock()
 	if device.nfHandshakeRecoveryCancel != nil { device.nfHandshakeRecoveryCancel() }
 	// Never unregister a pause callback while holding state or IPC locks.
 	device.nfTimerPauseClose.Do(func() {
@@ -756,6 +770,12 @@ func (device *Device) Close() {
 			device.nfTimerPauseUnregister()
 		}
 	})
+	// Workers and TUN events may acquire state, IPC or net. Join before
+	// taking any of those locks; no Add is possible after sealing admission.
+	device.nfRebindWorkers.Wait()
+	if device.nfTUNEventsDone != nil {
+		<-device.nfTUNEventsDone
+	}
 	device.state.Lock()
 	defer device.state.Unlock()
 	device.ipcMutex.Lock()
@@ -877,15 +897,29 @@ func (device *Device) scheduleBindUpdate(generation uint64) {
 	if generation != device.net.nfBindGeneration.Load() || !device.isUp() {
 		return
 	}
-	if !device.net.rebindPending.CompareAndSwap(false, true) {
-		return
-	}
-	go func() {
-		defer device.net.rebindPending.Store(false)
+	device.nfStartRebindWorker(func() {
 		if err := device.nfSocketErrorBindUpdate(generation); err != nil {
 			device.log.Errorf("Failed to reopen bind: %v", err)
 		}
+	})
+}
+
+// All three asynchronous rebind paths share admission and shutdown ownership.
+// No lifecycle/network lock is acquired here: packet and timer callers may
+// already hold a network read lock or a timer running lock.
+func (device *Device) nfStartRebindWorker(work func()) bool {
+	device.nfRebindWorkerMu.Lock()
+	defer device.nfRebindWorkerMu.Unlock()
+	if device.nfRebindWorkerClosing.Load() || !device.net.rebindPending.CompareAndSwap(false, true) {
+		return false
+	}
+	device.nfRebindWorkers.Add(1)
+	go func() {
+		defer device.nfRebindWorkers.Done()
+		defer device.net.rebindPending.Store(false)
+		work()
 	}()
+	return true
 }
 
 // An error belongs to the bind that reported it. A queued worker must not
@@ -893,7 +927,7 @@ func (device *Device) scheduleBindUpdate(generation uint64) {
 func (device *Device) nfSocketErrorBindUpdate(generation uint64) error {
 	device.net.Lock()
 	defer device.net.Unlock()
-	if generation != device.net.nfBindGeneration.Load() || !device.isUp() {
+	if device.nfRebindWorkerClosing.Load() || generation != device.net.nfBindGeneration.Load() || !device.isUp() {
 		return nil
 	}
 	return device.nfBindUpdateLocked(nil)

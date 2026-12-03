@@ -141,3 +141,50 @@ func TestNieFiggerRecoveryConcurrentIPCPeerReplacement(t *testing.T) {
 	}
 	if d.net.nfBindGeneration.Load()!=generation { t.Fatal("retired recovery changed bind generation") }
 }
+
+// Hold a recovery worker after cancellation to prove Close joins it,
+// and reject late admission even after the shared pending flag is cleared.
+func TestNieFiggerRecoveryCloseJoinsWorkers(t *testing.T) {
+	a := newTestEndpoint(t)
+	d := a.device
+	entered := make(chan struct{})
+	canceled := make(chan struct{})
+	release := make(chan struct{})
+	defer a.Close()
+	defer func() {
+		select { case <-release: default: close(release) }
+	}()
+	if !d.nfStartRebindWorker(func() {
+		close(entered)
+		<-d.nfHandshakeRecoveryContext.Done()
+		close(canceled)
+		<-release
+	}) { t.Fatal("initial worker rejected") }
+	<-entered
+	if d.nfStartRebindWorker(func(){}) { t.Fatal("duplicate worker admitted") }
+	closed := make(chan struct{})
+	go func(){ d.Close(); close(closed) }()
+	select {
+	case <-canceled:
+	case <-time.After(3*time.Second): t.Fatal("worker not canceled")
+	}
+	select {
+	case <-closed: t.Fatal("Close returned before worker exit")
+	default:
+	}
+	if d.nfStartRebindWorker(func(){}) { t.Fatal("worker admitted during shutdown") }
+	close(release)
+	select {
+	case <-closed:
+	case <-time.After(3*time.Second): t.Fatal("Close did not join worker")
+	}
+	if d.net.rebindPending.Load() || d.nfStartRebindWorker(func(){}) {
+		t.Fatal("worker retained or admitted after shutdown")
+	}
+	// fakeTUN deliberately leaves its Events channel open. The reader must
+	// nevertheless terminate when the device is closed.
+	select {
+	case <-d.nfTUNEventsDone:
+	default: t.Fatal("TUN event reader survived Close")
+	}
+}

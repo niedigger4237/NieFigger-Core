@@ -180,9 +180,7 @@ func (device *Device) nfRequestDownRepair(peer *Peer, restored bool) {
 		device.nfRecoveryPaused() || !nfDownRepairDue(ticket.next,time.Now(),restored) {
 		return
 	}
-	if !device.net.rebindPending.CompareAndSwap(false,true) { return }
-	go func(){
-		defer device.net.rebindPending.Store(false)
+	device.nfStartRebindWorker(func(){
 		device.state.Lock()
 		defer device.state.Unlock()
 		device.ipcMutex.Lock()
@@ -198,7 +196,7 @@ func (device *Device) nfRequestDownRepair(peer *Peer, restored bool) {
 			device.nfDownRepair.Store(&nfDownRepairTicket{peer:ticket.peer,lifecycle:ticket.lifecycle,next:time.Now().Add(nfDownRepairInterval)})
 			device.log.Errorf("NieFigger handshake recovery: deferred Up repair failed: %v",err)
 		}
-	}()
+	})
 }
 
 // A failed native Up represents an intent to run, unlike explicit Down.

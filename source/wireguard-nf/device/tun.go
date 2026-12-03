@@ -16,7 +16,20 @@ const DefaultMTU = 1420
 func (device *Device) RoutineTUNEventReader() {
 	device.log.Verbosef("Routine: event worker - started")
 
-	for event := range device.tun.device.Events() {
+	defer device.log.Verbosef("Routine: event worker - stopped")
+	events := device.tun.device.Events()
+	ctx := device.nfHandshakeRecoveryContext
+	for {
+		var event tun.Event
+		select {
+		case <-ctx.Done():
+			return
+		case value, ok := <-events:
+			if !ok || ctx.Err() != nil {
+				return
+			}
+			event = value
+		}
 		if event&tun.EventMTUUpdate != 0 {
 			mtu, err := device.tun.device.MTU()
 			if err != nil {
@@ -48,6 +61,4 @@ func (device *Device) RoutineTUNEventReader() {
 			device.Down()
 		}
 	}
-
-	device.log.Verbosef("Routine: event worker - stopped")
 }
