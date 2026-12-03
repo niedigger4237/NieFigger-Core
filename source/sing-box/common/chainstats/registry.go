@@ -60,6 +60,11 @@ func (r *Registry) Snapshot() map[string]Bytes {
 	return result
 }
 
+// Routed tracking counts inbound reads as TX and inbound writes as RX.
+func (c *Counter) RoutedCounters() (tx, rx *atomic.Int64) { return &c.tx, &c.rx }
+func (c *Counter) AddTX(n int64) { if n > 0 { c.tx.Add(n) } }
+func (c *Counter) AddRX(n int64) { if n > 0 { c.rx.Add(n) } }
+
 func (c *Counter) Conn(conn net.Conn) net.Conn {
 	if c == nil || conn == nil {
 		return conn

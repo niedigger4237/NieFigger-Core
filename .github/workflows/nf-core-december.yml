@@ -79,3 +79,6 @@ jobs:
       - name: Targeted NF-Core 0023 chain boundary counters regression with race detector
         working-directory: source/sing-box
         run: go test -race -count=1 -tags 'with_gvisor,with_quic,with_dhcp,with_wireguard,with_utls,with_clash_api,badlinkname,tfogo_checklinkname0' -run '^TestNFPatch0023' -v ./common/chainstats ./common/dialer ./experimental/clashapi
+      - name: Targeted NF-Core 0024 routed chain counter regression with race detector
+        working-directory: source/sing-box
+        run: go test -race -count=1 -tags 'with_gvisor,with_quic,with_dhcp,with_wireguard,with_utls,with_clash_api,badlinkname,tfogo_checklinkname0' -run '^TestNFPatch0024' -v ./common/trafficcontrol

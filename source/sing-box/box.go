@@ -261,6 +261,9 @@ func New(options Options) (*Box, error) {
 	}
 	if needClashAPI || needAPIService {
 		trafficManager := trafficcontrol.NewManager()
+		if api := experimentalOptions.ClashAPI; api != nil && api.Secret != "" {
+			trafficManager.ConfigureChainCounters(service.PtrFromContext[chainstats.Registry](ctx), api.NFChainRoutes, api.NFChainMappings)
+		}
 		service.MustRegisterPtr(ctx, trafficManager)
 		router.AppendTracker(trafficManager)
 		internalServices = append(internalServices, trafficManager)

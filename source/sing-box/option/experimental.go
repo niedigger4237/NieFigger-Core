@@ -29,6 +29,8 @@ type ClashAPIOptions struct {
 	ExternalUIDownloadURL            string                     `json:"external_ui_download_url,omitempty"`
 	ExternalUIDownloadDetour         string                     `json:"external_ui_download_detour,omitempty" reference:"outbound"`
 	Secret                           string                     `json:"secret,omitempty"`
+	NFChainRoutes []string `json:"nf_chain_routes,omitempty"`
+	NFChainMappings map[string]string `json:"nf_chain_mappings,omitempty"`
 	DefaultMode                      string                     `json:"default_mode,omitempty"`
 	AccessControlAllowOrigin         badoption.Listable[string] `json:"access_control_allow_origin,omitempty"`
 	AccessControlAllowPrivateNetwork bool                       `json:"access_control_allow_private_network,omitempty"`

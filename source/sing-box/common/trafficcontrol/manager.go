@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/sagernet/sing-box/adapter"
+	"github.com/sagernet/sing-box/common/chainstats"
 	"github.com/sagernet/sing-box/common/compatible"
 	"github.com/sagernet/sing/common/cleanup"
 	"github.com/sagernet/sing/common/observable"
@@ -35,6 +36,9 @@ var (
 )
 
 type Manager struct {
+	chainRoutes map[string]*chainstats.Counter
+	chainMappings map[string]chainMapping
+
 	connections             compatible.Map[uuid.UUID, Tracker]
 	closedConnectionsAccess sync.Mutex
 	closedConnections       list.List[TrackerMetadata]

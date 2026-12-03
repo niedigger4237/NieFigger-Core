@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/sagernet/sing-box/adapter"
+	"github.com/sagernet/sing-box/common/chainstats"
 	"github.com/sagernet/sing-tun"
 	"github.com/sagernet/sing/common"
 	"github.com/sagernet/sing/common/bufio"
@@ -37,9 +38,11 @@ type Tracker interface {
 func (m *Manager) RoutedConnection(ctx context.Context, conn net.Conn, metadata adapter.InboundContext, matchedRule adapter.Rule, matchOutbound adapter.Outbound) net.Conn {
 	upload := new(atomic.Int64)
 	download := new(atomic.Int64)
+	info := m.newTrackerMetadata(metadata, matchedRule, matchOutbound, upload, download)
+	up, down := m.chainCounts(info)
 	tracker := &connTracker{
-		ExtendedConn: bufio.NewInt64CounterConn(conn, []*atomic.Int64{upload}, []*atomic.Int64{download}),
-		metadata:     m.newTrackerMetadata(metadata, matchedRule, matchOutbound, upload, download),
+		ExtendedConn: bufio.NewInt64CounterConn(conn, up, down),
+		metadata:     info,
 		manager:      m,
 	}
 	m.join(tracker)
@@ -49,9 +52,11 @@ func (m *Manager) RoutedConnection(ctx context.Context, conn net.Conn, metadata 
 func (m *Manager) RoutedPacketConnection(ctx context.Context, conn N.PacketConn, metadata adapter.InboundContext, matchedRule adapter.Rule, matchOutbound adapter.Outbound) N.PacketConn {
 	upload := new(atomic.Int64)
 	download := new(atomic.Int64)
+	info := m.newTrackerMetadata(metadata, matchedRule, matchOutbound, upload, download)
+	up, down := m.chainCounts(info)
 	tracker := &packetConnTracker{
-		PacketConn: bufio.NewInt64CounterPacketConn(conn, []*atomic.Int64{upload}, nil, []*atomic.Int64{download}, nil),
-		metadata:   m.newTrackerMetadata(metadata, matchedRule, matchOutbound, upload, download),
+		PacketConn: bufio.NewInt64CounterPacketConn(conn, up, nil, down, nil),
+		metadata:   info,
 		manager:    m,
 	}
 	m.join(tracker)
@@ -59,9 +64,11 @@ func (m *Manager) RoutedPacketConnection(ctx context.Context, conn N.PacketConn,
 }
 
 func (m *Manager) RoutedFlow(ctx context.Context, metadata adapter.InboundContext, matchedRule adapter.Rule, matchOutbound adapter.Outbound) tun.FlowTracker {
+	info := m.newTrackerMetadata(metadata, matchedRule, matchOutbound, new(atomic.Int64), new(atomic.Int64))
 	return &flowTracker{
-		metadata: m.newTrackerMetadata(metadata, matchedRule, matchOutbound, new(atomic.Int64), new(atomic.Int64)),
+		metadata: info,
 		manager:  m,
+		chainCounter: m.chainCounter(info),
 	}
 }
 
@@ -119,6 +126,7 @@ type flowTracker struct {
 	metadata TrackerMetadata
 	manager  *Manager
 	handle   tun.FlowHandle
+	chainCounter *chainstats.Counter
 }
 
 func (t *flowTracker) Metadata() *TrackerMetadata {
@@ -132,10 +140,12 @@ func (t *flowTracker) AttachFlow(handle tun.FlowHandle) {
 
 func (t *flowTracker) CountForward(n int) {
 	t.metadata.Upload.Add(int64(n))
+	if t.chainCounter != nil { t.chainCounter.AddTX(int64(n)) }
 }
 
 func (t *flowTracker) CountReverse(n int) {
 	t.metadata.Download.Add(int64(n))
+	if t.chainCounter != nil { t.chainCounter.AddRX(int64(n)) }
 }
 
 func (t *flowTracker) FlowEstablished() {
