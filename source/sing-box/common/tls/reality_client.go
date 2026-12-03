@@ -36,6 +36,7 @@ import (
 	M "github.com/sagernet/sing/common/metadata"
 	aTLS "github.com/sagernet/sing/common/tls"
 
+	"github.com/cloudflare/circl/sign/mldsa/mldsa65"
 	utls "github.com/metacubex/utls"
 	"golang.org/x/crypto/hkdf"
 	"golang.org/x/net/http2"
@@ -49,6 +50,7 @@ type RealityClientConfig struct {
 	shortID               [8]byte
 	supportX25519MLKEM768 bool
 	requireX25519MLKEM768 bool
+	mldsa65Verify *mldsa65.PublicKey
 }
 
 func NewRealityClient(ctx context.Context, logger logger.ContextLogger, serverAddress string, options option.OutboundTLSOptions) (Config, error) {
@@ -84,12 +86,17 @@ func newRealityClient(ctx context.Context, logger logger.ContextLogger, serverAd
 		return nil, E.New("invalid short_id")
 	}
 
+	pqKey, err := parseRealityMldsa65Key(options.Reality.Mldsa65Verify)
+	if err != nil {
+		return nil, err
+	}
 	var config Config = &RealityClientConfig{
 		uClient: uClient.(*UTLSClientConfig),
 		publicKey: publicKey,
 		shortID: shortID,
 		supportX25519MLKEM768: options.Reality.SupportX25519MLKEM768 || options.Reality.RequireX25519MLKEM768,
 		requireX25519MLKEM768: options.Reality.RequireX25519MLKEM768,
+		mldsa65Verify: pqKey,
 	}
 	if options.KernelRx || options.KernelTx {
 		if !C.IsLinux {
@@ -149,6 +156,7 @@ func (e *RealityClientConfig) ClientHandshake(ctx context.Context, conn net.Conn
 		serverName:  e.uClient.ServerName(),
 		rootCAs:     uConfig.RootCAs,
 		currentTime: nowTime,
+		mldsa65Verify: e.mldsa65Verify,
 	}
 	uConfig.InsecureSkipVerify = true
 	uConfig.SessionTicketsDisabled = true
@@ -296,6 +304,7 @@ func (e *RealityClientConfig) Clone() Config {
 		shortID: e.shortID,
 		supportX25519MLKEM768: e.supportX25519MLKEM768,
 		requireX25519MLKEM768: e.requireX25519MLKEM768,
+		mldsa65Verify: e.mldsa65Verify,
 	}
 }
 
@@ -306,15 +315,35 @@ type realityVerifier struct {
 	currentTime time.Time
 	authKey     []byte
 	verified    bool
+	mldsa65Verify *mldsa65.PublicKey
 }
 
 func (c *realityVerifier) VerifyPeerCertificate(rawCerts [][]byte, verifiedChains [][]*x509.Certificate) error {
-	p, _ := reflect.TypeFor[utls.Conn]().FieldByName("peerCertificates")
+	p, ok := reflect.TypeFor[utls.Conn]().FieldByName("peerCertificates")
+	if !ok || c.UConn == nil || c.Conn == nil {
+		return E.New("REALITY: peer certificates unavailable")
+	}
 	certs := *(*([]*x509.Certificate))(unsafe.Add(unsafe.Pointer(c.Conn), p.Offset))
+	return c.verifyPeerCertificates(certs)
+}
+
+func (c *realityVerifier) verifyPeerCertificates(certs []*x509.Certificate) error {
+	c.verified = false
+	if len(certs) == 0 || certs[0] == nil {
+		return E.New("REALITY: no peer certificate")
+	}
 	if pub, ok := certs[0].PublicKey.(ed25519.PublicKey); ok {
 		h := hmac.New(sha512.New, c.authKey)
 		h.Write(pub)
 		if bytes.Equal(h.Sum(nil), certs[0].Signature) {
+			if c.mldsa65Verify != nil {
+				if len(certs[0].Extensions) == 0 || c.UConn == nil || c.HandshakeState.Hello == nil || c.HandshakeState.ServerHello == nil {
+					return E.New("REALITY: missing ML-DSA-65 signature or transcript")
+				}
+				if !verifyRealityMldsa65(c.mldsa65Verify, c.authKey, pub, c.HandshakeState.Hello.Raw, c.HandshakeState.ServerHello.Raw, certs[0].Extensions[0].Value) {
+					return E.New("REALITY: ML-DSA-65 verification failed")
+				}
+			}
 			c.verified = true
 			return nil
 		}
