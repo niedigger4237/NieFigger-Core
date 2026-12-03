@@ -288,7 +288,17 @@ func (c *Client) beginExchange(ctx context.Context, transport adapter.DNSTranspo
 				return it.Option() == dns.EDNS0SUBNET
 			}))
 	message = c.prepareExchangeMessage(message, options)
+	managedCache := transport.Type() == "nf-android-system"
+	if managedCache {
+		options.DisableOptimisticCache = true
+	}
 	disableCache := !isSimpleRequest || c.disableCache || options.DisableCache
+	if managedCache {
+		// Managed DNS cache is valid only within a ready network generation.
+		// RDRC is not environment-scoped; persistent and non-expiring caches
+		// are deliberately excluded for this transport.
+		disableCache = disableCache || c.dnsCache != nil || c.initDNSCacheFunc != nil || c.disableExpire || responseChecker != nil || !managedDNSCacheReady(transport)
+	}
 	ctx = contextWithTransportStack(ctx, append(transportStack, transport.Tag()))
 	operation := &exchangeOperation{
 		message:         message,
@@ -311,7 +321,8 @@ func (c *Client) beginExchange(ctx context.Context, transport adapter.DNSTranspo
 		}
 		for {
 			response, ttl, isStale := c.loadResponse(cacheKey)
-			if response != nil && (!isStale || !options.DisableOptimisticCache) {
+			if response != nil && (!isStale || !options.DisableOptimisticCache) &&
+				(!managedCache || (managedDNSCacheReady(transport) && c.environmentHash(transport) == cacheKey.environment)) {
 				operation.release()
 				if isStale {
 					c.backgroundRefreshDNS(transport, cacheKey, message.Copy(), options)
@@ -342,6 +353,10 @@ func (c *Client) beginExchange(ctx context.Context, transport adapter.DNSTranspo
 			err = ctx.Err()
 			if err != nil {
 				return nil, nil, exchangeDone, err
+			}
+			if managedCache && !managedDNSCacheReady(transport) {
+				operation.disableCache = true
+				break
 			}
 			cacheKey = c.newCacheKey(transport, question, message, options)
 			operation.cacheKey = cacheKey
@@ -382,7 +397,8 @@ func (c *Client) finishExchange(transport adapter.DNSTransport, operation *excha
 	timeToLive := applyResponseOptions(question, response, operation.options)
 	if !disableCache {
 		cacheKey, storable := c.finishCacheKey(transport, operation.cacheKey)
-		if storable {
+		if storable && (transport.Type() != "nf-android-system" ||
+			(managedDNSCacheReady(transport) && cacheKey.environment == operation.cacheKey.environment)) {
 			c.storeCache(cacheKey, response, timeToLive)
 		}
 	}
@@ -551,7 +567,8 @@ func (c *Client) lookupToExchange(ctx context.Context, transport adapter.DNSTran
 		},
 		Question: []dns.Question{question},
 	}
-	disableCache := c.disableCache || options.DisableCache
+	// Managed DNS must use the environment-checked Exchange path.
+	disableCache := c.disableCache || options.DisableCache || transport.Type() == "nf-android-system"
 	if !disableCache {
 		cachedAddresses, err := c.questionCache(ctx, transport, &message, options, responseChecker)
 		if err != ErrNotCached {
