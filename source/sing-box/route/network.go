@@ -508,6 +508,16 @@ func (r *NetworkManager) notifyInterfaceUpdate(_ *control.Interface, _ int) {
 func (r *NetworkManager) dispatchInterfaceUpdateLocked() {
 	defaultInterface := r.interfaceMonitor.DefaultInterface()
 	if defaultInterface == nil {
+		// Cancel an update for the interface that just disappeared.
+		if r.interfaceUpdateCancel != nil {
+			r.interfaceUpdateCancel()
+			r.interfaceUpdateCancel = nil
+		}
+		if r.platformInterface != nil && r.platformInterface.UsePlatformDefaultInterfaceMonitor() {
+			// The platform owns the default network; a missing interface
+			// from its monitor must not pause the endpoints.
+			return
+		}
 		r.pauseManager.NetworkPause()
 		r.logger.Error("missing default interface")
 		return

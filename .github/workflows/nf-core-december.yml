@@ -28,3 +28,6 @@ jobs:
       - name: Targeted NF-Core 0001 regression with race detector
         working-directory: source/sing-box
         run: go test -race -count=1 -tags 'with_gvisor,with_quic,with_dhcp,with_wireguard,with_utls,with_clash_api,badlinkname,tfogo_checklinkname0' -run '^TestNFPatch0001' -v ./boxapi ./common/dialer ./protocol/group
+      - name: Targeted NF-Core 0003 network monitor regression with race detector
+        working-directory: source/sing-box
+        run: go test -race -count=1 -tags 'with_gvisor,with_quic,with_dhcp,with_wireguard,with_utls,with_clash_api,badlinkname,tfogo_checklinkname0' -run '^TestNFPatch0003' -v ./route
