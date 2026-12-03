@@ -176,6 +176,14 @@ func NewEndpoint(ctx context.Context, router adapter.Router, logger log.ContextL
 		ResolvePeer: func(domain string) ([]netip.Addr, error) {
 			return ep.dnsRouter.Lookup(ctx, domain, outboundDialer.(dialer.ResolveDialer).QueryOptions())
 		},
+		ResolvePeerFresh: func(domain string) ([]netip.Addr, error) {
+			query := outboundDialer.(dialer.ResolveDialer).QueryOptions()
+			query.DisableCache = true
+			query.DisableOptimisticCache = true
+			lookupCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+			defer cancel()
+			return ep.dnsRouter.Lookup(lookupCtx, domain, query)
+		},
 		Peers: common.Map(options.Peers, func(it option.WireGuardPeer) wireguard.PeerOptions {
 			return wireguard.PeerOptions{
 				Endpoint:                    M.ParseSocksaddrHostPort(it.Address, it.Port),

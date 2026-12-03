@@ -418,6 +418,11 @@ func (peer *Peer) resolveEndpoints() []conn.Endpoint {
 	if resolver == nil {
 		return nil
 	}
+	if fresh := peer.device.nfFreshEndpointResolverFn.Load(); fresh != nil &&
+		peer.device.nfRecoveryLive(peer) && peer.nfHandshake.takeFreshResolve() {
+		resolver = fresh
+		peer.device.log.Verbosef("NieFigger handshake recovery: requesting fresh endpoint DNS")
+	}
 	resolved, err := (*resolver)(peer.handshake.remoteStatic)
 	peer.endpoint.Lock()
 	defer peer.endpoint.Unlock()

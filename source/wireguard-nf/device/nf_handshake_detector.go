@@ -23,6 +23,7 @@ type nfHandshakeDetector struct {
 	nextRecovery time.Time
 	recoveryAttempts int
 	reopened bool
+	freshResolve bool
 }
 
 // Preserve monotonic age for failure evidence; a long wall-clock gap
@@ -56,6 +57,7 @@ func (d *nfHandshakeDetector) observeCandidate(now time.Time, retry bool) (int, 
 		d.nextRecovery = time.Time{}
 		d.recoveryAttempts = 0
 		d.reopened = false
+		d.freshResolve = false
 		d.epoch++
 		if d.epoch == 0 { d.epoch++ }
 	}
@@ -90,6 +92,7 @@ func (d *nfHandshakeDetector) markReopened(epoch uint64) bool {
 	defer d.mu.Unlock()
 	if epoch == 0 || !d.active.Load() || !d.reported || d.epoch != epoch { return false }
 	d.reopened = true
+	d.freshResolve = true
 	return true
 }
 
@@ -99,6 +102,7 @@ func (d *nfHandshakeDetector) reset() bool {
 	defer d.mu.Unlock()
 	confirmed := d.active.Load() && d.reopened
 	d.reopened = false
+	d.freshResolve = false
 	d.first = time.Time{}
 	d.last = time.Time{}
 	d.retries = 0
@@ -148,5 +152,18 @@ func (d *nfHandshakeDetector) refill(now time.Time) bool {
 	d.recoveryAttempts = 0
 	d.reported = false
 	d.reopened = false
+	d.freshResolve = false
+	return true
+}
+
+// Consume at most once for the current failure episode.
+func (d *nfHandshakeDetector) takeFreshResolve() bool {
+	if !d.active.Load() { return false }
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if !d.active.Load() || !d.freshResolve || !d.reopened || !d.reported {
+		return false
+	}
+	d.freshResolve = false
 	return true
 }

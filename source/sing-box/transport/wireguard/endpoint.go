@@ -182,26 +182,32 @@ func (e *Endpoint) Start(postStart bool) error {
 		domainPeers[publicKey] = &e.peers[peerIndex]
 	}
 	if len(domainPeers) > 0 {
-		wgDevice.SetEndpointResolverFunc(func(publicKey device.NoisePublicKey) ([]conn.Endpoint, error) {
-			peer, found := domainPeers[publicKey]
-			if !found {
-				return nil, nil
-			}
-			addresses, lookupErr := e.options.ResolvePeer(peer.destination.Fqdn)
-			if lookupErr != nil {
-				return nil, lookupErr
-			}
-			endpoints := make([]conn.Endpoint, 0, len(addresses))
-			for _, address := range addresses {
-				destination := netip.AddrPortFrom(address, peer.destination.Port)
-				endpoint, parseErr := bind.ParseEndpoint(destination.String())
-				if parseErr != nil {
-					return nil, parseErr
+		resolve := func(lookup func(string) ([]netip.Addr, error)) device.PeerEndpointResolverFunc {
+			return func(publicKey device.NoisePublicKey) ([]conn.Endpoint, error) {
+				peer, found := domainPeers[publicKey]
+				if !found {
+					return nil, nil
 				}
-				endpoints = append(endpoints, endpoint)
+				addresses, lookupErr := lookup(peer.destination.Fqdn)
+				if lookupErr != nil {
+					return nil, lookupErr
+				}
+				endpoints := make([]conn.Endpoint, 0, len(addresses))
+				for _, address := range addresses {
+					destination := netip.AddrPortFrom(address, peer.destination.Port)
+					endpoint, parseErr := bind.ParseEndpoint(destination.String())
+					if parseErr != nil {
+						return nil, parseErr
+					}
+					endpoints = append(endpoints, endpoint)
+				}
+				return endpoints, nil
 			}
-			return endpoints, nil
-		})
+		}
+		wgDevice.SetEndpointResolverFunc(resolve(e.options.ResolvePeer))
+		if e.options.NFHandshakeDetection && isUDPListener && e.options.ResolvePeerFresh != nil {
+			wgDevice.SetNieFiggerFreshEndpointResolverFunc(resolve(e.options.ResolvePeerFresh))
+		}
 	}
 	var ipcConf strings.Builder
 	ipcConf.WriteString(e.ipcConf)

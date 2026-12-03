@@ -24,15 +24,12 @@ type Timer struct {
 	runningLock   sync.Mutex
 	duration      time.Duration
 	deadline      time.Time
+	pauseCancel   chan struct{}
 }
 
 func (peer *Peer) NewTimer(expirationFunction func(*Peer, time.Duration)) *Timer {
 	timer := &Timer{}
 	timer.Timer = time.AfterFunc(time.Hour, func() {
-		if pauseManager := peer.device.pauseManager; pauseManager != nil {
-			pauseManager.WaitActive()
-		}
-
 		timer.runningLock.Lock()
 		defer timer.runningLock.Unlock()
 
@@ -41,11 +38,36 @@ func (peer *Peer) NewTimer(expirationFunction func(*Peer, time.Duration)) *Timer
 			timer.modifyingLock.Unlock()
 			return
 		}
+		if !peer.timersActive() {
+			timer.duration = 0
+			timer.modifyingLock.Unlock()
+			return
+		}
 		duration := timer.duration
+		manager := peer.device.pauseManager
+		if manager != nil && manager.IsPaused() {
+			cancel := make(chan struct{})
+			timer.pauseCancel = cancel
+			timer.modifyingLock.Unlock()
+			active := peer.device.nfTimerPause.wait(peer.device.nfTimerPauseContext, cancel, manager.IsPaused)
+			timer.modifyingLock.Lock()
+			if timer.pauseCancel != cancel {
+				timer.modifyingLock.Unlock()
+				return // Mod or Del superseded this expiration.
+			}
+			timer.pauseCancel = nil
+			if !active || !peer.timersActive() {
+				timer.duration = 0
+				timer.modifyingLock.Unlock()
+				return
+			}
+		}
 		timer.duration = 0
 		timer.modifyingLock.Unlock()
 
-		expirationFunction(peer, duration)
+		if peer.timersActive() {
+			expirationFunction(peer, duration)
+		}
 	})
 	timer.Stop()
 	return timer
@@ -53,6 +75,7 @@ func (peer *Peer) NewTimer(expirationFunction func(*Peer, time.Duration)) *Timer
 
 func (timer *Timer) Mod(d time.Duration) {
 	timer.modifyingLock.Lock()
+	timer.nfCancelPauseLocked()
 	timer.duration = d
 	timer.deadline = time.Now().Add(d)
 	timer.Reset(d)
@@ -61,9 +84,19 @@ func (timer *Timer) Mod(d time.Duration) {
 
 func (timer *Timer) Del() {
 	timer.modifyingLock.Lock()
+	timer.nfCancelPauseLocked()
 	timer.duration = 0
+	timer.deadline = time.Time{}
 	timer.Stop()
 	timer.modifyingLock.Unlock()
+}
+
+// Caller holds modifyingLock.
+func (timer *Timer) nfCancelPauseLocked() {
+	if timer.pauseCancel != nil {
+		close(timer.pauseCancel)
+		timer.pauseCancel = nil
+	}
 }
 
 func (timer *Timer) DelSync() {

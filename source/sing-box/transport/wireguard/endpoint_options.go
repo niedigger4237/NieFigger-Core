@@ -39,6 +39,7 @@ type EndpointOptions struct {
 	PrivateKey                 string
 	ListenPort                 uint16
 	ResolvePeer                func(domain string) ([]netip.Addr, error)
+	ResolvePeerFresh           func(domain string) ([]netip.Addr, error)
 	Peers                      []PeerOptions
 	Workers                    int
 	PreallocatedBuffersPerPool uint32

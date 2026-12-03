@@ -77,6 +77,7 @@ type Device struct {
 	peerStateFn        atomic.Pointer[PeerSessionStateFunc]     // observes peer session state changes, nil if unset
 	priorityMsgFn      atomic.Pointer[PeerPriorityMessageFunc]  // returns a priority message to be sent around session establishment, nil if unset
 	endpointResolverFn atomic.Pointer[PeerEndpointResolverFunc] // resolves candidate endpoints on handshake initiation, nil if unset
+	nfFreshEndpointResolverFn atomic.Pointer[PeerEndpointResolverFunc]
 
 	rate struct {
 		underLoadUntil atomic.Int64
@@ -112,6 +113,10 @@ type Device struct {
 	closed       chan struct{}
 	log          *Logger
 	pauseManager pause.Manager
+	nfTimerPause nfTimerPauseSignal
+	nfTimerPauseClose sync.Once
+	nfTimerPauseUnregister func()
+	nfTimerPauseContext context.Context
 
 	junk struct {
 		min   atomic.Uint32
@@ -367,6 +372,16 @@ func NewDevice(ctx context.Context, tunDevice tun.Device, bind conn.Bind, logger
 	device.nfHandshakeRecoveryContext = ctx
 	if !disablePauses {
 		device.pauseManager = service.FromContext[pause.Manager](ctx)
+	}
+	if manager := device.pauseManager; manager != nil {
+		device.nfTimerPause.init()
+		waitCtx, cancel := context.WithCancel(ctx)
+		device.nfTimerPauseContext = waitCtx
+		callback := manager.RegisterCallback(func(int) { device.nfTimerPause.notify() })
+		device.nfTimerPauseUnregister = func() {
+			cancel()
+			manager.UnregisterCallback(callback)
+		}
 	}
 	device.state.state.Store(uint32(deviceStateDown))
 	device.closed = make(chan struct{})
@@ -701,7 +716,22 @@ func (device *Device) SetEndpointResolverFunc(f PeerEndpointResolverFunc) {
 	device.endpointResolverFn.Store(&f)
 }
 
+// SetNieFiggerFreshEndpointResolverFunc registers a recovery-only cache bypass.
+func (device *Device) SetNieFiggerFreshEndpointResolverFunc(f PeerEndpointResolverFunc) {
+	if f == nil {
+		device.nfFreshEndpointResolverFn.Store(nil)
+		return
+	}
+	device.nfFreshEndpointResolverFn.Store(&f)
+}
+
 func (device *Device) Close() {
+	// Never unregister a pause callback while holding state or IPC locks.
+	device.nfTimerPauseClose.Do(func() {
+		if device.nfTimerPauseUnregister != nil {
+			device.nfTimerPauseUnregister()
+		}
+	})
 	device.state.Lock()
 	defer device.state.Unlock()
 	device.ipcMutex.Lock()
