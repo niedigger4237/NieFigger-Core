@@ -310,6 +310,7 @@ func (m *ConnectionManager) connectionCopy(ctx context.Context, source net.Conn,
 }
 
 func (m *ConnectionManager) finishConnectionCopy(ctx context.Context, source net.Conn, destination net.Conn, err error, direction bool, done *atomic.Bool, onClose N.CloseHandlerFunc) {
+	var disconnectedHalfClose bool
 	if err != nil {
 		common.Close(source, destination)
 	} else {
@@ -317,6 +318,7 @@ func (m *ConnectionManager) finishConnectionCopy(ctx context.Context, source net
 		duplexDst, isDuplex := N.UnwrapWriter(destinationWriter).(N.WriteCloser)
 		if isDuplex {
 			err = duplexDst.CloseWrite()
+			disconnectedHalfClose = isDisconnectedTCPHalfClose(err)
 			if err != nil {
 				common.Close(source, destination)
 			}
@@ -329,6 +331,15 @@ func (m *ConnectionManager) finishConnectionCopy(ctx context.Context, source net
 			onClose(err)
 		}
 		common.Close(source, destination)
+	}
+	// Only classify a final half-close error, never a copy failure.
+	if disconnectedHalfClose {
+		if direction {
+			m.logger.DebugContext(ctx, "connection download closed: TCP endpoint already disconnected during half-close")
+		} else {
+			m.logger.DebugContext(ctx, "connection upload closed: TCP endpoint already disconnected during half-close")
+		}
+		return
 	}
 	if !direction {
 		if err == nil {
