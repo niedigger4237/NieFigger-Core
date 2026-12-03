@@ -177,46 +177,61 @@ func (c *DefaultDialerClient) PostPacket(ctx context.Context, url string, sessio
 		requestBuff.Grow(512 + int(req.ContentLength))
 		common.Must(req.Write(requestBuff))
 		for {
+			if err := ctx.Err(); err != nil { return err }
 			h1UploadConn, err := c.uploadRawPool.take()
 			if err != nil { return err }
 			newConnection := h1UploadConn == nil
 			if newConnection {
 				newConn, err := c.dialUploadConn(ctx)
-				if err != nil {
-					return err
-				}
+				if err != nil { return err }
 				h1UploadConn = NewH1Conn(newConn)
 				if !c.uploadRawPool.adopt(h1UploadConn) { return net.ErrClosed }
-			} else {
-
-				// TODO: Replace 0 here with a config value later
-				// Or add some other condition for optimization purposes
-				if h1UploadConn.UnreadedResponsesCount > 0 {
+			}
+			retry := false
+			err = nfH1UseSocket(ctx, &c.uploadRawPool, h1UploadConn, func() error {
+				n, err := h1UploadConn.Write(requestBuff.Bytes())
+				if err == nil && n != requestBuff.Len() {
+					err = io.ErrShortWrite
+				}
+				if err != nil {
+					// Retry only a stale reused socket before any bytes were sent.
+					retry = !newConnection && n == 0
+					return err
+				}
+				// Raw H1 writes bypass net/http. Notify the upload worker so
+				// other packets may progress while this request owns its socket.
+				if trace := httptrace.ContextClientTrace(ctx); trace != nil && trace.WroteRequest != nil {
+					trace.WroteRequest(httptrace.WroteRequestInfo{})
+				}
+				// Read the response for this request before returning the
+				// socket. A later logical stream must not inherit its response.
+				for {
 					resp, err := http.ReadResponse(h1UploadConn.RespBufReader, req)
 					if err != nil {
-						c.uploadRawPool.discard(h1UploadConn)
-						c.Close()
-						return fmt.Errorf("error while reading response: %s", err.Error())
+						return fmt.Errorf("error while reading response: %w", err)
 					}
 					_, readErr := io.Copy(io.Discard, resp.Body)
-					_ = resp.Body.Close()
-					if readErr != nil || resp.StatusCode != 200 {
-						c.uploadRawPool.discard(h1UploadConn)
-						if readErr != nil { return readErr }
+					closeErr := resp.Body.Close()
+					if readErr != nil {
+						return readErr
+					}
+					if closeErr != nil {
+						return closeErr
+					}
+					if resp.StatusCode >= 100 && resp.StatusCode < 200 && resp.StatusCode != http.StatusSwitchingProtocols {
+						continue
+					}
+					if resp.StatusCode != http.StatusOK {
 						return fmt.Errorf("got non-200 error response code: %d", resp.StatusCode)
 					}
+					if resp.Close || req.Close {
+						c.uploadRawPool.discard(h1UploadConn)
+					}
+					return nil
 				}
-			}
-			n, err := h1UploadConn.Write(requestBuff.Bytes())
-			if err == nil && n != requestBuff.Len() { err = io.ErrShortWrite }
-			if err == nil {
-				c.uploadRawPool.release(h1UploadConn)
-				break
-			}
-			c.uploadRawPool.discard(h1UploadConn)
-			// Preserve stale pooled-socket retry only before any bytes were
-			// written. Never replay a partially submitted application request.
-			if newConnection || n != 0 { return err }
+			})
+			if err == nil { break }
+			if ctx.Err() != nil || !retry { return err }
 		}
 	}
 	return nil

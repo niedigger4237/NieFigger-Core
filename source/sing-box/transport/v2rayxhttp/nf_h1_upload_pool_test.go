@@ -129,7 +129,14 @@ func TestNFPatch0014bH1NoPartialReplay(t *testing.T) {
 				t.Fatal("initial admission")
 			}
 			d.uploadRawPool.release(stale)
-			err := d.PostPacket(context.Background(), "http://example.invalid/", "session", "1", nil)
+			if tc.retry {
+				go func() {
+					_, _ = freshPeer.Write([]byte("HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n"))
+				}()
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			defer cancel()
+			err := d.PostPacket(ctx, "http://example.invalid/", "session", "1", nil)
 			nfTestUploadClosed(t, oldPeer)
 			if tc.retry {
 				if err != nil || dials != 1 || writes != 1 {
