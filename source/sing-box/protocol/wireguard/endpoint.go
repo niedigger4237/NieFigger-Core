@@ -136,6 +136,7 @@ func NewEndpoint(ctx context.Context, router adapter.Router, logger log.ContextL
 		}
 	}
 	wgEndpoint, err := wireguard.NewEndpoint(wireguard.EndpointOptions{
+		NFChainPeerCounter: options.NFChainPeerCounter,
 		Context:         ctx,
 		Logger:          logger,
 		AndroidSocketControl: androidSocketControl,

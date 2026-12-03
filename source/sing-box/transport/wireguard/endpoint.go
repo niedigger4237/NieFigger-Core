@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/sagernet/sing-box/common/chainstats"
 	"github.com/sagernet/sing-box/common/dialer"
 	"github.com/sagernet/sing-tun"
 	"github.com/sagernet/sing/common"
@@ -27,6 +28,8 @@ import (
 )
 
 type Endpoint struct {
+	nfPeerCounterRegistry *chainstats.Registry
+	nfPeerCounterReader *chainstats.Reader
 	options        EndpointOptions
 	reserved       [3]byte
 	peers          []peerConfig
@@ -301,6 +304,7 @@ func (e *Endpoint) Start(postStart bool) error {
 		return E.Cause(err, "setup wireguard: \n", ipcConf.String())
 	}
 	e.device = wgDevice
+	e.nfRegisterPeerCounter(wgDevice)
 	e.pause = service.FromContext[pause.Manager](e.options.Context)
 	if e.pause != nil {
 		e.pauseCallback = e.pause.RegisterCallback(e.onPauseUpdated)
@@ -334,6 +338,7 @@ func (e *Endpoint) Close() error {
 	}
 	e.stateAccess.Lock()
 	defer e.stateAccess.Unlock()
+	e.nfUnregisterPeerCounter()
 	if e.device != nil {
 		e.device.Down()
 		e.device.Close()

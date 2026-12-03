@@ -15,6 +15,7 @@ import (
 )
 
 type EndpointOptions struct {
+	NFChainPeerCounter string
 	Context      context.Context
 	Logger       logger.ContextLogger
 	System       bool

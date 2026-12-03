@@ -10,11 +10,12 @@ import (
 
 const maxCounters = 1024
 
-// A registry belongs to one Box. These are boundary bytes, not wire bytes,
-// and must never be added to the ordinary routed traffic total.
+// A registry belongs to one Box. Sources have distinct accounting boundaries
+// (routed payload, datagrams or native peer bytes); never add them to routed totals.
 type Registry struct {
 	mu sync.Mutex
 	counters map[string]*Counter
+	readers map[string]*Reader
 }
 
 type Counter struct {
@@ -39,7 +40,7 @@ func (r *Registry) Register(key string) *Counter {
 	if c := r.counters[key]; c != nil {
 		return c
 	}
-	if len(r.counters) >= maxCounters {
+	if r.readers[key] != nil || len(r.counters)+len(r.readers) >= maxCounters {
 		return nil
 	}
 	if r.counters == nil {
@@ -50,12 +51,54 @@ func (r *Registry) Register(key string) *Counter {
 	return c
 }
 
-func (r *Registry) Snapshot() map[string]Bytes {
+// Reader is an immutable registration token. A stale close cannot unregister
+// a newer owner of the same key. Callbacks must be safe for concurrent snapshots.
+type Reader struct {
+	read func() Bytes
+}
+
+// RegisterReader exposes existing endpoint-owned counters without wrapping I/O.
+func (r *Registry) RegisterReader(key string, read func() Bytes) *Reader {
+	if key == "" || len(key) > 512 || read == nil {
+		return nil
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	result := make(map[string]Bytes, len(r.counters))
+	if r.counters[key] != nil || r.readers[key] != nil || len(r.counters)+len(r.readers) >= maxCounters {
+		return nil
+	}
+	if r.readers == nil {
+		r.readers = make(map[string]*Reader)
+	}
+	reader := &Reader{read: read}
+	r.readers[key] = reader
+	return reader
+}
+
+func (r *Registry) UnregisterReader(key string, owner *Reader) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if owner != nil && r.readers[key] == owner {
+		delete(r.readers, key)
+	}
+}
+
+func (r *Registry) Snapshot() map[string]Bytes {
+	r.mu.Lock()
+	result := make(map[string]Bytes, len(r.counters)+len(r.readers))
 	for key, c := range r.counters {
 		result[key] = Bytes{RX: c.rx.Load(), TX: c.tx.Load()}
+	}
+	readers := make(map[string]*Reader, len(r.readers))
+	for key, reader := range r.readers {
+		readers[key] = reader
+	}
+	r.mu.Unlock()
+	// Never acquire a device peer-map lock while holding registry.mu.
+	// In-flight snapshots may read an old owner, but do not retain its key
+	// in later snapshots. The callback captures a stable device pointer.
+	for key, reader := range readers {
+		result[key] = reader.read()
 	}
 	return result
 }

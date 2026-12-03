@@ -103,3 +103,9 @@ jobs:
       - name: Targeted NF-Core WireGuard timer pause cancellation regression with race detector
         working-directory: source/wireguard-nf
         run: go test -race -count=1 -run '^TestNieFiggerTimerPause' -v ./device
+      - name: Targeted NF-Core WireGuard peer counter regression with race detector
+        working-directory: source/wireguard-nf
+        run: go test -race -count=1 -run '^TestNieFiggerChainPeer' -v ./device
+      - name: Targeted NF-Core chain peer registry and endpoint regression with race detector
+        working-directory: source/sing-box
+        run: go test -race -count=1 -tags 'with_gvisor,with_quic,with_dhcp,with_wireguard,with_utls,with_clash_api,badlinkname,tfogo_checklinkname0' -run '^TestNFPatchZZPeerReader' -v ./common/chainstats ./option ./protocol/wireguard ./transport/wireguard
