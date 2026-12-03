@@ -959,25 +959,29 @@ func (device *Device) nfBindUpdateLocked(requestedPort *uint16) error {
 	if requestedPort != nil {
 		netc.port = *requestedPort
 	}
+	// All callers, including native socket-error and IPC updates, own the
+	// same rollback. No receive routines have been published at this point.
+	rollback := func(cause error) error {
+		_ = closeBindLocked(device)
+		netc.port = netc.nfConfiguredPort
+		return cause
+	}
 
 	recvFns, netc.port, err = netc.bind.Open(netc.port)
 	if err != nil {
-		netc.port = 0
-		return err
+		return rollback(err)
 	}
 
 	netc.netlinkCancel, err = device.startRouteListener(netc.bind)
 	if err != nil {
-		netc.bind.Close()
-		netc.port = 0
-		return err
+		return rollback(err)
 	}
 
 	// set fwmark
 	if netc.fwmark != 0 {
 		err = netc.bind.SetMark(netc.fwmark)
 		if err != nil {
-			return err
+			return rollback(err)
 		}
 	}
 

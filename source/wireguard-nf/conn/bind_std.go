@@ -212,7 +212,7 @@ again:
 
 	// Listen on the same port as we're using for ipv4.
 	v6conn, v6port, err := listenNet(s.externalControl, "udp6", port)
-	if uport == 0 && errors.Is(err, errEADDRINUSE) && tries < 100 {
+	if uport == 0 && errors.Is(err, errEADDRINUSE) && tries < 100 && v4conn != nil {
 		v4conn.Close()
 		tries++
 		goto again
@@ -220,9 +220,22 @@ again:
 	if err == nil {
 		port = v6port
 	} else if !errors.Is(err, syscall.EAFNOSUPPORT) {
-		v4conn.Close()
+		if v4conn != nil { v4conn.Close() }
 		return nil, 0, err
 	}
+	// Both sockets are local until setup completes. On a later failure,
+	// close both even if only one was published to the bind.
+	committed := false
+	defer func() {
+		if committed { return }
+		if v4conn != nil { _ = v4conn.Close() }
+		if v6conn != nil { _ = v6conn.Close() }
+		s.ipv4, s.ipv6 = nil, nil
+		s.ipv4PC, s.ipv6PC = nil, nil
+		s.ipv4RC, s.ipv6RC = nil, nil
+		s.ipv4TxOffload, s.ipv4RxOffload = false, false
+		s.ipv6TxOffload, s.ipv6RxOffload = false, false
+	}()
 	var fns []ReceiveFunc
 	if v4conn != nil {
 		s.ipv4TxOffload, s.ipv4RxOffload = supportsUDPOffload(v4conn)
@@ -234,12 +247,10 @@ again:
 			var receiveFn ReceiveFunc
 			receiveFn, err = s.makeReceiveMsgX(v4conn, false)
 			if err != nil {
-				v4conn.Close()
 				return nil, 0, err
 			}
 			s.ipv4RC, err = v4conn.SyscallConn()
 			if err != nil {
-				v4conn.Close()
 				return nil, 0, err
 			}
 			fns = append(fns, receiveFn)
@@ -258,12 +269,10 @@ again:
 			var receiveFn ReceiveFunc
 			receiveFn, err = s.makeReceiveMsgX(v6conn, true)
 			if err != nil {
-				v6conn.Close()
 				return nil, 0, err
 			}
 			s.ipv6RC, err = v6conn.SyscallConn()
 			if err != nil {
-				v6conn.Close()
 				return nil, 0, err
 			}
 			fns = append(fns, receiveFn)
@@ -302,6 +311,7 @@ again:
 		}
 	}
 
+	committed = true
 	return fns, uint16(port), nil
 }
 

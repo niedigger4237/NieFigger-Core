@@ -85,9 +85,7 @@ func (device *Device) nfRecoverBind(peer *Peer, epoch, generation uint64, retry 
 	port := device.net.nfConfiguredPort
 	device.log.Verbosef("NieFigger handshake recovery: reopening UDP bind (dynamic port=%t, retry=%t)", port == 0, retry)
 	if err := device.nfBindUpdateLocked(&port); err != nil {
-		// Open or SetMark may have left a partially initialized bind. Cleanup
-		// does not launch receive routines; keep the configured port for repair.
-		_ = closeBindLocked(device)
+		// BindUpdate already rolled back partially initialized resources.
 		device.net.port = port
 		device.log.Errorf("NieFigger handshake recovery: reopen failed: %v", err)
 		return device.net.nfBindGeneration.Load(), false, true

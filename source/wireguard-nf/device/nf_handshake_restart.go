@@ -146,7 +146,7 @@ func (device *Device) nfRecoveryUpLocked(peer *Peer, expected *uint64) (uint64,b
 	current=device.net.nfBindGeneration.Load()
 	if err!=nil {
 		device.state.state.Store(uint32(deviceStateDown))
-		_ = closeBindLocked(device)
+		// BindUpdate already rolled back partially initialized resources.
 		device.net.port=port
 		device.net.Unlock()
 		device.nfStopPeersLocked()
@@ -197,6 +197,30 @@ func (device *Device) nfRequestDownRepair(peer *Peer, restored bool) {
 			device.log.Errorf("NieFigger handshake recovery: deferred Up repair failed: %v",err)
 		}
 	})
+}
+
+// Called at the end of a successful IPC transaction, with ipcMutex held.
+// A pending Up represents device intent, not permission to recover an old
+// peer. Retarget only to a sole configured non-lazy peer, without carrying
+// failure evidence or counters from the retired peer.
+func (device *Device) nfRetargetDownRepairAfterIPC() {
+	ticket := device.nfDownRepair.Load()
+	if ticket == nil || !device.nfRestartEnabled() || device.deviceState() != deviceStateDown {
+		return
+	}
+	device.peers.RLock()
+	var peer *Peer
+	if len(device.peers.keyMap) == 1 {
+		for _, p := range device.peers.keyMap {
+			if !p.deleteOnIdle { peer = p }
+		}
+	}
+	device.peers.RUnlock()
+	if peer != nil && peer != ticket.peer {
+		device.nfDownRepair.CompareAndSwap(ticket, &nfDownRepairTicket{
+			peer: peer, lifecycle: ticket.lifecycle, next: ticket.next,
+		})
+	}
 }
 
 // A failed native Up represents an intent to run, unlike explicit Down.

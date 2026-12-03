@@ -4,6 +4,7 @@ import (
 	"encoding/hex"
 	"io"
 	"net"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -187,4 +188,41 @@ func TestNieFiggerRecoveryCloseJoinsWorkers(t *testing.T) {
 	case <-d.nfTUNEventsDone:
 	default: t.Fatal("TUN event reader survived Close")
 	}
+}
+
+func TestNieFiggerRecoveryFailedNativeUpAfterPeerReplacement(t *testing.T) {
+	a:=newTestEndpoint(t)
+	defer a.Close()
+	d:=a.device
+	_,oldKey:=genKeypair(t)
+	_,newKey:=genKeypair(t)
+	if err:=d.IpcSet("public_key="+hex.EncodeToString(oldKey[:])+"\n");err!=nil { t.Fatal(err) }
+	old:=d.LookupPeer(oldKey)
+	d.EnableNieFiggerHandshakeRecovery(true)
+	d.EnableNieFiggerHandshakeRestart(true)
+	if err:=d.Down();err!=nil { t.Fatal(err) }
+	occupied,err:=net.ListenUDP("udp4",&net.UDPAddr{IP:net.IPv4zero})
+	if err!=nil { t.Fatal(err) }
+	defer occupied.Close()
+	port:=occupied.LocalAddr().(*net.UDPAddr).Port
+	if err:=d.IpcSet("listen_port="+strconv.Itoa(port)+"\n");err!=nil { t.Fatal(err) }
+	if err:=d.Up();err==nil { t.Fatal("occupied port unexpectedly opened") }
+	ticket:=d.nfDownRepair.Load()
+	if d.isUp() || ticket==nil || ticket.peer!=old { t.Fatal("failed native Up lost intent") }
+	if err:=d.IpcSet("replace_peers=true\npublic_key="+hex.EncodeToString(newKey[:])+"\n");err!=nil { t.Fatal(err) }
+	replacement:=d.LookupPeer(newKey)
+	next:=d.nfDownRepair.Load()
+	if replacement==nil || next==nil || next.peer!=replacement || next.lifecycle!=ticket.lifecycle || next.next!=ticket.next {
+		t.Fatal("pending Up intent not transferred")
+	}
+	if err:=occupied.Close();err!=nil { t.Fatal(err) }
+	d.NotifyNieFiggerUnderlayRestored()
+	d.nfRebindWorkers.Wait()
+	if !d.isUp() || !replacement.isRunning.Load() || old.isRunning.Load() || d.nfDownRepair.Load()!=nil {
+		t.Fatal("deferred repair did not restore current configuration")
+	}
+	if got:=parseListenPort(t,getUAPI(t,d));got!=uint16(port) { t.Fatal("configured port lost") }
+	if err:=d.Down();err!=nil { t.Fatal(err) }
+	d.NotifyNieFiggerUnderlayRestored()
+	if d.isUp() || d.nfDownRepair.Load()!=nil { t.Fatal("explicit Down resurrected device") }
 }

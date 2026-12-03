@@ -177,3 +177,22 @@ func TestNieFiggerRecoveryBindPeerOwnership(t *testing.T) {
 		})
 	}
 }
+
+func TestNieFiggerRecoveryNativeBindRollback(t *testing.T) {
+	for _, mode := range []string{"open", "mark"} {
+		t.Run(mode,func(t *testing.T) {
+			d,_,b,_,_:=nfRecoveryTestDevice(t,51820)
+			d.net.port=51820
+			b.failOpen=mode=="open"
+			b.failMark=mode=="mark"
+			if b.failMark { d.net.fwmark=1 }
+			if err:=d.nfSocketErrorBindUpdate(0);err==nil { t.Fatal("expected bind failure") }
+			if b.closes!=2 || d.net.port!=51820 || d.net.nfBindGeneration.Load()!=1 {
+				t.Fatalf("native rollback: closes=%d port=%d generation=%d",b.closes,d.net.port,d.net.nfBindGeneration.Load())
+			}
+			b.failOpen,b.failMark=false,false
+			if err:=d.BindUpdate();err!=nil { t.Fatal(err) }
+			if len(b.ports)!=2 || b.ports[1]!=51820 { t.Fatal("explicit listen port lost on retry") }
+		})
+	}
+}

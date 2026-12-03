@@ -234,6 +234,9 @@ func (device *Device) IpcGetOperation(w io.Writer) error {
 func (device *Device) IpcSetOperation(r io.Reader) (err error) {
 	device.ipcMutex.Lock()
 	defer device.ipcMutex.Unlock()
+	defer func() {
+		if err == nil { device.nfRetargetDownRepairAfterIPC() }
+	}()
 
 	defer func() {
 		if err != nil {
