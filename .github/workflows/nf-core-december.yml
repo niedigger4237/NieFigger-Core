@@ -61,3 +61,6 @@ jobs:
       - name: Targeted NF-Core 0014b XHTTP H1 upload socket pool regression with race detector
         working-directory: source/sing-box
         run: go test -race -count=1 -tags 'with_gvisor,with_quic,with_dhcp,with_wireguard,with_utls,with_clash_api,badlinkname,tfogo_checklinkname0' -run '^TestNFPatch0014b' -v ./transport/v2rayxhttp
+      - name: Targeted NF-Core 0014c XHTTP packet cancellation regression with race detector
+        working-directory: source/sing-box
+        run: go test -race -count=1 -tags 'with_gvisor,with_quic,with_dhcp,with_wireguard,with_utls,with_clash_api,badlinkname,tfogo_checklinkname0' -run '^TestNFPatch0014c' -v ./transport/v2rayxhttp

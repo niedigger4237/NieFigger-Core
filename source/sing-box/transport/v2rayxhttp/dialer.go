@@ -147,19 +147,24 @@ func (c *DefaultDialerClient) OpenStream(ctx context.Context, url string, sessio
 
 func (c *DefaultDialerClient) PostPacket(ctx context.Context, url string, sessionId string, seqStr string, payload buf.MultiBuffer) error {
 	method := c.options.GetNormalizedUplinkHTTPMethod()
-	req, err := http.NewRequestWithContext(context.WithoutCancel(ctx), method, url, nil)
+	req, err := http.NewRequestWithContext(ctx, method, url, nil)
 	if err != nil {
+		buf.ReleaseMulti(payload)
 		return err
 	}
 	FillPacketRequest(req, sessionId, seqStr, payload, c.options)
+	if err := ctx.Err(); err != nil { return err }
+	if c.IsClosed() { return net.ErrClosed }
 	if c.httpVersion != "1.1" {
 		resp, err := c.client.Do(req)
 		if err != nil {
-			c.Close()
+			// Cancellation of one logical stream must not retire shared XMUX.
+			if ctx.Err() == nil { c.Close() }
 			return err
 		}
-		io.Copy(io.Discard, resp.Body)
-		defer resp.Body.Close()
+		_, readErr := io.Copy(io.Discard, resp.Body)
+		_ = resp.Body.Close()
+		if readErr != nil { return readErr }
 		if resp.StatusCode != 200 {
 			return E.New("bad status code: ", resp.Status)
 		}
@@ -176,7 +181,7 @@ func (c *DefaultDialerClient) PostPacket(ctx context.Context, url string, sessio
 			if err != nil { return err }
 			newConnection := h1UploadConn == nil
 			if newConnection {
-				newConn, err := c.dialUploadConn(context.WithoutCancel(ctx))
+				newConn, err := c.dialUploadConn(ctx)
 				if err != nil {
 					return err
 				}

@@ -222,12 +222,21 @@ func (c *Client) DialContext(ctx context.Context) (net.Conn, error) {
 		uploadPipeWriter,
 		maxUploadSize,
 	}
+	// Packet-up uploads belong to the logical stream, not the dial context.
+	uploadCtx, cancelUploads := context.WithCancel(context.WithoutCancel(ctx))
+	previousClose := conn.onClose
+	conn.onClose = func() {
+		cancelUploads()
+		uploadPipeReader.Interrupt()
+		previousClose()
+	}
+	download := conn.reader
 	go func() {
 		var seq int64
 		var lastWrite time.Time
 		dynamicHTTPClient := httpClient
 		dynamicXmuxClient := xmuxClient
-		for {
+		for uploadCtx.Err() == nil {
 			// by offloading the uploads into a buffered pipe, multiple conn.Write
 			// calls get automatically batched together into larger POST requests.
 			// without batching, bandwidth is extremely limited.
@@ -235,15 +244,14 @@ func (c *Client) DialContext(ctx context.Context) (net.Conn, error) {
 			if err != nil {
 				break
 			}
-			doSplit := atomic.Bool{}
-			for doSplit.Store(true); doSplit.Load(); {
+			for uploadCtx.Err() == nil {
 				var chunk buf.MultiBuffer
 				remainder, chunk = buf.SplitSize(remainder, maxUploadSize)
 				if chunk.IsEmpty() {
 					break
 				}
 				wroteRequest := done.New()
-				ctx := httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
+				requestCtx := httptrace.WithClientTrace(uploadCtx, &httptrace.ClientTrace{
 					WroteRequest: func(httptrace.WroteRequestInfo) {
 						wroteRequest.Close()
 					},
@@ -251,7 +259,14 @@ func (c *Client) DialContext(ctx context.Context) (net.Conn, error) {
 				seqStr := strconv.FormatInt(seq, 10)
 				seq += 1
 				if scMinPostsIntervalMs.From > 0 {
-					time.Sleep(time.Duration(scMinPostsIntervalMs.Rand())*time.Millisecond - time.Since(lastWrite))
+					if !nfWaitPacketUpload(uploadCtx, time.Duration(scMinPostsIntervalMs.Rand())*time.Millisecond - time.Since(lastWrite)) {
+						buf.ReleaseMulti(chunk)
+						break
+					}
+				}
+				if uploadCtx.Err() != nil {
+					buf.ReleaseMulti(chunk)
+					break
 				}
 				lastWrite = time.Now()
 				if dynamicXmuxClient != nil && (dynamicXmuxClient.LeftRequests.Add(-1) <= 0 ||
@@ -260,7 +275,7 @@ func (c *Client) DialContext(ctx context.Context) (net.Conn, error) {
 				}
 				go func(hClient DialerClient) {
 					err := hClient.PostPacket(
-						ctx,
+						requestCtx,
 						requestURL.String(),
 						sessionId,
 						seqStr,
@@ -268,14 +283,19 @@ func (c *Client) DialContext(ctx context.Context) (net.Conn, error) {
 					)
 					wroteRequest.Close()
 					if err != nil {
+						cancelUploads()
 						uploadPipeReader.Interrupt()
-						doSplit.Store(false)
+						_ = download.Close()
 					}
 				}(dynamicHTTPClient)
 				if _, ok := dynamicHTTPClient.(*DefaultDialerClient); ok {
-					<-wroteRequest.Wait()
+					select {
+					case <-wroteRequest.Wait():
+					case <-uploadCtx.Done():
+					}
 				}
 			}
+			buf.ReleaseMulti(remainder)
 		}
 	}()
 	return &conn, nil
