@@ -52,12 +52,14 @@ func NewSbStatsService(options option.V2RayStatsServiceOptions) *SbStatsService 
 // For managed selectors, capture the selected member at routing time. Keep
 // the group counter as fallback when no configured member counter exists.
 // Each connection retains the same counter for its entire lifetime.
-func (s *SbStatsService) routedOutboundTag(outbound adapter.Outbound) string {
+func (s *SbStatsService) routedOutboundTag(outbound adapter.Outbound, network string) string {
 	tag := outbound.Tag()
 	if tag == "proxy" && outbound.Type() == "selector" {
 		if selector, ok := outbound.(adapter.OutboundGroup); ok {
-			if selected := selector.Now(); selected != "" && s.outbounds[selected] {
-				return selected
+			if selected := selector.Selected(network); selected != nil {
+				if selectedTag := selected.Tag(); selectedTag != "" && s.outbounds[selectedTag] {
+					return selectedTag
+				}
 			}
 		}
 	}
@@ -67,7 +69,7 @@ func (s *SbStatsService) routedOutboundTag(outbound adapter.Outbound) string {
 func (s *SbStatsService) RoutedConnection(ctx context.Context, conn net.Conn, metadata adapter.InboundContext, matchedRule adapter.Rule, matchOutbound adapter.Outbound) net.Conn {
 	inbound := metadata.Inbound
 	user := metadata.User
-	outbound := s.routedOutboundTag(matchOutbound)
+	outbound := s.routedOutboundTag(matchOutbound, N.NetworkTCP)
 	return s.RoutedConnectionInternal(inbound, outbound, user, conn, true)
 }
 
@@ -105,7 +107,7 @@ func (s *SbStatsService) RoutedConnectionInternal(inbound string, outbound strin
 func (s *SbStatsService) RoutedPacketConnection(ctx context.Context, conn N.PacketConn, metadata adapter.InboundContext, matchedRule adapter.Rule, matchOutbound adapter.Outbound) N.PacketConn {
 	inbound := metadata.Inbound
 	user := metadata.User
-	outbound := s.routedOutboundTag(matchOutbound)
+	outbound := s.routedOutboundTag(matchOutbound, N.NetworkUDP)
 	var readCounter []*atomic.Int64
 	var writeCounter []*atomic.Int64
 	countInbound := inbound != "" && s.inbounds[inbound]
@@ -166,7 +168,7 @@ func (s *SbStatsService) loadOrCreateCounter(name string) *atomic.Int64 {
 func (s *SbStatsService) RoutedFlow(ctx context.Context, metadata adapter.InboundContext, matchedRule adapter.Rule, matchOutbound adapter.Outbound) tun.FlowTracker {
 	inbound := metadata.Inbound
 	user := metadata.User
-	outbound := s.routedOutboundTag(matchOutbound)
+	outbound := s.routedOutboundTag(matchOutbound, metadata.Network)
 	var uplinkCounter []*atomic.Int64
 	var downlinkCounter []*atomic.Int64
 	countInbound := inbound != "" && s.inbounds[inbound]
