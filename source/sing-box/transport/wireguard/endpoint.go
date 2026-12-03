@@ -161,6 +161,8 @@ func (e *Endpoint) Start(postStart bool) error {
 	logger := newNFDeviceLogger(e.options.Logger, e.options.Amnezia != nil)
 	wgDevice := device.NewDevice(e.options.Context, e.returnDevice, bind, logger, e.options.Workers, e.options.PreallocatedBuffersPerPool, e.options.DisablePauses)
 	wgDevice.SetNieFiggerReserved(e.reserved)
+	// Detection only until the recovery backend and lifecycle fences are reviewed.
+	wgDevice.EnableNieFiggerHandshakeDetection(e.options.NFHandshakeDetection && isUDPListener)
 	if e.options.Amnezia != nil {
 		// Observe session transitions before IpcSet starts any peers.
 		wgDevice.SetSessionStateFunc(nfAWGSessionLogger(e.options.Logger))

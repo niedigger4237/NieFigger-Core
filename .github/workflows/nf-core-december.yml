@@ -91,3 +91,6 @@ jobs:
       - name: Targeted NF-Core staged ROOT recovery power API regression with race detector
         working-directory: source/sing-box
         run: go test -race -count=1 -tags 'with_gvisor,with_quic,with_dhcp,with_wireguard,with_utls,with_clash_api,badlinkname,tfogo_checklinkname0' -run '^TestNFPatchZZRootPower' -v ./experimental/clashapi
+      - name: Targeted NF-Core WireGuard handshake detector regression with race detector
+        working-directory: source/wireguard-nf
+        run: go test -race -count=1 -run '^TestNieFiggerHandshakeDetector' -v ./device

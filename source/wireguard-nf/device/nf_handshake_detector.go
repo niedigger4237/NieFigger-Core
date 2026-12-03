@@ -1,0 +1,116 @@
+package device
+
+import (
+	"sync"
+	"sync/atomic"
+	"time"
+)
+
+// Detection only: no timer, I/O, transport mutation or recovery goroutine.
+const (
+	nfHandshakeMinAge     = 30 * time.Second
+	nfHandshakeMinRetries = 5
+	nfHandshakeMaxGap     = 60 * time.Second
+)
+
+type nfHandshakeDetector struct {
+	mu sync.Mutex
+	active atomic.Bool
+	first, last time.Time
+	retries int
+	reported bool
+	epoch uint64
+	nextRecovery time.Time
+	recoveryAttempts int
+}
+
+// Preserve monotonic age for failure evidence; a long wall-clock gap
+// (including device suspend) invalidates stale evidence conservatively.
+func nfHandshakeGap(now, last time.Time) bool {
+	return now.Before(last) || now.Sub(last) > nfHandshakeMaxGap ||
+		now.Round(0).Sub(last.Round(0)) > nfHandshakeMaxGap ||
+		now.Round(0).Before(last.Round(0))
+}
+
+func nfRecoveryBackoff(attempt int) time.Duration {
+	switch attempt {
+	case 0:
+		return time.Minute
+	case 1:
+		return 2*time.Minute
+	case 2:
+		return 4*time.Minute
+	default:
+		return 5*time.Minute
+	}
+}
+
+func (d *nfHandshakeDetector) observeCandidate(now time.Time, retry bool) (int, time.Duration, uint64) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.first.IsZero() || nfHandshakeGap(now, d.last) {
+		d.first = now
+		d.retries = 0
+		d.reported = false
+		d.nextRecovery = time.Time{}
+		d.recoveryAttempts = 0
+		d.epoch++
+		if d.epoch == 0 { d.epoch++ }
+	}
+	d.last = now
+	d.active.Store(true)
+	if retry && d.retries < nfHandshakeMinRetries {
+		d.retries++
+	}
+	age := now.Sub(d.first)
+	if !retry || d.retries < nfHandshakeMinRetries || age < nfHandshakeMinAge || now.Before(d.nextRecovery) {
+		return d.retries, age, 0
+	}
+	d.reported = true
+	d.nextRecovery = now.Add(nfRecoveryBackoff(d.recoveryAttempts))
+	if d.recoveryAttempts < 3 { d.recoveryAttempts++ }
+	return d.retries, age, d.epoch
+}
+
+func (d *nfHandshakeDetector) observe(now time.Time, retry bool) (int, time.Duration, bool) {
+	retries, age, epoch := d.observeCandidate(now, retry)
+	return retries, age, epoch != 0
+}
+
+func (d *nfHandshakeDetector) isCandidate(epoch uint64) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return epoch != 0 && d.active.Load() && d.reported && d.epoch == epoch
+}
+
+func (d *nfHandshakeDetector) reset() {
+	if !d.active.Load() { return }
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.first = time.Time{}
+	d.last = time.Time{}
+	d.retries = 0
+	d.reported = false
+	d.nextRecovery = time.Time{}
+	d.recoveryAttempts = 0
+	d.active.Store(false)
+}
+
+// Configure before starting peers. The current migration only reports
+// candidates; it deliberately does not enable any corrective operation.
+func (device *Device) EnableNieFiggerHandshakeDetection(enabled bool) {
+	device.nfHandshakeDetectionEnabled.Store(enabled)
+}
+
+func (peer *Peer) nfObserveHandshake(retry bool) {
+	if !peer.timersActive() || !peer.device.nfHandshakeDetectionEnabled.Load() {
+		return
+	}
+	if manager := peer.device.pauseManager; manager != nil && (manager.IsDevicePaused() || manager.IsNetworkPaused()) {
+		peer.nfHandshake.reset()
+		return
+	}
+	if retries, age, report := peer.nfHandshake.observe(time.Now(), retry); report {
+		peer.device.log.Verbosef("NieFigger handshake detector: recovery candidate (at least %d retries, elapsed %d s)", retries, int(age.Seconds()))
+	}
+}

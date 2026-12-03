@@ -89,6 +89,7 @@ func (peer *Peer) timersActive() bool {
 }
 
 func expiredRetransmitHandshake(peer *Peer, d time.Duration) {
+	peer.nfObserveHandshake(true)
 	maxAttempts := peer.timers.maxHandshakeAttempts.Load()
 
 	if peer.timers.handshakeAttempts.Load() > maxAttempts {
@@ -194,6 +195,7 @@ func (peer *Peer) timersAnyAuthenticatedPacketSent() {
 
 /* Should be called after any type of authenticated packet is received -- keepalive, data, or handshake. */
 func (peer *Peer) timersAnyAuthenticatedPacketReceived() {
+	peer.nfHandshake.reset()
 	if peer.timersActive() {
 		peer.timers.newHandshake.Del()
 	}
@@ -201,6 +203,7 @@ func (peer *Peer) timersAnyAuthenticatedPacketReceived() {
 
 /* Should be called after a handshake initiation message is sent. */
 func (peer *Peer) timersHandshakeInitiated() {
+	peer.nfObserveHandshake(false)
 	if peer.timersActive() {
 		peer.timers.retransmitHandshake.Mod(peer.retransmitHandshakeTimeout() + time.Millisecond*time.Duration(fastrandn(RekeyTimeoutJitterMaxMs)))
 	}
@@ -209,6 +212,7 @@ func (peer *Peer) timersHandshakeInitiated() {
 
 /* Should be called after a handshake response message is received and processed or when getting key confirmation via the first data message. */
 func (peer *Peer) timersHandshakeComplete() {
+	peer.nfHandshake.reset()
 	if peer.timersActive() {
 		peer.timers.retransmitHandshake.Del()
 	}
@@ -263,6 +267,7 @@ func (peer *Peer) timersStop() {
 	peer.timers.sessionExpired.DelSync()
 	peer.timers.zeroKeyMaterial.DelSync()
 	peer.timers.persistentKeepalive.DelSync()
+	peer.nfHandshake.reset()
 }
 
 func (peer *Peer) retransmitHandshakeTimeout() time.Duration {

@@ -54,6 +54,7 @@ type Device struct {
 	}
 
 	nfReserved atomic.Uint32
+	nfHandshakeDetectionEnabled atomic.Bool
 
 	staticIdentity struct {
 		sync.RWMutex

@@ -139,6 +139,8 @@ func NewEndpoint(ctx context.Context, router adapter.Router, logger log.ContextL
 		Context:         ctx,
 		Logger:          logger,
 		AndroidSocketControl: androidSocketControl,
+		NFHandshakeDetection: len(options.Peers) == 1 && !options.DisablePauses &&
+			(ep.nfRootRebind || (ep.nfVPNRestart && androidSocketControl != nil)),
 		System:          options.System,
 		Handler:         ep,
 		UDPTimeout:      udpTimeout,
