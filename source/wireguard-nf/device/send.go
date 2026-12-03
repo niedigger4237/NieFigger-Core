@@ -467,6 +467,7 @@ func (device *Device) RoutineReadFromTUN() {
 				peer.StagePackets(elemsForPeer)
 				peer.SendStagedPackets()
 			} else {
+				device.nfRequestDownRepair(peer, false)
 				for _, elem := range elemsForPeer.elems {
 					device.PutOutboundBuffer(elem.buffer)
 					device.PutOutboundElement(elem)
@@ -580,6 +581,7 @@ func (device *Device) InputPacket(destination []byte, packetSlices [][]byte) {
 		peer.StagePackets(elemsForPeer)
 		peer.SendStagedPackets()
 	} else {
+		device.nfRequestDownRepair(peer, false)
 		device.PutOutboundBuffer(elem.buffer)
 		device.PutOutboundElement(elem)
 		device.PutOutboundElementsContainer(elemsForPeer)
@@ -639,6 +641,7 @@ func (device *Device) InputPackets(packets []*InputPacketRef) []*InputPacketRef 
 			}
 			peer.SendStagedPackets()
 		} else {
+			device.nfRequestDownRepair(peer, false)
 			for _, elemsForPeer := range containers {
 				for _, elem := range elemsForPeer.elems {
 					device.PutOutboundBuffer(elem.buffer)

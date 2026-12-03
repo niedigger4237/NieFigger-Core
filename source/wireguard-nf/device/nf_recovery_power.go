@@ -25,6 +25,7 @@ func (device *Device) nfRecoveryContextActive() bool {
 // still owns that generation, even if the failure episode is renewed.
 func (device *Device) NotifyNieFiggerUnderlayRestored() {
 	if !device.nfRecoveryContextActive() { return }
+	device.nfRequestDownRepair(nil, true)
 	device.state.Lock()
 	defer device.state.Unlock()
 	device.nfRefillRecoveryLocked(time.Now())
@@ -64,5 +65,6 @@ func (device *Device) SetNieFiggerRootRecoveryPower(idle, refill bool) {
 	device.nfRecoveryIdleUntil.Store(nfRootIdleDeadline(now, idle))
 	if !idle && refill {
 		device.nfRefillRecoveryLocked(now)
+		device.nfRequestDownRepair(nil, true)
 	}
 }

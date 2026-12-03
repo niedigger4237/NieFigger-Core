@@ -27,6 +27,7 @@ type Peer struct {
 	rxBytes           atomic.Uint64  // bytes received from peer
 	lastHandshakeNano atomic.Int64   // nano seconds since epoch
 	nfHandshake       nfHandshakeDetector
+	nfEscalation      nfRecoveryEscalation // protected by device.net.Lock
 
 	sessionState struct {
 		sync.Mutex

@@ -1,0 +1,185 @@
+package device
+
+import "time"
+
+const (
+	nfEscalationMinRebinds = 3
+	nfEscalationMinAge = 5*time.Minute
+	nfEscalationMinInterval = 5*time.Minute
+	nfDownRepairInterval = time.Minute
+)
+
+// Evidence is per failure epoch; the restart cooldown survives Peer.Stop.
+type nfRecoveryEscalation struct {
+	epoch uint64
+	rebinds int
+	lastRestart time.Time
+}
+
+func (e *nfRecoveryEscalation) eligible(epoch uint64, age time.Duration, now time.Time) bool {
+	return epoch != 0 && e.epoch == epoch && e.rebinds >= nfEscalationMinRebinds &&
+		age >= nfEscalationMinAge && (e.lastRestart.IsZero() || now.Sub(e.lastRestart) >= nfEscalationMinInterval)
+}
+
+func (e *nfRecoveryEscalation) recordRebind(epoch uint64) {
+	if epoch == 0 { return }
+	if e.epoch != epoch { e.epoch = epoch; e.rebinds = 0 }
+	if e.rebinds < nfEscalationMinRebinds { e.rebinds++ }
+}
+
+func (e *nfRecoveryEscalation) claimRestart(epoch uint64, age time.Duration, now time.Time) bool {
+	if !e.eligible(epoch,age,now) { return false }
+	e.lastRestart = now
+	e.rebinds = 0
+	return true
+}
+
+// Separate opt-in; not activated by sing-box until the remaining lifecycle,
+// continuation, confirmation and Android priority patches are reviewed.
+func (device *Device) EnableNieFiggerHandshakeRestart(enabled bool) {
+	device.nfHandshakeRestartEnabled.Store(enabled)
+}
+
+func (device *Device) nfRestartEnabled() bool {
+	return device.nfRecoveryContextActive() && device.nfHandshakeRestartEnabled.Load()
+}
+
+func (device *Device) nfNetworkPaused() bool {
+	return device.pauseManager != nil && device.pauseManager.IsNetworkPaused()
+}
+
+func (device *Device) nfOwnsRecoveryPeer(peer *Peer) bool {
+	if peer == nil { return false }
+	device.peers.RLock()
+	defer device.peers.RUnlock()
+	return len(device.peers.keyMap) == 1 && device.peers.keyMap[peer.handshake.remoteStatic] == peer && !peer.deleteOnIdle
+}
+
+func nfRecoveryUpRetryDelays() [3]time.Duration {
+	return [3]time.Duration{250*time.Millisecond,time.Second,2*time.Second}
+}
+
+func nfDownRepairDue(next, now time.Time, restored bool) bool {
+	return restored || !now.Before(next)
+}
+
+type nfDownRepairTicket struct {
+	peer *Peer
+	lifecycle uint64
+	next time.Time
+}
+
+// Async worker only. Once Down is committed, a failed Up is not a new rebind.
+func (device *Device) nfTryRecoveryRestart(peer *Peer, epoch, generation uint64) bool {
+	if !device.nfRestartEnabled() || !device.nfRecoveryLive(peer) { return false }
+	device.state.Lock()
+	device.net.Lock()
+	now:=time.Now()
+	age,active:=peer.nfHandshake.candidateAge(epoch,now)
+	if !active || !device.nfRestartEnabled() || !device.nfRecoveryLive(peer) ||
+		!nfRecoveryAllowed(generation,device.net.nfBindGeneration.Load(),true,device.net.nfLastRecovery,now) ||
+		!device.nfOwnsRecoveryPeer(peer) || !peer.nfHandshake.isCandidate(epoch) ||
+		!peer.nfEscalation.claimRestart(epoch,age,now) {
+		device.net.Unlock()
+		device.state.Unlock()
+		return false
+	}
+	device.state.state.Store(uint32(deviceStateDown))
+	device.net.nfLastRecovery = now
+	device.net.Unlock()
+
+	device.log.Verbosef("NieFigger handshake recovery: restarting WireGuard device only")
+	if err:=device.downLocked();err!=nil {
+		device.log.Errorf("NieFigger handshake recovery: device down reported error: %v",err)
+	}
+	lifecycle:=device.nfLifecycleGeneration
+	ticket:=&nfDownRepairTicket{peer:peer,lifecycle:lifecycle,next:time.Now().Add(nfDownRepairInterval)}
+	device.nfDownRepair.Store(ticket)
+	bindGeneration,attempted,err:=device.nfRecoveryUpLocked(peer,nil)
+	device.state.Unlock()
+	if !attempted || err==nil { return true }
+	device.log.Errorf("NieFigger handshake recovery: device Up failed: %v",err)
+
+	for _,delay:=range nfRecoveryUpRetryDelays() {
+		timer:=time.NewTimer(delay)
+		select {
+		case <-device.nfHandshakeRecoveryContext.Done():
+			timer.Stop()
+			return true
+		case <-timer.C:
+		}
+		device.state.Lock()
+		if device.nfDownRepair.Load()!=ticket || device.nfLifecycleGeneration!=lifecycle {
+			device.state.Unlock()
+			return true
+		}
+		next,attempted,err:=device.nfRecoveryUpLocked(peer,&bindGeneration)
+		bindGeneration=next
+		device.state.Unlock()
+		if !attempted || err==nil { return true }
+		device.log.Errorf("NieFigger handshake recovery: device Up repair failed: %v",err)
+	}
+	device.log.Errorf("NieFigger handshake recovery: fast Up repair exhausted; waiting for traffic or verified underlay")
+	return true
+}
+
+// Caller holds state.Lock. Compare expected generation and commit port/open
+// under the same net lock. A committed restart may finish through device-only
+// pause; native NetworkWake owns a true network pause.
+func (device *Device) nfRecoveryUpLocked(peer *Peer, expected *uint64) (uint64,bool,error) {
+	device.net.Lock()
+	current:=device.net.nfBindGeneration.Load()
+	if (expected!=nil && *expected!=current) || device.deviceState()!=deviceStateDown ||
+		!device.nfRestartEnabled() || device.nfNetworkPaused() || !device.nfOwnsRecoveryPeer(peer) {
+		device.net.Unlock()
+		return current,false,nil
+	}
+	port:=device.net.nfConfiguredPort
+	device.state.state.Store(uint32(deviceStateUp))
+	err:=device.nfBindUpdateLocked(&port)
+	current=device.net.nfBindGeneration.Load()
+	if err!=nil {
+		device.state.state.Store(uint32(deviceStateDown))
+		_ = closeBindLocked(device)
+		device.net.port=port
+		device.net.Unlock()
+		device.nfStopPeersLocked()
+		return current,true,err
+	}
+	device.net.nfLastRecovery=time.Time{}
+	device.net.Unlock()
+	device.nfStartPeersLocked(false)
+	device.nfDownRepair.Store(nil)
+	if peer.timersActive() {
+		peer.timers.retransmitHandshake.Mod(time.Millisecond)
+	}
+	device.log.Verbosef("NieFigger handshake recovery: device Up completed; awaiting handshake")
+	return current,true,nil
+}
+
+// Packet paths only inspect atomic ticket/admission, never take state/net.
+// An underlay event may bypass the traffic cooldown, but not lifecycle gates.
+func (device *Device) nfRequestDownRepair(peer *Peer, restored bool) {
+	ticket:=device.nfDownRepair.Load()
+	if ticket==nil || (peer!=nil && peer!=ticket.peer) || !device.nfRestartEnabled() ||
+		device.nfRecoveryPaused() || !nfDownRepairDue(ticket.next,time.Now(),restored) {
+		return
+	}
+	if !device.net.rebindPending.CompareAndSwap(false,true) { return }
+	go func(){
+		defer device.net.rebindPending.Store(false)
+		device.state.Lock()
+		defer device.state.Unlock()
+		if device.nfDownRepair.Load()!=ticket || device.nfLifecycleGeneration!=ticket.lifecycle ||
+			device.deviceState()!=deviceStateDown || !device.nfRestartEnabled() ||
+			device.nfRecoveryPaused() || !nfDownRepairDue(ticket.next,time.Now(),restored) { return }
+		if !device.nfOwnsRecoveryPeer(ticket.peer) {
+			device.nfDownRepair.Store(nil)
+			return
+		}
+		if _,attempted,err:=device.nfRecoveryUpLocked(ticket.peer,nil);attempted && err!=nil {
+			device.nfDownRepair.Store(&nfDownRepairTicket{peer:ticket.peer,lifecycle:ticket.lifecycle,next:time.Now().Add(nfDownRepairInterval)})
+			device.log.Errorf("NieFigger handshake recovery: deferred Up repair failed: %v",err)
+		}
+	}()
+}

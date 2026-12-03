@@ -34,6 +34,7 @@ func (device *Device) nfScheduleHandshakeRecovery(peer *Peer, epoch uint64) {
 	if !device.net.rebindPending.CompareAndSwap(false, true) { return }
 	go func() {
 		defer device.net.rebindPending.Store(false)
+		if device.nfTryRecoveryRestart(peer, epoch, generation) { return }
 		next, ok, attempted := device.nfRecoverBind(peer, epoch, generation, false)
 		if attempted && !ok {
 			// A failed open gets one bounded repair, canceled on core shutdown.
@@ -68,7 +69,13 @@ func (device *Device) nfRecoverBind(peer *Peer, epoch, generation uint64, retry 
 	if !device.nfRecoveryLive(peer) || (!retry && !peer.nfHandshake.isCandidate(epoch)) {
 		return current, false, false
 	}
-	if !retry { device.net.nfLastRecovery = now }
+	if !retry {
+		if _, active := peer.nfHandshake.candidateAge(epoch, now); !active {
+			return current, false, false
+		}
+		peer.nfEscalation.recordRebind(epoch)
+		device.net.nfLastRecovery = now
+	}
 	port := device.net.nfConfiguredPort
 	device.log.Verbosef("NieFigger handshake recovery: reopening UDP bind (dynamic port=%t, retry=%t)", port == 0, retry)
 	if err := device.nfBindUpdateLocked(&port); err != nil {

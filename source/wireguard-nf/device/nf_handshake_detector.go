@@ -167,3 +167,13 @@ func (d *nfHandshakeDetector) takeFreshResolve() bool {
 	d.freshResolve = false
 	return true
 }
+
+func (d *nfHandshakeDetector) candidateAge(epoch uint64, now time.Time) (time.Duration, bool) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if epoch == 0 || d.epoch != epoch || !d.active.Load() || !d.reported ||
+		d.first.IsZero() || nfHandshakeGap(now, d.last) {
+		return 0, false
+	}
+	return now.Sub(d.first), true
+}

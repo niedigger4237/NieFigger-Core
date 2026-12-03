@@ -59,6 +59,9 @@ type Device struct {
 	nfReserved atomic.Uint32
 	nfHandshakeDetectionEnabled atomic.Bool
 	nfHandshakeRecoveryEnabled atomic.Bool
+	nfHandshakeRestartEnabled atomic.Bool
+	nfLifecycleGeneration uint64 // protected by state.Lock
+	nfDownRepair atomic.Pointer[nfDownRepairTicket]
 	nfHandshakeRecoveryContext context.Context
 	nfRecoveryIdleUntil atomic.Int64
 
@@ -207,6 +210,8 @@ func removePeerLocked(device *Device, peer *Peer, key NoisePublicKey) {
 func (device *Device) changeState(want deviceState) (err error) {
 	device.state.Lock()
 	defer device.state.Unlock()
+	device.nfLifecycleGeneration++
+	device.nfDownRepair.Store(nil)
 	old := device.deviceState()
 	if old == deviceStateClosed {
 		// once closed, always closed
@@ -250,6 +255,12 @@ func (device *Device) upLocked() error {
 		device.net.Unlock()
 	}
 
+	device.nfStartPeersLocked(true)
+	return nil
+}
+
+// Caller holds state.Lock, never net.Lock across IPC or peer startup.
+func (device *Device) nfStartPeersLocked(sendKeepalive bool) {
 	// The IPC set operation waits for peers to be created before calling Start() on them,
 	// so if there's a concurrent IPC set request happening, we should wait for it to complete.
 	device.ipcMutex.Lock()
@@ -267,11 +278,10 @@ func (device *Device) upLocked() error {
 	device.peers.RUnlock()
 	for _, peer := range peers {
 		peer.Start()
-		if !peer.persistentKeepaliveInterval.Load().IsZero() {
+		if sendKeepalive && !peer.persistentKeepaliveInterval.Load().IsZero() {
 			peer.SendKeepalive()
 		}
 	}
-	return nil
 }
 
 // downLocked attempts to bring the device down.
@@ -282,12 +292,22 @@ func (device *Device) downLocked() error {
 		device.log.Errorf("Bind close failed: %v", err)
 	}
 
+	device.nfStopPeersLocked()
+	return err
+}
+
+// Do not retain peers.RLock while joining timers: a timer may need
+// staticIdentity.RLock while SetPrivateKey waits for peers.Lock.
+func (device *Device) nfStopPeersLocked() {
 	device.peers.RLock()
+	peers := make([]*Peer, 0, len(device.peers.keyMap))
 	for _, peer := range device.peers.keyMap {
-		peer.Stop()
+		peers = append(peers, peer)
 	}
 	device.peers.RUnlock()
-	return err
+	for _, peer := range peers {
+		peer.Stop()
+	}
 }
 
 func (device *Device) Up() error {
@@ -739,6 +759,8 @@ func (device *Device) Close() {
 	if device.isClosed() {
 		return
 	}
+	device.nfLifecycleGeneration++
+	device.nfDownRepair.Store(nil)
 	device.state.state.Store(uint32(deviceStateClosed))
 	device.log.Verbosef("Device closing")
 
