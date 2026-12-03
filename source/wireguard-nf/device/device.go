@@ -60,6 +60,7 @@ type Device struct {
 	nfHandshakeDetectionEnabled atomic.Bool
 	nfHandshakeRecoveryEnabled atomic.Bool
 	nfHandshakeRecoveryContext context.Context
+	nfRecoveryIdleUntil atomic.Int64
 
 	staticIdentity struct {
 		sync.RWMutex
@@ -235,6 +236,13 @@ func (device *Device) upLocked() error {
 	if err := device.BindUpdate(); err != nil {
 		device.log.Errorf("Unable to update bind: %v", err)
 		return err
+	}
+
+	// Successful native Down -> Up renews the transport and its recovery budget.
+	if device.nfHandshakeRecoveryEnabled.Load() {
+		device.net.Lock()
+		device.net.nfLastRecovery = time.Time{}
+		device.net.Unlock()
 	}
 
 	// The IPC set operation waits for peers to be created before calling Start() on them,

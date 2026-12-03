@@ -119,7 +119,7 @@ func (peer *Peer) nfObserveHandshake(retry bool) {
 	if !peer.timersActive() || !peer.device.nfHandshakeDetectionEnabled.Load() {
 		return
 	}
-	if manager := peer.device.pauseManager; manager != nil && (manager.IsDevicePaused() || manager.IsNetworkPaused()) {
+	if peer.device.nfRecoveryPaused() {
 		peer.nfHandshake.reset()
 		return
 	}
@@ -127,4 +127,26 @@ func (peer *Peer) nfObserveHandshake(retry bool) {
 		peer.device.log.Verbosef("NieFigger handshake detector: recovery candidate (at least %d retries, elapsed %d s)", retries, int(age.Seconds()))
 		peer.device.nfScheduleHandshakeRecovery(peer, epoch)
 	}
+}
+
+// Refill only live failure evidence on a verified underlay recovery.
+// Invalidate queued candidates but preserve the failure age/retry count.
+func (d *nfHandshakeDetector) refill(now time.Time) bool {
+	if !d.active.Load() {
+		return false
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if !d.active.Load() || d.first.IsZero() || nfHandshakeGap(now, d.last) {
+		return false
+	}
+	d.epoch++
+	if d.epoch == 0 {
+		d.epoch++
+	}
+	d.nextRecovery = time.Time{}
+	d.recoveryAttempts = 0
+	d.reported = false
+	d.reopened = false
+	return true
 }

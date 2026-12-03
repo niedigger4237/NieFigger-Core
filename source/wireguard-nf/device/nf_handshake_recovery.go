@@ -12,7 +12,8 @@ func (device *Device) EnableNieFiggerHandshakeRecovery(enabled bool) {
 
 func (device *Device) nfRecoveryPaused() bool {
 	manager := device.pauseManager
-	return manager != nil && (manager.IsDevicePaused() || manager.IsNetworkPaused())
+	return (manager != nil && (manager.IsDevicePaused() || manager.IsNetworkPaused())) ||
+		nfRootIdleActive(time.Now(), device.nfRecoveryIdleUntil.Load())
 }
 
 func (device *Device) nfRecoveryLive(peer *Peer) bool {
