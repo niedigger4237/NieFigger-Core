@@ -52,24 +52,3 @@ jobs:
       - name: Targeted NF-Core 0013 upstream VLESS record bounds regression with race detector
         working-directory: source/sing-box
         run: go test -race -count=1 -tags 'with_gvisor,with_quic,with_dhcp,with_wireguard,with_utls,with_clash_api,badlinkname,tfogo_checklinkname0' -run '^TestNFPatch0013' -v ./protocol/vless/encryption
-      - name: Targeted NF-Core 0014 XHTTP auto mode and pool selection regression with race detector
-        working-directory: source/sing-box
-        run: go test -race -count=1 -tags 'with_gvisor,with_quic,with_dhcp,with_wireguard,with_utls,with_clash_api,badlinkname,tfogo_checklinkname0' -run '^TestNFPatch0014' -v ./transport/v2rayxhttp
-      - name: Targeted NF-Core 0014a XHTTP stream acquisition regression with race detector
-        working-directory: source/sing-box
-        run: go test -race -count=1 -tags 'with_gvisor,with_quic,with_dhcp,with_wireguard,with_utls,with_clash_api,badlinkname,tfogo_checklinkname0' -run '^TestNFPatch0014a' -v ./transport/v2rayxhttp
-      - name: Targeted NF-Core 0014b XHTTP H1 upload socket pool regression with race detector
-        working-directory: source/sing-box
-        run: go test -race -count=1 -tags 'with_gvisor,with_quic,with_dhcp,with_wireguard,with_utls,with_clash_api,badlinkname,tfogo_checklinkname0' -run '^TestNFPatch0014b' -v ./transport/v2rayxhttp
-      - name: Targeted NF-Core 0014c XHTTP packet cancellation regression with race detector
-        working-directory: source/sing-box
-        run: go test -race -count=1 -tags 'with_gvisor,with_quic,with_dhcp,with_wireguard,with_utls,with_clash_api,badlinkname,tfogo_checklinkname0' -run '^TestNFPatch0014c' -v ./transport/v2rayxhttp
-      - name: Targeted NF-Core 0014d XHTTP H1 lease cancellation and response ownership regression with race detector
-        working-directory: source/sing-box
-        run: go test -race -count=1 -tags 'with_gvisor,with_quic,with_dhcp,with_wireguard,with_utls,with_clash_api,badlinkname,tfogo_checklinkname0' -run '^TestNFPatch0014d' -v ./transport/v2rayxhttp
-      - name: Targeted NF-Core 0014e XHTTP XMUX atomic ownership regression with race detector
-        working-directory: source/sing-box
-        run: go test -race -count=1 -tags 'with_gvisor,with_quic,with_dhcp,with_wireguard,with_utls,with_clash_api,badlinkname,tfogo_checklinkname0' -run '^TestNFPatch0014e' -v ./transport/v2rayxhttp
-      - name: Targeted NF-Core 0014f XHTTP XMUX generation and transient holds regression with race detector
-        working-directory: source/sing-box
-        run: go test -race -count=1 -tags 'with_gvisor,with_quic,with_dhcp,with_wireguard,with_utls,with_clash_api,badlinkname,tfogo_checklinkname0' -run '^TestNFPatch0014f' -v ./transport/v2rayxhttp

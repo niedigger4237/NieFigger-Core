@@ -44,12 +44,9 @@ type Client struct {
 	getHTTPClient2  func() (DialerClient, *XmuxClient)
 	xmuxManager     *XmuxManager
 	xmuxManager2    *XmuxManager
-	poolMu sync.Mutex
-	poolGeneration atomic.Uint64
 }
 
 func NewClient(ctx context.Context, logger log.ContextLogger, dialer N.Dialer, serverAddr M.Socksaddr, options option.V2RayXHTTPOptions, tlsConfig tls.Config) (adapter.V2RayClientTransport, error) {
-	options.Mode = resolveClientMode(options.Mode, isRealityTLS(tlsConfig), options.Download != nil)
 	if tlsConfig != nil && len(tlsConfig.NextProtos()) == 0 {
 		tlsConfig.SetNextProtos([]string{"h2"})
 	}
@@ -74,7 +71,7 @@ func NewClient(ctx context.Context, logger log.ContextLogger, dialer N.Dialer, s
 		return createHTTPClient(ctx, dest, dialer, &options.V2RayXHTTPBaseOptions, tlsConfig)
 	})
 	getHTTPClient := func() (DialerClient, *XmuxClient) {
-		xmuxClient := xmuxManager.AcquireXmuxClient(ctx)
+		xmuxClient := xmuxManager.GetXmuxClient(ctx)
 		return xmuxClient.XmuxConn.(DialerClient), xmuxClient
 	}
 	baseRequestURL2 := baseRequestURL
@@ -113,7 +110,7 @@ func NewClient(ctx context.Context, logger log.ContextLogger, dialer N.Dialer, s
 			return createHTTPClient(ctx, dest2, dialer2, &options2.V2RayXHTTPBaseOptions, tlsConfig2)
 		})
 		getHTTPClient2 = func() (DialerClient, *XmuxClient) {
-			xmuxClient2 := xmuxManager2.AcquireXmuxClient(ctx)
+			xmuxClient2 := xmuxManager2.GetXmuxClient(ctx)
 			return xmuxClient2.XmuxConn.(DialerClient), xmuxClient2
 		}
 	}
@@ -138,9 +135,14 @@ func (c *Client) DialContext(ctx context.Context) (net.Conn, error) {
 	}
 	requestURL := c.baseRequestURL
 	requestURL2 := c.baseRequestURL2
-	httpClient, xmuxClient, httpClient2, xmuxClient2, generation := c.nfAcquirePair()
-	// The manager already reserved each selected client. Shared download
-	// uses the same reservation; a separate manager owns its own.
+	httpClient, xmuxClient := c.getHTTPClient()
+	httpClient2, xmuxClient2 := c.getHTTPClient2()
+	if xmuxClient != nil {
+		xmuxClient.AddOpenUsage(1)
+	}
+	if xmuxClient2 != nil && xmuxClient2 != xmuxClient {
+		xmuxClient2.AddOpenUsage(1)
+	}
 	var closed atomic.Int32
 	reader, writer := io.Pipe()
 	conn := splitConn{
@@ -164,13 +166,7 @@ func (c *Client) DialContext(ctx context.Context) (net.Conn, error) {
 			xmuxClient.LeftRequests.Add(-1)
 		}
 		conn.reader, conn.remoteAddr, conn.localAddr, err = httpClient.OpenStream(ctx, requestURL.String(), sessionId, reader, false)
-		if err != nil {
-			conn.onClose()
-			_ = writer.Close()
-			_ = reader.Close()
-			if conn.reader != nil {
-				_ = conn.reader.Close()
-			}
+		if err != nil { // browser dialer only
 			return nil, err
 		}
 		return &conn, nil
@@ -179,13 +175,7 @@ func (c *Client) DialContext(ctx context.Context) (net.Conn, error) {
 			xmuxClient2.LeftRequests.Add(-1)
 		}
 		conn.reader, conn.remoteAddr, conn.localAddr, err = httpClient2.OpenStream(ctx, requestURL2.String(), sessionId, nil, false)
-		if err != nil {
-			conn.onClose()
-			_ = writer.Close()
-			_ = reader.Close()
-			if conn.reader != nil {
-				_ = conn.reader.Close()
-			}
+		if err != nil { // browser dialer only
 			return nil, err
 		}
 	}
@@ -194,13 +184,7 @@ func (c *Client) DialContext(ctx context.Context) (net.Conn, error) {
 			xmuxClient.LeftRequests.Add(-1)
 		}
 		_, _, _, err = httpClient.OpenStream(ctx, requestURL.String(), sessionId, reader, true)
-		if err != nil {
-			conn.onClose()
-			_ = writer.Close()
-			_ = reader.Close()
-			if conn.reader != nil {
-				_ = conn.reader.Close()
-			}
+		if err != nil { // browser dialer only
 			return nil, err
 		}
 		return &conn, nil
@@ -217,33 +201,12 @@ func (c *Client) DialContext(ctx context.Context) (net.Conn, error) {
 		uploadPipeWriter,
 		maxUploadSize,
 	}
-	// Packet-up uploads belong to the logical stream, not the dial context.
-	uploadCtx, cancelUploads := context.WithCancel(context.WithoutCancel(ctx))
-	previousClose := conn.onClose
-	conn.onClose = func() {
-		cancelUploads()
-		uploadPipeReader.Interrupt()
-		previousClose()
-	}
-	download := conn.reader
-	// Keep the worker's current upload client alive independently of the
-	// connection reservation, which may be released concurrently on Close.
-	if xmuxClient != nil {
-		xmuxClient.addHold(1)
-	}
 	go func() {
 		var seq int64
 		var lastWrite time.Time
 		dynamicHTTPClient := httpClient
 		dynamicXmuxClient := xmuxClient
-		rotated := false
-		releaseWorker := func() {
-			if dynamicXmuxClient != nil {
-				if rotated { dynamicXmuxClient.AddOpenUsage(-1) } else { dynamicXmuxClient.addHold(-1) }
-			}
-		}
-		defer releaseWorker()
-		for uploadCtx.Err() == nil {
+		for {
 			// by offloading the uploads into a buffered pipe, multiple conn.Write
 			// calls get automatically batched together into larger POST requests.
 			// without batching, bandwidth is extremely limited.
@@ -251,14 +214,15 @@ func (c *Client) DialContext(ctx context.Context) (net.Conn, error) {
 			if err != nil {
 				break
 			}
-			for uploadCtx.Err() == nil {
+			doSplit := atomic.Bool{}
+			for doSplit.Store(true); doSplit.Load(); {
 				var chunk buf.MultiBuffer
 				remainder, chunk = buf.SplitSize(remainder, maxUploadSize)
 				if chunk.IsEmpty() {
 					break
 				}
 				wroteRequest := done.New()
-				requestCtx := httptrace.WithClientTrace(uploadCtx, &httptrace.ClientTrace{
+				ctx := httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
 					WroteRequest: func(httptrace.WroteRequestInfo) {
 						wroteRequest.Close()
 					},
@@ -266,53 +230,16 @@ func (c *Client) DialContext(ctx context.Context) (net.Conn, error) {
 				seqStr := strconv.FormatInt(seq, 10)
 				seq += 1
 				if scMinPostsIntervalMs.From > 0 {
-					if !nfWaitPacketUpload(uploadCtx, time.Duration(scMinPostsIntervalMs.Rand())*time.Millisecond - time.Since(lastWrite)) {
-						buf.ReleaseMulti(chunk)
-						break
-					}
-				}
-				if uploadCtx.Err() != nil {
-					buf.ReleaseMulti(chunk)
-					break
-				}
-				if c.poolGeneration.Load() != generation {
-					buf.ReleaseMulti(chunk)
-					cancelUploads()
-					uploadPipeReader.Interrupt()
-					_ = download.Close()
-					break
+					time.Sleep(time.Duration(scMinPostsIntervalMs.Rand())*time.Millisecond - time.Since(lastWrite))
 				}
 				lastWrite = time.Now()
 				if dynamicXmuxClient != nil && (dynamicXmuxClient.LeftRequests.Add(-1) <= 0 ||
 					(dynamicXmuxClient.UnreusableAt != time.Time{} && lastWrite.After(dynamicXmuxClient.UnreusableAt))) {
-					nextHTTP, nextXmux, ok := c.nfRotateUpload(uploadCtx, generation)
-					if !ok {
-						buf.ReleaseMulti(chunk)
-						cancelUploads()
-						uploadPipeReader.Interrupt()
-						_ = download.Close()
-						break
-					}
-					releaseWorker()
-					dynamicHTTPClient, dynamicXmuxClient = nextHTTP, nextXmux
-					rotated = true
+					dynamicHTTPClient, dynamicXmuxClient = c.getHTTPClient()
 				}
-				if uploadCtx.Err() != nil {
-					buf.ReleaseMulti(chunk)
-					break
-				}
-				// The worker holds a reservation while adding this request
-				// reservation. Rotation or stream close cannot retire an
-				// in-flight POST before its own release.
-				if dynamicXmuxClient != nil {
-					dynamicXmuxClient.addHold(1)
-				}
-				go func(hClient DialerClient, lease *XmuxClient) {
-					if lease != nil {
-						defer lease.addHold(-1)
-					}
+				go func(hClient DialerClient) {
 					err := hClient.PostPacket(
-						requestCtx,
+						ctx,
 						requestURL.String(),
 						sessionId,
 						seqStr,
@@ -320,81 +247,25 @@ func (c *Client) DialContext(ctx context.Context) (net.Conn, error) {
 					)
 					wroteRequest.Close()
 					if err != nil {
-						cancelUploads()
 						uploadPipeReader.Interrupt()
-						_ = download.Close()
+						doSplit.Store(false)
 					}
-				}(dynamicHTTPClient, dynamicXmuxClient)
+				}(dynamicHTTPClient)
 				if _, ok := dynamicHTTPClient.(*DefaultDialerClient); ok {
-					select {
-					case <-wroteRequest.Wait():
-					case <-uploadCtx.Done():
-					}
+					<-wroteRequest.Wait()
 				}
 			}
-			buf.ReleaseMulti(remainder)
 		}
 	}()
 	return &conn, nil
 }
 
-// Pair both directions in the same pool generation.
-func (c *Client) nfAcquirePair() (DialerClient, *XmuxClient, DialerClient, *XmuxClient, uint64) {
-	c.poolMu.Lock()
-	defer c.poolMu.Unlock()
-	main, mainLease := c.getHTTPClient()
-	down, downLease := main, mainLease
-	if c.xmuxManager2 != nil {
-		down, downLease = c.getHTTPClient2()
-	}
-	return main, mainLease, down, downLease, c.poolGeneration.Load()
-}
-
-func (c *Client) nfRotateUpload(ctx context.Context, generation uint64) (DialerClient, *XmuxClient, bool) {
-	c.poolMu.Lock()
-	defer c.poolMu.Unlock()
-	if ctx.Err() != nil || c.poolGeneration.Load() != generation {
-		return nil, nil, false
-	}
-	client, lease := c.getHTTPClient()
-	return client, lease, true
-}
-
 func (c *Client) Close() error {
-	c.poolMu.Lock()
-	defer c.poolMu.Unlock()
-	c.poolGeneration.Add(1)
 	c.xmuxManager.Close()
 	if c.xmuxManager2 != nil {
 		c.xmuxManager2.Close()
 	}
 	return nil
-}
-
-// Auto follows Xray: REALITY uses stream-one, or stream-up when split.
-func resolveClientMode(mode string, reality, download bool) string {
-	if mode != "" && mode != "auto" {
-		return mode
-	}
-	if !reality {
-		return "packet-up"
-	}
-	if download {
-		return "stream-up"
-	}
-	return "stream-one"
-}
-
-func isRealityTLS(config tls.Config) bool {
-	for config != nil {
-		if wrapper, ok := config.(*tls.KTLSClientConfig); ok {
-			config = wrapper.Config
-			continue
-		}
-		marker, ok := config.(interface{ IsRealityClient() bool })
-		return ok && marker.IsRealityClient()
-	}
-	return false
 }
 
 func decideHTTPVersion(tlsConfig tls.Config) string {
@@ -518,6 +389,7 @@ func createHTTPClient(ctx context.Context, dest M.Socksaddr, dialer N.Dialer, op
 			Transport: transport,
 		},
 		httpVersion:    httpVersion,
+		uploadRawPool:  &sync.Pool{},
 		dialUploadConn: dialContext,
 	}
 	return client

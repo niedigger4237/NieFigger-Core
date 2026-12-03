@@ -40,7 +40,7 @@ type DefaultDialerClient struct {
 	closed      bool
 	httpVersion string
 	// pool of net.Conn, created using dialUploadConn
-	uploadRawPool  nfH1UploadPool
+	uploadRawPool  *sync.Pool
 	dialUploadConn func(ctxInner context.Context) (net.Conn, error)
 
 	mtx sync.RWMutex
@@ -53,9 +53,7 @@ func (c *DefaultDialerClient) Close() {
 		return
 	}
 	c.closed = true
-	c.uploadRawPool.close()
-	// Keep http.Client.Transport immutable while requests are running.
-	_ = force_close.ResetTransport(c.client.Transport)
+	c.client.Transport = force_close.ResetTransport(c.client.Transport)
 }
 
 func (c *DefaultDialerClient) IsClosed() bool {
@@ -64,107 +62,72 @@ func (c *DefaultDialerClient) IsClosed() bool {
 	return c.closed
 }
 
-func (c *DefaultDialerClient) OpenStream(ctx context.Context, url string, sessionId string, body io.Reader, uploadOnly bool) (io.ReadCloser, net.Addr, net.Addr, error) {
-	// The caller context is a dial lifetime, not a stream lifetime. Honor it
-	// until acquisition, then keep the existing explicit stream cancellation.
-	if err := ctx.Err(); err != nil {
-		common.Close(body)
-		return nil, nil, nil, err
-	}
-	if c.IsClosed() {
-		common.Close(body)
-		return nil, nil, nil, net.ErrClosed
-	}
-	type acquisition struct {
-		remote, local net.Addr
-		err error
-	}
-	acquired := make(chan acquisition, 1)
-	var publishOnce sync.Once
-	publish := func(result acquisition) {
-		publishOnce.Do(func() { acquired <- result })
-	}
-	reqCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
-	reqCtx = httptrace.WithClientTrace(reqCtx, &httptrace.ClientTrace{
-		GotConn: func(info httptrace.GotConnInfo) {
-			publish(acquisition{remote: info.Conn.RemoteAddr(), local: info.Conn.LocalAddr()})
+func (c *DefaultDialerClient) OpenStream(ctx context.Context, url string, sessionId string, body io.Reader, uploadOnly bool) (wrc io.ReadCloser, remoteAddr, localAddr net.Addr, err error) {
+	// this is done when the TCP/UDP connection to the server was established,
+	// and we can unblock the Dial function and print correct net addresses in
+	// logs
+	gotConn := done.New()
+	ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
+		GotConn: func(connInfo httptrace.GotConnInfo) {
+			remoteAddr = connInfo.Conn.RemoteAddr()
+			localAddr = connInfo.Conn.LocalAddr()
+			gotConn.Close()
 		},
 	})
-	method := "GET"
+	method := "GET" // stream-down
 	if body != nil {
-		method = c.options.GetNormalizedUplinkHTTPMethod()
+		method = c.options.GetNormalizedUplinkHTTPMethod() // stream-up/one
 	}
+	reqCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	req, err := http.NewRequestWithContext(reqCtx, method, url, body)
 	if err != nil {
 		cancel()
-		common.Close(body)
 		return nil, nil, nil, err
 	}
 	FillStreamRequest(req, sessionId, "", c.options)
-	wrc := &WaitReadCloser{wait: done.New(), Cancel: cancel}
+	wrc = &WaitReadCloser{wait: done.New(), Cancel: cancel}
 	go func() {
-		resp, err := c.client.Do(req)
+		var resp *http.Response
+		resp, err = c.client.Do(req)
 		if err != nil {
-			// Never write to named return values after acquisition.
-			publish(acquisition{err: err})
-			if !uploadOnly && !errors.Is(err, context.Canceled) {
+			if !uploadOnly && !errors.Is(err, context.Canceled) { // stream-down is enough
 				c.Close()
 			}
 			cancel()
+			gotConn.Close()
 			common.Close(body)
 			wrc.Close()
 			return
 		}
-		// A custom transport can complete without a GotConn callback.
-		// Publish a result rather than leave the caller blocked forever.
-		publish(acquisition{})
-		if resp.StatusCode != 200 || uploadOnly {
+		if resp.StatusCode != 200 || uploadOnly { // stream-up
 			io.Copy(io.Discard, resp.Body)
-			resp.Body.Close()
+			resp.Body.Close() // if it is called immediately, the upload will be interrupted also
 			common.Close(body)
 			cancel()
 			wrc.Close()
 			return
 		}
-		wrc.Set(resp.Body)
+		wrc.(*WaitReadCloser).Set(resp.Body)
 	}()
-	select {
-	case result := <-acquired:
-		if result.err != nil {
-			cancel()
-			wrc.Close()
-			common.Close(body)
-			return nil, nil, nil, result.err
-		}
-		return wrc, result.remote, result.local, nil
-	case <-ctx.Done():
-		cancel()
-		wrc.Close()
-		common.Close(body)
-		return nil, nil, nil, ctx.Err()
-	}
+	<-gotConn.Wait()
+	return
 }
 
 func (c *DefaultDialerClient) PostPacket(ctx context.Context, url string, sessionId string, seqStr string, payload buf.MultiBuffer) error {
 	method := c.options.GetNormalizedUplinkHTTPMethod()
-	req, err := http.NewRequestWithContext(ctx, method, url, nil)
+	req, err := http.NewRequestWithContext(context.WithoutCancel(ctx), method, url, nil)
 	if err != nil {
-		buf.ReleaseMulti(payload)
 		return err
 	}
 	FillPacketRequest(req, sessionId, seqStr, payload, c.options)
-	if err := ctx.Err(); err != nil { return err }
-	if c.IsClosed() { return net.ErrClosed }
 	if c.httpVersion != "1.1" {
 		resp, err := c.client.Do(req)
 		if err != nil {
-			// Cancellation of one logical stream must not retire shared XMUX.
-			if ctx.Err() == nil { c.Close() }
+			c.Close()
 			return err
 		}
-		_, readErr := io.Copy(io.Discard, resp.Body)
-		_ = resp.Body.Close()
-		if readErr != nil { return readErr }
+		io.Copy(io.Discard, resp.Body)
+		defer resp.Body.Close()
 		if resp.StatusCode != 200 {
 			return E.New("bad status code: ", resp.Status)
 		}
@@ -175,70 +138,49 @@ func (c *DefaultDialerClient) PostPacket(ctx context.Context, url string, sessio
 		// request
 		requestBuff := new(bytes.Buffer)
 		requestBuff.Grow(512 + int(req.ContentLength))
-		// Request.Write invokes the context's HTTP trace even for a memory
-		// buffer. Serialize a trace-free shallow copy: only the successful
-		// raw socket write below may publish WroteRequest. Keep req and
-		// the socket operation bound to the original cancellable context.
-		if err := req.WithContext(context.Background()).Write(requestBuff); err != nil {
-			return err
-		}
+		common.Must(req.Write(requestBuff))
+		var uploadConn any
+		var h1UploadConn *H1Conn
 		for {
-			if err := ctx.Err(); err != nil { return err }
-			h1UploadConn, err := c.uploadRawPool.take()
-			if err != nil { return err }
-			newConnection := h1UploadConn == nil
+			uploadConn = c.uploadRawPool.Get()
+			newConnection := uploadConn == nil
 			if newConnection {
-				newConn, err := c.dialUploadConn(ctx)
-				if err != nil { return err }
-				h1UploadConn = NewH1Conn(newConn)
-				if !c.uploadRawPool.adopt(h1UploadConn) { return net.ErrClosed }
-			}
-			retry := false
-			err = nfH1UseSocket(ctx, &c.uploadRawPool, h1UploadConn, func() error {
-				n, err := h1UploadConn.Write(requestBuff.Bytes())
-				if err == nil && n != requestBuff.Len() {
-					err = io.ErrShortWrite
-				}
+				newConn, err := c.dialUploadConn(context.WithoutCancel(ctx))
 				if err != nil {
-					// Retry only a stale reused socket before any bytes were sent.
-					retry = !newConnection && n == 0
 					return err
 				}
-				// Raw H1 writes bypass net/http. Notify the upload worker so
-				// other packets may progress while this request owns its socket.
-				if trace := httptrace.ContextClientTrace(ctx); trace != nil && trace.WroteRequest != nil {
-					trace.WroteRequest(httptrace.WroteRequestInfo{})
-				}
-				// Read the response for this request before returning the
-				// socket. A later logical stream must not inherit its response.
-				for {
+				h1UploadConn = NewH1Conn(newConn)
+				uploadConn = h1UploadConn
+			} else {
+				h1UploadConn = uploadConn.(*H1Conn)
+
+				// TODO: Replace 0 here with a config value later
+				// Or add some other condition for optimization purposes
+				if h1UploadConn.UnreadedResponsesCount > 0 {
 					resp, err := http.ReadResponse(h1UploadConn.RespBufReader, req)
 					if err != nil {
-						return fmt.Errorf("error while reading response: %w", err)
+						c.Close()
+						return fmt.Errorf("error while reading response: %s", err.Error())
 					}
-					_, readErr := io.Copy(io.Discard, resp.Body)
-					closeErr := resp.Body.Close()
-					if readErr != nil {
-						return readErr
-					}
-					if closeErr != nil {
-						return closeErr
-					}
-					if resp.StatusCode >= 100 && resp.StatusCode < 200 && resp.StatusCode != http.StatusSwitchingProtocols {
-						continue
-					}
-					if resp.StatusCode != http.StatusOK {
+					io.Copy(io.Discard, resp.Body)
+					defer resp.Body.Close()
+					if resp.StatusCode != 200 {
 						return fmt.Errorf("got non-200 error response code: %d", resp.StatusCode)
 					}
-					if resp.Close || req.Close {
-						c.uploadRawPool.discard(h1UploadConn)
-					}
-					return nil
 				}
-			})
-			if err == nil { break }
-			if ctx.Err() != nil || !retry { return err }
+			}
+			_, err := h1UploadConn.Write(requestBuff.Bytes())
+			// if the write failed, we try another connection from
+			// the pool, until the write on a new connection fails.
+			// failed writes to a pooled connection are normal when
+			// the connection has been closed in the meantime.
+			if err == nil {
+				break
+			} else if newConnection {
+				return err
+			}
 		}
+		c.uploadRawPool.Put(uploadConn)
 	}
 	return nil
 }
