@@ -4,4 +4,4 @@ sing-box-tag=v1.14.6-extended-2.7.4
 wireguard=v0.0.8-extended-1.6.3
 sing-tun=v0.9.7-0.20261126024553-adc31e26d330
 utls=89a07ad380e263f7c3b406a3f7beb2a70dea263c
-review-stage=0012
+review-stage=0013
