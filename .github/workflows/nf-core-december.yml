@@ -34,3 +34,6 @@ jobs:
       - name: Targeted NF-Core 0004 AWG logging regression with race detector
         working-directory: source/sing-box
         run: go test -race -count=1 -tags 'with_gvisor,with_quic,with_dhcp,with_wireguard,with_utls,with_clash_api,badlinkname,tfogo_checklinkname0' -run '^TestNFPatch0004' -v ./transport/wireguard
+      - name: Targeted NF-Core 0005 native TUN route sets regression with race detector
+        working-directory: source/sing-box
+        run: go test -race -count=1 -tags 'with_gvisor,with_quic,with_dhcp,with_wireguard,with_utls,with_clash_api,badlinkname,tfogo_checklinkname0' -run '^TestNFPatch0005' -v ./protocol/tun
