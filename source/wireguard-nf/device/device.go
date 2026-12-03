@@ -874,17 +874,30 @@ func (device *Device) BindSetMark(mark uint32) error {
 // scheduleBindUpdate reopens the bind from a new goroutine: the send and
 // receive paths that report conn.ErrRebindRequired run under the net read
 // lock or are waited for by closeBindLocked.
-func (device *Device) scheduleBindUpdate() {
+func (device *Device) scheduleBindUpdate(generation uint64) {
+	if generation != device.net.nfBindGeneration.Load() || !device.isUp() {
+		return
+	}
 	if !device.net.rebindPending.CompareAndSwap(false, true) {
 		return
 	}
 	go func() {
 		defer device.net.rebindPending.Store(false)
-		err := device.BindUpdate()
-		if err != nil {
+		if err := device.nfSocketErrorBindUpdate(generation); err != nil {
 			device.log.Errorf("Failed to reopen bind: %v", err)
 		}
 	}()
+}
+
+// An error belongs to the bind that reported it. A queued worker must not
+// close a replacement opened by native handover, IPC, or NF recovery.
+func (device *Device) nfSocketErrorBindUpdate(generation uint64) error {
+	device.net.Lock()
+	defer device.net.Unlock()
+	if generation != device.net.nfBindGeneration.Load() || !device.isUp() {
+		return nil
+	}
+	return device.nfBindUpdateLocked(nil)
 }
 
 func (device *Device) BindUpdate() error {
@@ -947,8 +960,9 @@ func (device *Device) nfBindUpdateLocked(requestedPort *uint16) error {
 	device.queue.decryption.wg.Add(len(recvFns)) // each RoutineReceiveIncoming goroutine writes to device.queue.decryption
 	device.queue.handshake.wg.Add(len(recvFns))  // each RoutineReceiveIncoming goroutine writes to device.queue.handshake
 	batchSize := netc.bind.BatchSize()
+	generation := device.net.nfBindGeneration.Load()
 	for _, fn := range recvFns {
-		go device.RoutineReceiveIncoming(batchSize, fn)
+		go device.routineReceiveIncoming(batchSize, fn, generation)
 	}
 
 	device.log.Verbosef("UDP bind has been updated")

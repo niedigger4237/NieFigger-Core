@@ -198,7 +198,7 @@ func (peer *Peer) SendBuffers(buffers [][]byte) error {
 		}
 		peer.txBytes.Add(totalLen)
 	} else if errors.Is(err, conn.ErrRebindRequired) {
-		peer.device.scheduleBindUpdate()
+		peer.device.scheduleBindUpdate(peer.device.net.nfBindGeneration.Load())
 	}
 	return err
 }

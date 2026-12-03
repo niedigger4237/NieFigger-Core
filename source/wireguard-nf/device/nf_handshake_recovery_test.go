@@ -114,3 +114,42 @@ func TestNieFiggerRecoverySharedAdmission(t *testing.T) {
 	d.nfScheduleHandshakeRecovery(p,epoch)
 	if !d.net.rebindPending.Load()||len(b.ports)!=0 { t.Fatal("native pending admission not respected") }
 }
+
+// A worker queued by an old socket must not reopen the replacement bind.
+// The generation check is exercised at execution time, not only admission.
+func TestNieFiggerRecoverySocketErrorGeneration(t *testing.T) {
+	d, _, b, _, _ := nfRecoveryTestDevice(t, 0)
+	old := d.net.nfBindGeneration.Load()
+	if err := d.BindUpdate(); err != nil {
+		t.Fatal(err)
+	}
+	current := d.net.nfBindGeneration.Load()
+	closes := b.closes
+	d.scheduleBindUpdate(old)
+	if d.net.rebindPending.Load() {
+		t.Fatal("stale receiver consumed recovery admission")
+	}
+	if err := d.nfSocketErrorBindUpdate(old); err != nil {
+		t.Fatal(err)
+	}
+	if len(b.ports) != 1 || b.closes != closes || d.net.nfBindGeneration.Load() != current {
+		t.Fatal("stale worker changed replacement bind")
+	}
+	if err := d.nfSocketErrorBindUpdate(current); err != nil {
+		t.Fatal(err)
+	}
+	if len(b.ports) != 2 || d.net.nfBindGeneration.Load() != current+1 {
+		t.Fatal("current socket error did not reopen bind")
+	}
+	for _, state := range []deviceState{deviceStateDown, deviceStateClosed} {
+		d.state.state.Store(uint32(state))
+		generation := d.net.nfBindGeneration.Load()
+		closes = b.closes
+		if err := d.nfSocketErrorBindUpdate(generation); err != nil {
+			t.Fatal(err)
+		}
+		if b.closes != closes || d.net.nfBindGeneration.Load() != generation {
+			t.Fatal("inactive device bind was mutated")
+		}
+	}
+}

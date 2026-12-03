@@ -81,6 +81,14 @@ func (device *Device) RoutineReceiveIncoming(
 	maxBatchSize int,
 	recv conn.ReceiveFunc,
 ) {
+	device.routineReceiveIncoming(maxBatchSize, recv, device.net.nfBindGeneration.Load())
+}
+
+func (device *Device) routineReceiveIncoming(
+	maxBatchSize int,
+	recv conn.ReceiveFunc,
+	generation uint64,
+) {
 	recvName := recv.PrettyName()
 	defer func() {
 		device.log.Verbosef("Routine: receive incoming %s - stopped", recvName)
@@ -126,7 +134,7 @@ func (device *Device) RoutineReceiveIncoming(
 			}
 			device.log.Verbosef("Failed to receive %s packet: %v", recvName, err)
 			if errors.Is(err, conn.ErrRebindRequired) {
-				device.scheduleBindUpdate()
+				device.scheduleBindUpdate(generation)
 				return
 			}
 			if neterr, ok := err.(net.Error); ok && !neterr.Temporary() {
