@@ -4,10 +4,12 @@ import (
 	std_bufio "bufio"
 	"context"
 	"net"
+	"net/netip"
 	"time"
 
 	"github.com/sagernet/sing-box/adapter"
 	"github.com/sagernet/sing-box/adapter/inbound"
+	"github.com/sagernet/sing-box/common/androidcli/flowmeta"
 	"github.com/sagernet/sing-box/common/listener"
 	"github.com/sagernet/sing-box/common/uot"
 	C "github.com/sagernet/sing-box/constant"
@@ -37,6 +39,13 @@ type Inbound struct {
 }
 
 func NewInbound(ctx context.Context, router adapter.Router, logger log.ContextLogger, tag string, options option.SocksInboundOptions) (adapter.Inbound, error) {
+	// Only the reserved private loopback account selects Flow Metadata.
+	if len(options.Users) == 1 && options.Users[0].Username == flowmeta.Username {
+		if options.Listen.Build(netip.IPv4Unspecified()) != netip.MustParseAddr("127.0.0.1") {
+			return nil, E.New("flow metadata requires an IPv4 loopback listener")
+		}
+		return newFlowInbound(ctx, router, logger, tag, options, options.Users[0].Password)
+	}
 	var udpTimeout time.Duration
 	if options.UDPTimeout != 0 {
 		udpTimeout = time.Duration(options.UDPTimeout)
