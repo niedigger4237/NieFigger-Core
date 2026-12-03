@@ -24,7 +24,9 @@ type XmuxClient struct {
 	LeftRequests atomic.Int32
 	UnreusableAt time.Time
 
+	holds int
 	closed bool
+	disposed bool
 	mtx    sync.Mutex
 }
 
@@ -32,16 +34,27 @@ func (c *XmuxClient) Close() {
 	c.mtx.Lock()
 	defer c.mtx.Unlock()
 	c.closed = true
-	if c.openUsage <= 0 {
-		c.XmuxConn.Close()
-	}
+	c.disposeIfUnusedLocked()
 }
 
 func (c *XmuxClient) AddOpenUsage(delta int) {
 	c.mtx.Lock()
 	defer c.mtx.Unlock()
 	c.openUsage += delta
-	if c.closed && c.openUsage <= 0 {
+	c.disposeIfUnusedLocked()
+}
+
+// Transient holds do not consume maxConcurrency logical slots.
+func (c *XmuxClient) addHold(delta int) {
+	c.mtx.Lock()
+	defer c.mtx.Unlock()
+	c.holds += delta
+	c.disposeIfUnusedLocked()
+}
+
+func (c *XmuxClient) disposeIfUnusedLocked() {
+	if c.closed && !c.disposed && c.openUsage <= 0 && c.holds <= 0 {
+		c.disposed = true
 		c.XmuxConn.Close()
 	}
 }

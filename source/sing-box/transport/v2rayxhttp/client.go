@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -43,6 +44,8 @@ type Client struct {
 	getHTTPClient2  func() (DialerClient, *XmuxClient)
 	xmuxManager     *XmuxManager
 	xmuxManager2    *XmuxManager
+	poolMu sync.Mutex
+	poolGeneration atomic.Uint64
 }
 
 func NewClient(ctx context.Context, logger log.ContextLogger, dialer N.Dialer, serverAddr M.Socksaddr, options option.V2RayXHTTPOptions, tlsConfig tls.Config) (adapter.V2RayClientTransport, error) {
@@ -135,11 +138,7 @@ func (c *Client) DialContext(ctx context.Context) (net.Conn, error) {
 	}
 	requestURL := c.baseRequestURL
 	requestURL2 := c.baseRequestURL2
-	httpClient, xmuxClient := c.getHTTPClient()
-	httpClient2, xmuxClient2 := httpClient, xmuxClient
-	if c.xmuxManager2 != nil {
-		httpClient2, xmuxClient2 = c.getHTTPClient2()
-	}
+	httpClient, xmuxClient, httpClient2, xmuxClient2, generation := c.nfAcquirePair()
 	// The manager already reserved each selected client. Shared download
 	// uses the same reservation; a separate manager owns its own.
 	var closed atomic.Int32
@@ -230,18 +229,20 @@ func (c *Client) DialContext(ctx context.Context) (net.Conn, error) {
 	// Keep the worker's current upload client alive independently of the
 	// connection reservation, which may be released concurrently on Close.
 	if xmuxClient != nil {
-		xmuxClient.AddOpenUsage(1)
+		xmuxClient.addHold(1)
 	}
 	go func() {
 		var seq int64
 		var lastWrite time.Time
 		dynamicHTTPClient := httpClient
 		dynamicXmuxClient := xmuxClient
-		defer func() {
+		rotated := false
+		releaseWorker := func() {
 			if dynamicXmuxClient != nil {
-				dynamicXmuxClient.AddOpenUsage(-1)
+				if rotated { dynamicXmuxClient.AddOpenUsage(-1) } else { dynamicXmuxClient.addHold(-1) }
 			}
-		}()
+		}
+		defer releaseWorker()
 		for uploadCtx.Err() == nil {
 			// by offloading the uploads into a buffered pipe, multiple conn.Write
 			// calls get automatically batched together into larger POST requests.
@@ -274,12 +275,27 @@ func (c *Client) DialContext(ctx context.Context) (net.Conn, error) {
 					buf.ReleaseMulti(chunk)
 					break
 				}
+				if c.poolGeneration.Load() != generation {
+					buf.ReleaseMulti(chunk)
+					cancelUploads()
+					uploadPipeReader.Interrupt()
+					_ = download.Close()
+					break
+				}
 				lastWrite = time.Now()
 				if dynamicXmuxClient != nil && (dynamicXmuxClient.LeftRequests.Add(-1) <= 0 ||
 					(dynamicXmuxClient.UnreusableAt != time.Time{} && lastWrite.After(dynamicXmuxClient.UnreusableAt))) {
-					old := dynamicXmuxClient
-					dynamicHTTPClient, dynamicXmuxClient = c.getHTTPClient()
-					old.AddOpenUsage(-1)
+					nextHTTP, nextXmux, ok := c.nfRotateUpload(uploadCtx, generation)
+					if !ok {
+						buf.ReleaseMulti(chunk)
+						cancelUploads()
+						uploadPipeReader.Interrupt()
+						_ = download.Close()
+						break
+					}
+					releaseWorker()
+					dynamicHTTPClient, dynamicXmuxClient = nextHTTP, nextXmux
+					rotated = true
 				}
 				if uploadCtx.Err() != nil {
 					buf.ReleaseMulti(chunk)
@@ -289,11 +305,11 @@ func (c *Client) DialContext(ctx context.Context) (net.Conn, error) {
 				// reservation. Rotation or stream close cannot retire an
 				// in-flight POST before its own release.
 				if dynamicXmuxClient != nil {
-					dynamicXmuxClient.AddOpenUsage(1)
+					dynamicXmuxClient.addHold(1)
 				}
 				go func(hClient DialerClient, lease *XmuxClient) {
 					if lease != nil {
-						defer lease.AddOpenUsage(-1)
+						defer lease.addHold(-1)
 					}
 					err := hClient.PostPacket(
 						requestCtx,
@@ -322,7 +338,32 @@ func (c *Client) DialContext(ctx context.Context) (net.Conn, error) {
 	return &conn, nil
 }
 
+// Pair both directions in the same pool generation.
+func (c *Client) nfAcquirePair() (DialerClient, *XmuxClient, DialerClient, *XmuxClient, uint64) {
+	c.poolMu.Lock()
+	defer c.poolMu.Unlock()
+	main, mainLease := c.getHTTPClient()
+	down, downLease := main, mainLease
+	if c.xmuxManager2 != nil {
+		down, downLease = c.getHTTPClient2()
+	}
+	return main, mainLease, down, downLease, c.poolGeneration.Load()
+}
+
+func (c *Client) nfRotateUpload(ctx context.Context, generation uint64) (DialerClient, *XmuxClient, bool) {
+	c.poolMu.Lock()
+	defer c.poolMu.Unlock()
+	if ctx.Err() != nil || c.poolGeneration.Load() != generation {
+		return nil, nil, false
+	}
+	client, lease := c.getHTTPClient()
+	return client, lease, true
+}
+
 func (c *Client) Close() error {
+	c.poolMu.Lock()
+	defer c.poolMu.Unlock()
+	c.poolGeneration.Add(1)
 	c.xmuxManager.Close()
 	if c.xmuxManager2 != nil {
 		c.xmuxManager2.Close()
