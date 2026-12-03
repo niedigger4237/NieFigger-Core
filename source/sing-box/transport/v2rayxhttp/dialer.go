@@ -40,7 +40,7 @@ type DefaultDialerClient struct {
 	closed      bool
 	httpVersion string
 	// pool of net.Conn, created using dialUploadConn
-	uploadRawPool  *sync.Pool
+	uploadRawPool  nfH1UploadPool
 	dialUploadConn func(ctxInner context.Context) (net.Conn, error)
 
 	mtx sync.RWMutex
@@ -53,6 +53,7 @@ func (c *DefaultDialerClient) Close() {
 		return
 	}
 	c.closed = true
+	c.uploadRawPool.close()
 	// Keep http.Client.Transport immutable while requests are running.
 	_ = force_close.ResetTransport(c.client.Transport)
 }
@@ -170,48 +171,48 @@ func (c *DefaultDialerClient) PostPacket(ctx context.Context, url string, sessio
 		requestBuff := new(bytes.Buffer)
 		requestBuff.Grow(512 + int(req.ContentLength))
 		common.Must(req.Write(requestBuff))
-		var uploadConn any
-		var h1UploadConn *H1Conn
 		for {
-			uploadConn = c.uploadRawPool.Get()
-			newConnection := uploadConn == nil
+			h1UploadConn, err := c.uploadRawPool.take()
+			if err != nil { return err }
+			newConnection := h1UploadConn == nil
 			if newConnection {
 				newConn, err := c.dialUploadConn(context.WithoutCancel(ctx))
 				if err != nil {
 					return err
 				}
 				h1UploadConn = NewH1Conn(newConn)
-				uploadConn = h1UploadConn
+				if !c.uploadRawPool.adopt(h1UploadConn) { return net.ErrClosed }
 			} else {
-				h1UploadConn = uploadConn.(*H1Conn)
 
 				// TODO: Replace 0 here with a config value later
 				// Or add some other condition for optimization purposes
 				if h1UploadConn.UnreadedResponsesCount > 0 {
 					resp, err := http.ReadResponse(h1UploadConn.RespBufReader, req)
 					if err != nil {
+						c.uploadRawPool.discard(h1UploadConn)
 						c.Close()
 						return fmt.Errorf("error while reading response: %s", err.Error())
 					}
-					io.Copy(io.Discard, resp.Body)
-					defer resp.Body.Close()
-					if resp.StatusCode != 200 {
+					_, readErr := io.Copy(io.Discard, resp.Body)
+					_ = resp.Body.Close()
+					if readErr != nil || resp.StatusCode != 200 {
+						c.uploadRawPool.discard(h1UploadConn)
+						if readErr != nil { return readErr }
 						return fmt.Errorf("got non-200 error response code: %d", resp.StatusCode)
 					}
 				}
 			}
-			_, err := h1UploadConn.Write(requestBuff.Bytes())
-			// if the write failed, we try another connection from
-			// the pool, until the write on a new connection fails.
-			// failed writes to a pooled connection are normal when
-			// the connection has been closed in the meantime.
+			n, err := h1UploadConn.Write(requestBuff.Bytes())
+			if err == nil && n != requestBuff.Len() { err = io.ErrShortWrite }
 			if err == nil {
+				c.uploadRawPool.release(h1UploadConn)
 				break
-			} else if newConnection {
-				return err
 			}
+			c.uploadRawPool.discard(h1UploadConn)
+			// Preserve stale pooled-socket retry only before any bytes were
+			// written. Never replay a partially submitted application request.
+			if newConnection || n != 0 { return err }
 		}
-		c.uploadRawPool.Put(uploadConn)
 	}
 	return nil
 }
