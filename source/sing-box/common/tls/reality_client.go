@@ -48,6 +48,7 @@ type RealityClientConfig struct {
 	publicKey             []byte
 	shortID               [8]byte
 	supportX25519MLKEM768 bool
+	requireX25519MLKEM768 bool
 }
 
 func NewRealityClient(ctx context.Context, logger logger.ContextLogger, serverAddress string, options option.OutboundTLSOptions) (Config, error) {
@@ -83,7 +84,13 @@ func newRealityClient(ctx context.Context, logger logger.ContextLogger, serverAd
 		return nil, E.New("invalid short_id")
 	}
 
-	var config Config = &RealityClientConfig{uClient.(*UTLSClientConfig), publicKey, shortID, options.Reality.SupportX25519MLKEM768}
+	var config Config = &RealityClientConfig{
+		uClient: uClient.(*UTLSClientConfig),
+		publicKey: publicKey,
+		shortID: shortID,
+		supportX25519MLKEM768: options.Reality.SupportX25519MLKEM768 || options.Reality.RequireX25519MLKEM768,
+		requireX25519MLKEM768: options.Reality.RequireX25519MLKEM768,
+	}
 	if options.KernelRx || options.KernelTx {
 		if !C.IsLinux {
 			return nil, E.New("kTLS is only supported on Linux")
@@ -171,6 +178,24 @@ func (e *RealityClientConfig) ClientHandshake(ctx context.Context, conn net.Conn
 		}
 	}
 
+	// Required mode means the fingerprint must offer the hybrid key share.
+	// It does not force the peer's final TLS group selection.
+	if e.requireX25519MLKEM768 {
+		found := false
+		for _, extension := range uConn.Extensions {
+			if shares, ok := extension.(*utls.KeyShareExtension); ok {
+				for _, share := range shares.KeyShares {
+					if share.Group == utls.X25519MLKEM768 {
+						found = true
+					}
+				}
+			}
+		}
+		if !found {
+			return nil, E.New("REALITY: fingerprint does not offer X25519MLKEM768; select Automatic or a compatible fingerprint")
+		}
+	}
+
 	hello := uConn.HandshakeState.Hello
 	hello.SessionId = make([]byte, 32)
 	copy(hello.Raw[39:], hello.SessionId)
@@ -192,6 +217,9 @@ func (e *RealityClientConfig) ClientHandshake(ctx context.Context, conn net.Conn
 		return nil, E.New("nil KeyShareKeys")
 	}
 	ecdheKey := keyShareKeys.Ecdhe
+	if ecdheKey == nil && e.supportX25519MLKEM768 {
+		ecdheKey = keyShareKeys.MlkemEcdhe
+	}
 	if ecdheKey == nil {
 		return nil, E.New("nil ecdheKey")
 	}
@@ -263,10 +291,11 @@ func realityClientFallback(ctx context.Context, uConn net.Conn, serverName strin
 
 func (e *RealityClientConfig) Clone() Config {
 	return &RealityClientConfig{
-		e.uClient.Clone().(*UTLSClientConfig),
-		e.publicKey,
-		e.shortID,
-		e.supportX25519MLKEM768,
+		uClient: e.uClient.Clone().(*UTLSClientConfig),
+		publicKey: e.publicKey,
+		shortID: e.shortID,
+		supportX25519MLKEM768: e.supportX25519MLKEM768,
+		requireX25519MLKEM768: e.requireX25519MLKEM768,
 	}
 }
 
