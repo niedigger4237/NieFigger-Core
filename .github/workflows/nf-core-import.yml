@@ -1,0 +1,77 @@
+name: NF-Core source migration
+on:
+  push:
+    branches: [experiment/nf-core]
+    paths:
+      - .github/workflows/nf-core-import.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: nf-core-source-migration
+  cancel-in-progress: false
+jobs:
+  materialize:
+    if: github.ref == 'refs/heads/experiment/nf-core'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      APP_SOURCE: 0e185a963aa0a3723fa1ab9ea8a759292f60caa0
+      GOTOOLCHAIN: local
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          path: nf-core
+          ref: ${{ github.sha }}
+      - uses: actions/checkout@v5
+        with:
+          repository: niedigger4237/VladBox
+          ref: ${{ env.APP_SOURCE }}
+          path: app-source
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.26.4'
+          cache: false
+      - name: Materialize reviewed source once
+        working-directory: app-source
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$APP_SOURCE"
+          test ! -e ../nf-core/source/PROVENANCE.txt
+          NF_HOST_REGRESSION=1 bash buildScript/lib/core/get_source.sh
+          bash buildScript/lib/core/test_root_core_host.sh
+      - name: Store complete patched sources and provenance
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$GITHUB_WORKSPACE/nf-core"
+          test ! -e source
+          mkdir source
+          for module in sing-box wireguard-nf sing-tun-nf utls-lx; do
+            test -f "../$module/go.mod"
+            mkdir "source/$module"
+            rsync -a --exclude='.git' "../$module/" "source/$module/"
+          done
+          mkdir -p source/support/testdata
+          cp ../app-source/libcore/testdata/*.go source/support/testdata/
+          cp ../app-source/buildScript/lib/core/systemdns/SystemDnsHelper.java source/support/
+          cp ../app-source/buildScript/lib/core/test_root_core_host.sh source/support/
+          cp ../app-source/libcore/verify_utls.sh source/support/
+          (
+            cd ../app-source
+            source buildScript/lib/core/get_source_env.sh
+            printf 'app=%s\nsing-box=%s\nsing-box-tag=%s\nutls=%s\n' "$APP_SOURCE" "$SING_BOX_COMMIT" "$SING_BOX_TAG" "$UTLS_COMMIT"
+            sha256sum buildScript/lib/core/patches/*.patch buildScript/lib/core/wireguard-patches/*.patch buildScript/lib/core/sing-tun-patches/*.patch
+          ) > source/PROVENANCE.txt
+          # Module replacements must remain valid within the snapshot.
+          (cd source/sing-box && go list -m -f '{{if .Replace}}{{.Replace.Dir}}{{end}}' github.com/sagernet/wireguard-go github.com/sagernet/sing-tun github.com/metacubex/utls)
+          test -z "$(find source -type f -size +95M -print -quit)"
+          git add -f source
+          git diff --cached --stat | tail -n 10
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m 'Import NF-Core reviewed sources with all active core patches'
+          # Never overwrite concurrent changes or write to main.
+          git push origin HEAD:refs/heads/experiment/nf-core
