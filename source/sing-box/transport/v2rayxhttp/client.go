@@ -47,6 +47,7 @@ type Client struct {
 }
 
 func NewClient(ctx context.Context, logger log.ContextLogger, dialer N.Dialer, serverAddr M.Socksaddr, options option.V2RayXHTTPOptions, tlsConfig tls.Config) (adapter.V2RayClientTransport, error) {
+	options.Mode = resolveClientMode(options.Mode, isRealityTLS(tlsConfig), options.Download != nil)
 	if tlsConfig != nil && len(tlsConfig.NextProtos()) == 0 {
 		tlsConfig.SetNextProtos([]string{"h2"})
 	}
@@ -136,7 +137,10 @@ func (c *Client) DialContext(ctx context.Context) (net.Conn, error) {
 	requestURL := c.baseRequestURL
 	requestURL2 := c.baseRequestURL2
 	httpClient, xmuxClient := c.getHTTPClient()
-	httpClient2, xmuxClient2 := c.getHTTPClient2()
+	httpClient2, xmuxClient2 := httpClient, xmuxClient
+	if c.xmuxManager2 != nil {
+		httpClient2, xmuxClient2 = c.getHTTPClient2()
+	}
 	if xmuxClient != nil {
 		xmuxClient.AddOpenUsage(1)
 	}
@@ -266,6 +270,32 @@ func (c *Client) Close() error {
 		c.xmuxManager2.Close()
 	}
 	return nil
+}
+
+// Auto follows Xray: REALITY uses stream-one, or stream-up when split.
+func resolveClientMode(mode string, reality, download bool) string {
+	if mode != "" && mode != "auto" {
+		return mode
+	}
+	if !reality {
+		return "packet-up"
+	}
+	if download {
+		return "stream-up"
+	}
+	return "stream-one"
+}
+
+func isRealityTLS(config tls.Config) bool {
+	for config != nil {
+		if wrapper, ok := config.(*tls.KTLSClientConfig); ok {
+			config = wrapper.Config
+			continue
+		}
+		marker, ok := config.(interface{ IsRealityClient() bool })
+		return ok && marker.IsRealityClient()
+	}
+	return false
 }
 
 func decideHTTPVersion(tlsConfig tls.Config) string {
