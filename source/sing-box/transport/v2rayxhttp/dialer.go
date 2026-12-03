@@ -175,7 +175,13 @@ func (c *DefaultDialerClient) PostPacket(ctx context.Context, url string, sessio
 		// request
 		requestBuff := new(bytes.Buffer)
 		requestBuff.Grow(512 + int(req.ContentLength))
-		common.Must(req.Write(requestBuff))
+		// Request.Write invokes the context's HTTP trace even for a memory
+		// buffer. Serialize a trace-free shallow copy: only the successful
+		// raw socket write below may publish WroteRequest. Keep req and
+		// the socket operation bound to the original cancellable context.
+		if err := req.WithContext(context.Background()).Write(requestBuff); err != nil {
+			return err
+		}
 		for {
 			if err := ctx.Err(); err != nil { return err }
 			h1UploadConn, err := c.uploadRawPool.take()

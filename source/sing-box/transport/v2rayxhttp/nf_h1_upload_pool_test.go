@@ -6,6 +6,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptrace"
 	"testing"
 	"time"
 
@@ -108,7 +109,7 @@ func TestNFPatch0014bH1NoPartialReplay(t *testing.T) {
 			fresh, freshPeer := net.Pipe()
 			defer fresh.Close()
 			defer freshPeer.Close()
-			var dials, writes int
+			var dials, writes, wroteEvents int
 			d := &DefaultDialerClient{
 				options: &option.V2RayXHTTPBaseOptions{},
 				httpVersion: "1.1",
@@ -116,6 +117,7 @@ func TestNFPatch0014bH1NoPartialReplay(t *testing.T) {
 				dialUploadConn: func(context.Context) (net.Conn, error) {
 					dials++
 					return &nf014bWriteConn{Conn: fresh, write: func(b []byte) (int, error) {
+						if wroteEvents != 0 { t.Fatal("WroteRequest fired before real socket write") }
 						writes++
 						return len(b), nil
 					}}, nil
@@ -123,6 +125,7 @@ func TestNFPatch0014bH1NoPartialReplay(t *testing.T) {
 			}
 			defer d.Close()
 			stale := NewH1Conn(&nf014bWriteConn{Conn: old, write: func([]byte) (int, error) {
+				if wroteEvents != 0 { t.Fatal("serialization published WroteRequest") }
 				return tc.n, tc.err
 			}})
 			if !d.uploadRawPool.adopt(stale) {
@@ -136,7 +139,16 @@ func TestNFPatch0014bH1NoPartialReplay(t *testing.T) {
 			}
 			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 			defer cancel()
+			ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
+				WroteRequest: func(info httptrace.WroteRequestInfo) {
+					if info.Err != nil { t.Fatal(info.Err) }
+					wroteEvents++
+				},
+			})
 			err := d.PostPacket(ctx, "http://example.invalid/", "session", "1", nil)
+			wantEvents := 0
+			if tc.retry { wantEvents = 1 }
+			if wroteEvents != wantEvents { t.Fatalf("WroteRequest count %d, want %d", wroteEvents, wantEvents) }
 			nfTestUploadClosed(t, oldPeer)
 			if tc.retry {
 				if err != nil || dials != 1 || writes != 1 {
