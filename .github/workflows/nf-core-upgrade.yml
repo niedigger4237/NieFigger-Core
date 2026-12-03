@@ -1,0 +1,72 @@
+name: NF-Core 1.14.6 source upgrade
+on:
+  push:
+    branches: [experiment/nf-core]
+    paths:
+      - .github/workflows/nf-core-upgrade.yml
+      - migration/upgrade-1.14.6.sh
+      - migration/resolutions/**
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: nf-core-1.14.6-upgrade
+  cancel-in-progress: false
+jobs:
+  upgrade:
+    if: github.ref == 'refs/heads/experiment/nf-core'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GOTOOLCHAIN: local
+      APP_SOURCE: 0e185a963aa0a3723fa1ab9ea8a759292f60caa0
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          path: nf-core
+          fetch-depth: 0
+      - uses: actions/checkout@v5
+        with:
+          repository: niedigger4237/VladBox
+          ref: ${{ env.APP_SOURCE }}
+          path: app-source
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.26.4'
+          cache: false
+      - name: Merge December upstream into actual NF-Core source
+        working-directory: nf-core
+        run: bash migration/upgrade-1.14.6.sh
+      - name: Test merged source without Android builds
+        shell: bash
+        run: |
+          set -euo pipefail
+          for module in sing-box wireguard-nf sing-tun-nf; do
+            ln -s "$GITHUB_WORKSPACE/nf-core/source/$module" "$GITHUB_WORKSPACE/$module"
+          done
+          git clone --no-checkout https://github.com/metacubex/utls.git utls-lx
+          git -C utls-lx checkout --detach 89a07ad380e263f7c3b406a3f7beb2a70dea263c
+          diff -qr --exclude=.git nf-core/source/utls-lx utls-lx
+          cd nf-core/source
+          mv utls-lx utls-lx.snapshot
+          ln -s "$GITHUB_WORKSPACE/utls-lx" utls-lx
+          trap 'rm -f "$GITHUB_WORKSPACE/nf-core/source/utls-lx"; mv "$GITHUB_WORKSPACE/nf-core/source/utls-lx.snapshot" "$GITHUB_WORKSPACE/nf-core/source/utls-lx"' EXIT
+          cd "$GITHUB_WORKSPACE/app-source"
+          bash buildScript/lib/core/test_root_core_host.sh
+      - name: Commit validated NF-Core sources
+        working-directory: nf-core
+        run: |
+          set -euo pipefail
+          git add -f source
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m 'Upgrade NF-Core sources to sing-box 1.14.6-extended-2.7.4'
+          git push origin HEAD:refs/heads/experiment/nf-core
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: nf-core-upgrade-report
+          path: nf-core/migration-report/
+          if-no-files-found: warn
