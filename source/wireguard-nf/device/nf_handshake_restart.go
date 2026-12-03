@@ -72,6 +72,7 @@ type nfDownRepairTicket struct {
 func (device *Device) nfTryRecoveryRestart(peer *Peer, epoch, generation uint64) bool {
 	if !device.nfRestartEnabled() || !device.nfRecoveryLive(peer) { return false }
 	device.state.Lock()
+	device.ipcMutex.Lock()
 	device.net.Lock()
 	now:=time.Now()
 	age,active:=peer.nfHandshake.candidateAge(epoch,now)
@@ -81,6 +82,7 @@ func (device *Device) nfTryRecoveryRestart(peer *Peer, epoch, generation uint64)
 		nfRootHandoverPending(device.nfHandshakeRecoveryContext) || !device.nfRecoveryLive(peer) ||
 		!peer.nfEscalation.claimRestart(epoch,age,now) {
 		device.net.Unlock()
+		device.ipcMutex.Unlock()
 		device.state.Unlock()
 		return false
 	}
@@ -96,6 +98,7 @@ func (device *Device) nfTryRecoveryRestart(peer *Peer, epoch, generation uint64)
 	ticket:=&nfDownRepairTicket{peer:peer,lifecycle:lifecycle,next:time.Now().Add(nfDownRepairInterval)}
 	device.nfDownRepair.Store(ticket)
 	bindGeneration,attempted,err:=device.nfRecoveryUpLocked(peer,nil)
+	device.ipcMutex.Unlock()
 	device.state.Unlock()
 	if !attempted || err==nil { return true }
 	device.log.Errorf("NieFigger handshake recovery: device Up failed: %v",err)
@@ -109,12 +112,15 @@ func (device *Device) nfTryRecoveryRestart(peer *Peer, epoch, generation uint64)
 		case <-timer.C:
 		}
 		device.state.Lock()
+		device.ipcMutex.Lock()
 		if device.nfDownRepair.Load()!=ticket || device.nfLifecycleGeneration!=lifecycle {
+			device.ipcMutex.Unlock()
 			device.state.Unlock()
 			return true
 		}
 		next,attempted,err:=device.nfRecoveryUpLocked(peer,&bindGeneration)
 		bindGeneration=next
+		device.ipcMutex.Unlock()
 		device.state.Unlock()
 		if !attempted || err==nil { return true }
 		device.log.Errorf("NieFigger handshake recovery: device Up repair failed: %v",err)
@@ -123,7 +129,7 @@ func (device *Device) nfTryRecoveryRestart(peer *Peer, epoch, generation uint64)
 	return true
 }
 
-// Caller holds state.Lock. Compare expected generation and commit port/open
+// Caller holds state.Lock and ipcMutex.Lock. Compare expected generation and commit port/open
 // under the same net lock. A committed restart may finish through device-only
 // pause; native NetworkWake owns a true network pause.
 func (device *Device) nfRecoveryUpLocked(peer *Peer, expected *uint64) (uint64,bool,error) {
@@ -179,6 +185,8 @@ func (device *Device) nfRequestDownRepair(peer *Peer, restored bool) {
 		defer device.net.rebindPending.Store(false)
 		device.state.Lock()
 		defer device.state.Unlock()
+		device.ipcMutex.Lock()
+		defer device.ipcMutex.Unlock()
 		if device.nfDownRepair.Load()!=ticket || device.nfLifecycleGeneration!=ticket.lifecycle ||
 			device.deviceState()!=deviceStateDown || !device.nfRestartEnabled() ||
 			device.nfRecoveryPaused() || !nfDownRepairDue(ticket.next,time.Now(),restored) { return }

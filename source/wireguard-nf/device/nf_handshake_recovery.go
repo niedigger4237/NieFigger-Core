@@ -63,11 +63,13 @@ func (device *Device) nfRecoverBind(peer *Peer, epoch, generation uint64, retry 
 	if !device.nfRecoveryLive(peer) { return generation, false, false }
 	device.state.Lock()
 	defer device.state.Unlock()
+	device.ipcMutex.Lock()
+	defer device.ipcMutex.Unlock()
 	device.net.Lock()
 	defer device.net.Unlock()
 
 	current := device.net.nfBindGeneration.Load()
-	if !device.nfRecoveryLive(peer) || current != generation || nfRootRecoveryDeferred(device.nfHandshakeRecoveryContext,retry) { return current, false, false }
+	if !device.nfRecoveryLive(peer) || !device.nfOwnsRecoveryPeer(peer) || current != generation || nfRootRecoveryDeferred(device.nfHandshakeRecoveryContext,retry) { return current, false, false }
 	now := time.Now()
 	if !retry && !nfRecoveryAllowed(generation, current, peer.nfHandshake.isCandidate(epoch), device.net.nfLastRecovery, now) {
 		return current, false, false

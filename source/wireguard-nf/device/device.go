@@ -211,6 +211,10 @@ func removePeerLocked(device *Device, peer *Peer, key NoisePublicKey) {
 func (device *Device) changeState(want deviceState) (err error) {
 	device.state.Lock()
 	defer device.state.Unlock()
+	// Serialize IPC peer publication with the entire native transition.
+	// A peer configured while Down is in progress must not escape Stop.
+	device.ipcMutex.Lock()
+	defer device.ipcMutex.Unlock()
 	device.nfLifecycleGeneration++
 	device.nfDownRepair.Store(nil)
 	old := device.deviceState()
@@ -245,7 +249,7 @@ func (device *Device) changeState(want deviceState) (err error) {
 }
 
 // upLocked attempts to bring the device up and reports whether it succeeded.
-// The caller must hold device.state.mu and is responsible for updating device.state.state.
+// The caller must hold state.Lock and ipcMutex.Lock and update device.state.state.
 func (device *Device) upLocked() error {
 	if err := device.BindUpdate(); err != nil {
 		device.log.Errorf("Unable to update bind: %v", err)
@@ -263,13 +267,8 @@ func (device *Device) upLocked() error {
 	return nil
 }
 
-// Caller holds state.Lock, never net.Lock across IPC or peer startup.
+// Caller holds state.Lock and ipcMutex.Lock, never net.Lock across peer startup.
 func (device *Device) nfStartPeersLocked(sendKeepalive bool) {
-	// The IPC set operation waits for peers to be created before calling Start() on them,
-	// so if there's a concurrent IPC set request happening, we should wait for it to complete.
-	device.ipcMutex.Lock()
-	defer device.ipcMutex.Unlock()
-
 	// Collect peers under RLock and then release before calling into them,
 	// because SendKeepalive can reach CreateMessageInitiation which acquires
 	// staticIdentity.RLock; holding peers.RLock across that path would
@@ -289,7 +288,7 @@ func (device *Device) nfStartPeersLocked(sendKeepalive bool) {
 }
 
 // downLocked attempts to bring the device down.
-// The caller must hold device.state.mu and is responsible for updating device.state.state.
+// The caller must hold state.Lock and ipcMutex.Lock and update device.state.state.
 func (device *Device) downLocked() error {
 	err := device.BindClose()
 	if err != nil {

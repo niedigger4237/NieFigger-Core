@@ -1,7 +1,10 @@
 package device
 
 import (
+	"encoding/hex"
+	"io"
 	"net"
+	"strings"
 	"testing"
 	"time"
 )
@@ -66,4 +69,75 @@ func TestNieFiggerRecoveryDeviceCloseCancelsContext(t *testing.T) {
 	if ctx.Err()!=nil {t.Fatal("premature cancel")}
 	a.Close()
 	if ctx.Err()==nil {t.Fatal("device close left recovery context live")}
+}
+
+// Pause a real IPC transaction before its first input line, while it owns
+// ipcMutex. The recovery worker must wait until peer replacement completes.
+type nfRecoveryGatedIPCReader struct {
+	io.Reader
+	started chan struct{}
+}
+
+func (r *nfRecoveryGatedIPCReader) Read(p []byte) (int,error) {
+	if r.started != nil {
+		close(r.started)
+		r.started = nil
+	}
+	return r.Reader.Read(p)
+}
+
+func TestNieFiggerRecoveryConcurrentIPCPeerReplacement(t *testing.T) {
+	a := newTestEndpoint(t)
+	defer a.Close()
+	_,pub := genKeypair(t)
+	d := a.device
+	config := "public_key="+hex.EncodeToString(pub[:])+"\n"
+	if err:=d.IpcSet(config); err!=nil { t.Fatal(err) }
+	old := d.LookupPeer(pub)
+	if old==nil { t.Fatal("missing original peer") }
+	d.EnableNieFiggerHandshakeRecovery(true)
+	start := time.Now().Add(-30*time.Second)
+	old.nfHandshake.observe(start,false)
+	var epoch uint64
+	for i:=1;i<=6;i++ { _,_,epoch=old.nfHandshake.observeCandidate(start.Add(time.Duration(i)*5*time.Second),true) }
+	if epoch==0 { t.Fatal("missing candidate") }
+	generation:=d.net.nfBindGeneration.Load()
+	pr,pw:=io.Pipe()
+	defer pr.Close()
+	defer pw.Close()
+	started:=make(chan struct{})
+	ipcDone:=make(chan error,1)
+	go func(){ ipcDone <- d.IpcSetOperation(&nfRecoveryGatedIPCReader{Reader:pr,started:started}) }()
+	select {
+	case <-started:
+	case <-time.After(3*time.Second): t.Fatal("IPC did not start")
+	}
+	recoveryDone:=make(chan bool,1)
+	go func(){ _,ok,attempted:=d.nfRecoverBind(old,epoch,generation,false); recoveryDone <- ok||attempted }()
+	// The worker takes state before waiting for IPC; observe that boundary.
+	deadline:=time.Now().Add(3*time.Second)
+	for d.state.TryLock() {
+		d.state.Unlock()
+		if time.Now().After(deadline) { t.Fatal("recovery did not reach lifecycle lock") }
+		time.Sleep(time.Millisecond)
+	}
+	select {
+	case <-recoveryDone: t.Fatal("recovery crossed active IPC transaction")
+	default:
+	}
+	if _,err:=io.Copy(pw,strings.NewReader("replace_peers=true\n"+config+"\n"));err!=nil { t.Fatal(err) }
+	pw.Close()
+	select {
+	case err:=<-ipcDone: if err!=nil { t.Fatal(err) }
+	case <-time.After(3*time.Second): t.Fatal("IPC replacement deadlocked")
+	}
+	select {
+	case attempted:=<-recoveryDone: if attempted { t.Fatal("retired peer reopened bind") }
+	case <-time.After(3*time.Second): t.Fatal("recovery deadlocked after IPC")
+	}
+	replacement:=d.LookupPeer(pub)
+	if replacement==nil || replacement==old || old.isRunning.Load() || !replacement.isRunning.Load() || !d.isUp() {
+		t.Fatal("invalid peer lifetime after replacement")
+	}
+	if d.net.nfBindGeneration.Load()!=generation { t.Fatal("retired recovery changed bind generation") }
 }

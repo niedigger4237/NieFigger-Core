@@ -44,6 +44,7 @@ func nfRecoveryTestDevice(t *testing.T, port uint16) (*Device, *Peer, *nfRecover
 	d.state.state.Store(uint32(deviceStateUp))
 	d.EnableNieFiggerHandshakeRecovery(true)
 	p := &Peer{device:d}
+	d.peers.keyMap = map[NoisePublicKey]*Peer{{}:p}
 	p.isRunning.Store(true)
 	start:=time.Now().Add(-30*time.Second)
 	p.nfHandshake.observe(start,false)
@@ -151,5 +152,28 @@ func TestNieFiggerRecoverySocketErrorGeneration(t *testing.T) {
 		if b.closes != closes || d.net.nfBindGeneration.Load() != generation {
 			t.Fatal("inactive device bind was mutated")
 		}
+	}
+}
+
+func TestNieFiggerRecoveryBindPeerOwnership(t *testing.T) {
+	for _, reason := range []string{"removed", "replaced", "multiple", "lazy"} {
+		t.Run(reason, func(t *testing.T) {
+			d,p,b,epoch,_ := nfRecoveryTestDevice(t,0)
+			switch reason {
+			case "removed":
+				delete(d.peers.keyMap,p.handshake.remoteStatic)
+			case "replaced":
+				d.peers.keyMap[p.handshake.remoteStatic] = &Peer{device:d}
+			case "multiple":
+				d.peers.keyMap[NoisePublicKey{1}] = &Peer{device:d}
+			case "lazy":
+				p.deleteOnIdle = true
+			}
+			for _, retry := range []bool{false,true} {
+				if _,ok,attempted := d.nfRecoverBind(p,epoch,0,retry); ok || attempted || len(b.ports)!=0 {
+					t.Fatal("ineligible peer mutated bind")
+				}
+			}
+		})
 	}
 }
