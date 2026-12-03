@@ -1,0 +1,116 @@
+package device
+
+import (
+	"context"
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/sagernet/wireguard-go/conn"
+)
+
+type nfRecoveryTestBind struct {
+	conn.Bind
+	ports []uint16
+	failOpen bool
+	failMark bool
+	closes int
+}
+
+func (b *nfRecoveryTestBind) Open(port uint16) ([]conn.ReceiveFunc, uint16, error) {
+	b.ports = append(b.ports, port)
+	if b.failOpen { return nil, 0, errors.New("injected open failure") }
+	if port == 0 { port = 54321 }
+	return nil, port, nil
+}
+func (b *nfRecoveryTestBind) Close() error { b.closes++; return nil }
+func (b *nfRecoveryTestBind) BatchSize() int { return 1 }
+func (b *nfRecoveryTestBind) SetMark(uint32) error {
+	if b.failMark { return errors.New("injected mark failure") }
+	return nil
+}
+
+func nfRecoveryTestDevice(t *testing.T, port uint16) (*Device, *Peer, *nfRecoveryTestBind, uint64, context.CancelFunc) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	b := &nfRecoveryTestBind{}
+	d := &Device{log: NewLogger(LogLevelSilent, ""), nfHandshakeRecoveryContext: ctx}
+	d.net.bind = b
+	d.net.nfConfiguredPort = port
+	d.net.port = 12345
+	d.queue.decryption = &inboundQueue{}
+	d.queue.handshake = &handshakeQueue{}
+	d.state.state.Store(uint32(deviceStateUp))
+	d.EnableNieFiggerHandshakeRecovery(true)
+	p := &Peer{device:d}
+	p.isRunning.Store(true)
+	start:=time.Now().Add(-30*time.Second)
+	p.nfHandshake.observe(start,false)
+	var epoch uint64
+	for i:=1;i<=6;i++ { _,_,epoch=p.nfHandshake.observeCandidate(start.Add(time.Duration(i)*5*time.Second),true) }
+	if epoch==0 { t.Fatal("no candidate") }
+	return d,p,b,epoch,cancel
+}
+
+func TestNieFiggerRecoveryBindConfiguredPort(t *testing.T) {
+	for _, port := range []uint16{0, 51820} {
+		d,p,b,epoch,_:=nfRecoveryTestDevice(t,port)
+		next,ok,attempted:=d.nfRecoverBind(p,epoch,0,false)
+		if !ok || !attempted || next!=1 || len(b.ports)!=1 || b.ports[0]!=port { t.Fatalf("reopen: %d %t %t %v",next,ok,attempted,b.ports) }
+		if !p.nfHandshake.reset() || p.nfHandshake.reset() { t.Fatal("confirmation not consumed exactly once") }
+		if _,ok,attempted:=d.nfRecoverBind(p,epoch,next,false); ok||attempted { t.Fatal("stale epoch accepted") }
+	}
+}
+
+func TestNieFiggerRecoveryFailedBindRepair(t *testing.T) {
+	for _, mark := range []bool{false,true} {
+		d,p,b,epoch,_:=nfRecoveryTestDevice(t,51820)
+		b.failOpen=!mark
+		b.failMark=mark
+		if mark { d.net.fwmark=1 }
+		next,ok,attempted:=d.nfRecoverBind(p,epoch,0,false)
+		if ok||!attempted||next!=1||d.net.port!=51820||b.closes!=2 { t.Fatalf("failed reopen: %d %t %t port=%d closes=%d",next,ok,attempted,d.net.port,b.closes) }
+		if p.nfHandshake.reset() { t.Fatal("failed reopen confirmed") }
+		b.failOpen=false
+		b.failMark=false
+		next,ok,attempted=d.nfRecoverBind(p,epoch,next,true)
+		if !ok||!attempted||next!=2||len(b.ports)!=2||b.ports[1]!=51820 { t.Fatal("repair failed") }
+		if p.nfHandshake.reset() { t.Fatal("old epoch falsely confirmed after repair") }
+	}
+}
+
+func TestNieFiggerRecoveryBindFence(t *testing.T) {
+	for _, reason := range []string{"generation","disabled","closed","canceled","reset","cooldown"} {
+		t.Run(reason,func(t *testing.T){
+			d,p,b,epoch,cancel:=nfRecoveryTestDevice(t,0)
+			switch reason {
+			case "generation": d.net.nfBindGeneration.Add(1)
+			case "disabled": d.EnableNieFiggerHandshakeRecovery(false)
+			case "closed": d.state.state.Store(uint32(deviceStateClosed))
+			case "canceled": cancel()
+			case "reset": p.nfHandshake.reset()
+			case "cooldown": d.net.nfLastRecovery=time.Now()
+			}
+			if _,ok,attempted:=d.nfRecoverBind(p,epoch,0,false); ok||attempted||len(b.ports)!=0 { t.Fatal("invalid work mutated bind") }
+		})
+	}
+	d,p,b,epoch,_:=nfRecoveryTestDevice(t,0)
+	if err:=d.BindUpdate();err!=nil { t.Fatal(err) }
+	if _,ok,attempted:=d.nfRecoverBind(p,epoch,0,true);ok||attempted||len(b.ports)!=1 { t.Fatal("repair replaced ordinary bind") }
+	if err:=d.BindClose();err!=nil { t.Fatal(err) }
+	if d.net.nfBindGeneration.Load()!=2 { t.Fatal("close did not invalidate generation") }
+}
+
+func TestNieFiggerRecoveryNativeTimerPolicy(t *testing.T) {
+	if _,ok:=nfRecoveryHandshakeDelay(0,true);ok { t.Fatal("pending native timer replaced") }
+	if delay,ok:=nfRecoveryHandshakeDelay(-time.Second,false);!ok||delay!=time.Millisecond { t.Fatal("expired rate limit") }
+	if delay,ok:=nfRecoveryHandshakeDelay(time.Second,false);!ok||delay!=time.Second+time.Millisecond { t.Fatal("rate limit not respected") }
+}
+
+func TestNieFiggerRecoverySharedAdmission(t *testing.T) {
+	d,p,b,epoch,_:=nfRecoveryTestDevice(t,0)
+	d.net.rebindPending.Store(true)
+	d.nfScheduleHandshakeRecovery(p,epoch)
+	if !d.net.rebindPending.Load()||len(b.ports)!=0 { t.Fatal("native pending admission not respected") }
+}

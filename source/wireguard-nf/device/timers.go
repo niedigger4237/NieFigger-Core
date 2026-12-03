@@ -195,7 +195,7 @@ func (peer *Peer) timersAnyAuthenticatedPacketSent() {
 
 /* Should be called after any type of authenticated packet is received -- keepalive, data, or handshake. */
 func (peer *Peer) timersAnyAuthenticatedPacketReceived() {
-	peer.nfHandshake.reset()
+	peer.nfObserveAuthenticatedRecovery()
 	if peer.timersActive() {
 		peer.timers.newHandshake.Del()
 	}
@@ -212,7 +212,7 @@ func (peer *Peer) timersHandshakeInitiated() {
 
 /* Should be called after a handshake response message is received and processed or when getting key confirmation via the first data message. */
 func (peer *Peer) timersHandshakeComplete() {
-	peer.nfHandshake.reset()
+	peer.nfObserveAuthenticatedRecovery()
 	if peer.timersActive() {
 		peer.timers.retransmitHandshake.Del()
 	}

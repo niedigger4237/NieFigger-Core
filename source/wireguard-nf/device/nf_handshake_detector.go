@@ -22,6 +22,7 @@ type nfHandshakeDetector struct {
 	epoch uint64
 	nextRecovery time.Time
 	recoveryAttempts int
+	reopened bool
 }
 
 // Preserve monotonic age for failure evidence; a long wall-clock gap
@@ -54,6 +55,7 @@ func (d *nfHandshakeDetector) observeCandidate(now time.Time, retry bool) (int, 
 		d.reported = false
 		d.nextRecovery = time.Time{}
 		d.recoveryAttempts = 0
+		d.reopened = false
 		d.epoch++
 		if d.epoch == 0 { d.epoch++ }
 	}
@@ -83,10 +85,20 @@ func (d *nfHandshakeDetector) isCandidate(epoch uint64) bool {
 	return epoch != 0 && d.active.Load() && d.reported && d.epoch == epoch
 }
 
-func (d *nfHandshakeDetector) reset() {
-	if !d.active.Load() { return }
+func (d *nfHandshakeDetector) markReopened(epoch uint64) bool {
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	if epoch == 0 || !d.active.Load() || !d.reported || d.epoch != epoch { return false }
+	d.reopened = true
+	return true
+}
+
+func (d *nfHandshakeDetector) reset() bool {
+	if !d.active.Load() { return false }
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	confirmed := d.active.Load() && d.reopened
+	d.reopened = false
 	d.first = time.Time{}
 	d.last = time.Time{}
 	d.retries = 0
@@ -94,6 +106,7 @@ func (d *nfHandshakeDetector) reset() {
 	d.nextRecovery = time.Time{}
 	d.recoveryAttempts = 0
 	d.active.Store(false)
+	return confirmed
 }
 
 // Configure before starting peers. The current migration only reports
@@ -110,7 +123,8 @@ func (peer *Peer) nfObserveHandshake(retry bool) {
 		peer.nfHandshake.reset()
 		return
 	}
-	if retries, age, report := peer.nfHandshake.observe(time.Now(), retry); report {
+	if retries, age, epoch := peer.nfHandshake.observeCandidate(time.Now(), retry); epoch != 0 {
 		peer.device.log.Verbosef("NieFigger handshake detector: recovery candidate (at least %d retries, elapsed %d s)", retries, int(age.Seconds()))
+		peer.device.nfScheduleHandshakeRecovery(peer, epoch)
 	}
 }

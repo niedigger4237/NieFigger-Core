@@ -51,10 +51,15 @@ type Device struct {
 		fwmark        uint32 // mark value (0 = disabled)
 		brokenRoaming bool
 		rebindPending atomic.Bool
+		nfBindGeneration atomic.Uint64
+		nfConfiguredPort uint16 // protected by net.Lock; zero means ephemeral
+		nfLastRecovery time.Time
 	}
 
 	nfReserved atomic.Uint32
 	nfHandshakeDetectionEnabled atomic.Bool
+	nfHandshakeRecoveryEnabled atomic.Bool
+	nfHandshakeRecoveryContext context.Context
 
 	staticIdentity struct {
 		sync.RWMutex
@@ -351,6 +356,7 @@ func NewDevice(ctx context.Context, tunDevice tun.Device, bind conn.Bind, logger
 	var rang UintRange
 
 	device := new(Device)
+	device.nfHandshakeRecoveryContext = ctx
 	if !disablePauses {
 		device.pauseManager = service.FromContext[pause.Manager](ctx)
 	}
@@ -818,7 +824,12 @@ func (device *Device) scheduleBindUpdate() {
 func (device *Device) BindUpdate() error {
 	device.net.Lock()
 	defer device.net.Unlock()
+	return device.nfBindUpdateLocked(nil)
+}
 
+// Caller holds net.Lock. Nil preserves the native port selection.
+func (device *Device) nfBindUpdateLocked(requestedPort *uint16) error {
+	device.net.nfBindGeneration.Add(1)
 	// close existing sockets
 	if err := closeBindLocked(device); err != nil {
 		return err
@@ -833,6 +844,9 @@ func (device *Device) BindUpdate() error {
 	var err error
 	var recvFns []conn.ReceiveFunc
 	netc := &device.net
+	if requestedPort != nil {
+		netc.port = *requestedPort
+	}
 
 	recvFns, netc.port, err = netc.bind.Open(netc.port)
 	if err != nil {
@@ -877,6 +891,7 @@ func (device *Device) BindUpdate() error {
 
 func (device *Device) BindClose() error {
 	device.net.Lock()
+	device.net.nfBindGeneration.Add(1)
 	err := closeBindLocked(device)
 	device.net.Unlock()
 	return err

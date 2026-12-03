@@ -94,3 +94,6 @@ jobs:
       - name: Targeted NF-Core WireGuard handshake detector regression with race detector
         working-directory: source/wireguard-nf
         run: go test -race -count=1 -run '^TestNieFiggerHandshakeDetector' -v ./device
+      - name: Targeted NF-Core staged WireGuard bind recovery regression with race detector
+        working-directory: source/wireguard-nf
+        run: go test -race -count=1 -run '^TestNieFiggerRecovery' -v ./device
