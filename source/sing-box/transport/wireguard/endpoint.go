@@ -138,7 +138,7 @@ func (e *Endpoint) Start(postStart bool) error {
 	udpListener, isUDPListener := common.Cast[dialer.UDPListener](e.options.Dialer)
 	if isUDPListener {
 		listenerControl, _ := udpListener.UDPListenerControl()
-		bind = conn.NewDefaultBind(listenerControl)
+		bind = conn.NewDefaultBind(nfAndroidWireGuardSocketControl(listenerControl, e.options.AndroidSocketControl))
 	} else {
 		destination := M.Socksaddr{Addr: netip.IPv4Unspecified()}
 		if len(e.peers) == 1 && e.peers[0].endpoint.IsValid() {
@@ -345,6 +345,16 @@ func (e *Endpoint) BindUpdate() error {
 // Restart only the WireGuard device, retaining the sing-box endpoint and TUN stack.
 // Down stops peers and clears keypairs/handshake state; Up opens the new sockets.
 func (e *Endpoint) RestartAfterInterfaceChange() error {
+	return e.restartAfterInterfaceChange(false)
+}
+
+// Embedded Android VPN additionally requests a fresh ephemeral local port.
+// Explicit listen_port values and the native ROOT restart path are preserved.
+func (e *Endpoint) RestartAndroidAfterInterfaceChange() error {
+	return e.restartAfterInterfaceChange(e.options.ListenPort == 0)
+}
+
+func (e *Endpoint) restartAfterInterfaceChange(rotatePort bool) error {
 	e.stateAccess.Lock()
 	defer e.stateAccess.Unlock()
 	if e.device == nil {
@@ -362,6 +372,12 @@ func (e *Endpoint) RestartAfterInterfaceChange() error {
 	}
 	if e.pause != nil && e.pause.IsNetworkPaused() {
 		return tun.ErrNoRoute // NetworkWake will bring the device back up.
+	}
+	if rotatePort {
+		if err := e.device.IpcSet("listen_port=0\n"); err != nil {
+			return E.Cause(err, "reset ephemeral WireGuard listen port")
+		}
+		e.options.Logger.Info("VPN WireGuard restart: fresh ephemeral UDP port requested")
 	}
 	if err := e.device.Up(); err != nil {
 		return err

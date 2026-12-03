@@ -27,6 +27,7 @@ type EndpointOptions struct {
 	InterfaceFinder            control.InterfaceFinder
 	EgressPoolOptions          tun.UDPEgressPoolOptions
 	Dialer                     N.Dialer
+	AndroidSocketControl       func(fd int) error
 	CreateDialer               func(interfaceName string) N.Dialer
 	Tag                        string
 	Name                       string

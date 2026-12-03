@@ -50,6 +50,7 @@ type Endpoint struct {
 	nfRootRebind   bool
 	nfRootNetwork  nfRootBindNetwork
 	nfRootDirty    bool
+	nfVPNRestart   bool
 }
 
 func NewEndpoint(ctx context.Context, router adapter.Router, logger log.ContextLogger, tag string, options option.WireGuardEndpointOptions) (adapter.Endpoint, error) {
@@ -117,9 +118,21 @@ func NewEndpoint(ctx context.Context, router adapter.Router, logger log.ContextL
 		networkManager.AutoDetectInterface() && networkManager.DefaultOptions().BindInterface == "" &&
 		options.Detour == "" && options.BindInterface == "" && options.NetNs == "" &&
 		options.Inet4BindAddress == nil && options.Inet6BindAddress == nil
+	platform := service.FromContext[adapter.PlatformInterface](ctx)
+	ep.nfVPNRestart = C.IsAndroid && platform != nil && platform.UsePlatformDefaultInterfaceMonitor() &&
+		networkManager.AutoDetectInterface() && networkManager.DefaultOptions().BindInterface == "" &&
+		options.Detour == "" && options.BindInterface == "" && options.NetNs == "" &&
+		options.Inet4BindAddress == nil && options.Inet6BindAddress == nil
+	var androidSocketControl func(int) error
+	if ep.nfVPNRestart {
+		if binder, ok := platform.(interface{ BindAndroidWireGuardSocket(int) error }); ok {
+			androidSocketControl = binder.BindAndroidWireGuardSocket
+		}
+	}
 	wgEndpoint, err := wireguard.NewEndpoint(wireguard.EndpointOptions{
 		Context:         ctx,
 		Logger:          logger,
+		AndroidSocketControl: androidSocketControl,
 		System:          options.System,
 		Handler:         ep,
 		UDPTimeout:      udpTimeout,
@@ -205,6 +218,10 @@ func (w *Endpoint) MultiplexEnabled() bool {
 }
 
 func (w *Endpoint) InterfaceUpdated(ctx context.Context) {
+	// The embedded core handles these explicitly, once per endpoint, after resetting other connections.
+	if _, ok := adapter.AndroidNetworkRefreshFromContext(ctx); ok && w.nfVPNRestart {
+		return
+	}
 	if !w.started.Load() {
 		return
 	}
@@ -246,6 +263,31 @@ func (w *Endpoint) updateBind(ctx context.Context) {
 	w.nfRootNetwork = network
 	w.nfRootDirty = false
 	w.logger.Info("ROOT WireGuard restart: device restarted; handshake requested; attempts=", attempts, " elapsed=", time.Since(start))
+}
+
+// RefreshAndroidNetwork is called synchronously by the embedded core, whose platform monitor
+// has no default interface. A DNS-only refresh must not tear down the WireGuard session.
+func (w *Endpoint) RefreshAndroidNetwork(ctx context.Context) error {
+	refresh, ok := adapter.AndroidNetworkRefreshFromContext(ctx)
+	if !ok || !w.nfVPNRestart || !refresh.PhysicalChanged {
+		return nil
+	}
+	w.bindAccess.Lock()
+	defer w.bindAccess.Unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if !w.started.Load() {
+		return net.ErrClosed
+	}
+	start := time.Now()
+	w.logger.Info("VPN WireGuard restart: network=", refresh.NetworkID, " interface=", refresh.InterfaceName)
+	attempts, err := nfRetryRootBind(ctx, w.endpoint.RestartAndroidAfterInterfaceChange, nfRootBindWait)
+	if err != nil {
+		return E.Cause(err, "VPN WireGuard restart after ", attempts, " attempts")
+	}
+	w.logger.Info("VPN WireGuard restart: device restarted; handshake requested; attempts=", attempts, " elapsed=", time.Since(start))
+	return ctx.Err()
 }
 
 func (w *Endpoint) nfCurrentBindNetwork() nfRootBindNetwork {
