@@ -150,7 +150,9 @@ func (e *Endpoint) Start(postStart bool) error {
 		if len(e.peers) == 1 && e.peers[0].endpoint.IsValid() {
 			destination = M.SocksaddrFromNetIP(e.peers[0].endpoint)
 		}
-		bind = NewClientBind(e.options.Context, e.options.Logger, e.options.Dialer, destination)
+		clientBind := NewClientBind(e.options.Context, e.options.Logger, e.options.Dialer, destination)
+		clientBind.chainCounter = e.options.ChainCounter
+		bind = clientBind
 	}
 	err := e.tunDevice.Start()
 	if err != nil {

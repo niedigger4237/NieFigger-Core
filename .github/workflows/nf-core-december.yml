@@ -82,3 +82,6 @@ jobs:
       - name: Targeted NF-Core 0024 routed chain counter regression with race detector
         working-directory: source/sing-box
         run: go test -race -count=1 -tags 'with_gvisor,with_quic,with_dhcp,with_wireguard,with_utls,with_clash_api,badlinkname,tfogo_checklinkname0' -run '^TestNFPatch0024' -v ./common/trafficcontrol
+      - name: Targeted NF-Core 0025 WireGuard bind counter regression with race detector
+        working-directory: source/sing-box
+        run: go test -race -count=1 -tags 'with_gvisor,with_quic,with_dhcp,with_wireguard,with_utls,with_clash_api,badlinkname,tfogo_checklinkname0' -run '^TestNFPatch0025' -v ./common/chainstats ./protocol/wireguard ./transport/wireguard

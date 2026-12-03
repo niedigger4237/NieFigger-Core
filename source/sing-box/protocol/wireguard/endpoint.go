@@ -10,6 +10,7 @@ import (
 
 	"github.com/sagernet/sing-box/adapter"
 	"github.com/sagernet/sing-box/adapter/endpoint"
+	"github.com/sagernet/sing-box/common/chainstats"
 	"github.com/sagernet/sing-box/common/dialer"
 	"github.com/sagernet/sing-box/common/iponly"
 	C "github.com/sagernet/sing-box/constant"
@@ -64,6 +65,11 @@ func NewEndpoint(ctx context.Context, router adapter.Router, logger log.ContextL
 	}
 	if options.Detour != "" && options.ListenPort != 0 {
 		return nil, E.New("`listen_port` is conflict with `detour`")
+	}
+	// Count at the WireGuard bind boundary instead of wrapping the detour.
+	chainCounter, err := nfTakeChainCounter(ctx, &options.DialerOptions)
+	if err != nil {
+		return nil, err
 	}
 	outboundDialer, err := dialer.NewWithOptions(dialer.Options{
 		Context: ctx,
@@ -151,6 +157,7 @@ func NewEndpoint(ctx context.Context, router adapter.Router, logger log.ContextL
 			},
 		},
 		Dialer: outboundDialer,
+		ChainCounter: chainCounter,
 		CreateDialer: func(interfaceName string) N.Dialer {
 			return common.Must1(dialer.NewDefault(ctx, option.DialerOptions{
 				AbstractDialerOptions: option.AbstractDialerOptions{
@@ -464,4 +471,20 @@ func (w *Endpoint) PreferredAddress(metadata *adapter.InboundContext, address ne
 		return false
 	}
 	return w.endpoint.Lookup(address) != nil
+}
+
+func nfTakeChainCounter(ctx context.Context, options *option.DialerOptions) (*chainstats.Counter, error) {
+	if options.Detour == "" || options.NFChainCounter == "" {
+		return nil, nil
+	}
+	registry := service.PtrFromContext[chainstats.Registry](ctx)
+	if registry == nil {
+		return nil, E.New("missing chain counter registry")
+	}
+	counter := registry.Register(options.NFChainCounter)
+	if counter == nil {
+		return nil, E.New("invalid or excessive chain counters")
+	}
+	options.NFChainCounter = "" // do not also instrument DetourDialer
+	return counter, nil
 }

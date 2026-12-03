@@ -5,6 +5,7 @@ import (
 	"net/netip"
 	"time"
 
+	"github.com/sagernet/sing-box/common/chainstats"
 	"github.com/sagernet/sing-tun"
 	"github.com/sagernet/sing/common/control"
 	"github.com/sagernet/sing/common/json/badoption"
@@ -23,6 +24,7 @@ type EndpointOptions struct {
 	UDPMapping   tun.NATMapping
 	UDPFiltering tun.NATFiltering
 	UDPNATMax    uint32
+	ChainCounter *chainstats.Counter
 
 	InterfaceFinder            control.InterfaceFinder
 	EgressPoolOptions          tun.UDPEgressPoolOptions

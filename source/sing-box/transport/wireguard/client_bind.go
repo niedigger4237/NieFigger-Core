@@ -8,6 +8,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/sagernet/sing-box/common/chainstats"
 	"github.com/sagernet/sing/common"
 	"github.com/sagernet/sing/common/bufio"
 	E "github.com/sagernet/sing/common/exceptions"
@@ -29,6 +30,7 @@ type ClientBind struct {
 	conn        atomic.Pointer[wireConn]
 	done        chan struct{}
 	destination M.Socksaddr
+	chainCounter *chainstats.Counter
 }
 
 func NewClientBind(ctx context.Context, logger logger.Logger, dialer N.Dialer, destination M.Socksaddr) *ClientBind {
@@ -114,6 +116,9 @@ func (c *ClientBind) receive(packets [][]byte, sizes []int, eps []conn.Endpoint)
 		}
 		return
 	}
+	if c.chainCounter != nil {
+		c.chainCounter.AddRX(int64(n))
+	}
 	sizes[0] = n
 	eps[0] = remoteEndpoint(M.SocksaddrFromNet(addr).Unwrap().AddrPort())
 	count = 1
@@ -150,7 +155,11 @@ func (c *ClientBind) Send(bufs [][]byte, ep conn.Endpoint, offset int) error {
 		if offset > 0 {
 			buf = buf[offset:]
 		}
-		_, err = udpConn.WriteTo(buf, M.SocksaddrFromNetIP(destination).UDPAddr())
+		var n int
+		n, err = udpConn.WriteTo(buf, M.SocksaddrFromNetIP(destination).UDPAddr())
+		if c.chainCounter != nil {
+			c.chainCounter.AddTX(int64(n))
+		}
 		if err != nil {
 			udpConn.Close()
 			return err
