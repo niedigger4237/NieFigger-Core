@@ -79,6 +79,7 @@ func (device *Device) nfTryRecoveryRestart(peer *Peer, epoch, generation uint64)
 	if !active || !device.nfRestartEnabled() || !device.nfRecoveryLive(peer) ||
 		!nfRecoveryAllowed(generation,device.net.nfBindGeneration.Load(),true,device.net.nfLastRecovery,now) ||
 		!device.nfOwnsRecoveryPeer(peer) || !peer.nfHandshake.isCandidate(epoch) ||
+		nfRootHandoverPending(device.nfHandshakeRecoveryContext) || !device.nfRecoveryLive(peer) ||
 		!peer.nfEscalation.claimRestart(epoch,age,now) {
 		device.net.Unlock()
 		device.state.Unlock()

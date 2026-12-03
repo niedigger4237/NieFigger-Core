@@ -47,7 +47,7 @@ type defaultInterfaceMonitor struct {
 	networkMonitor        NetworkUpdateMonitor
 	logger                logger.Logger
 	checkAccess           sync.Mutex
-	checkUpdateTimer      *time.Timer
+	checkSchedule         nfInterfaceCheckSchedule
 	element               *list.Element[NetworkUpdateCallback]
 	access                sync.Mutex
 	callbacks             list.List[DefaultInterfaceUpdateCallback]
@@ -71,18 +71,13 @@ func (m *defaultInterfaceMonitor) Start() error {
 }
 
 func (m *defaultInterfaceMonitor) delayCheckUpdate() {
-	m.access.Lock()
-	defer m.access.Unlock()
-	if m.checkUpdateTimer == nil {
-		m.checkUpdateTimer = time.AfterFunc(time.Second, m.postCheckUpdate)
-	} else {
-		m.checkUpdateTimer.Reset(time.Second)
-	}
+	m.checkSchedule.schedule(time.Second, m.postCheckUpdate, time.AfterFunc)
 }
 
 func (m *defaultInterfaceMonitor) postCheckUpdate() {
 	m.checkAccess.Lock()
 	defer m.checkAccess.Unlock()
+	if m.checkSchedule.isClosed() { return }
 	err := m.interfaceFinder.Update()
 	if err != nil {
 		m.logger.Error("update interface: ", err)
@@ -105,6 +100,7 @@ func (m *defaultInterfaceMonitor) postCheckUpdate() {
 }
 
 func (m *defaultInterfaceMonitor) Close() error {
+	m.checkSchedule.close()
 	if m.element != nil {
 		m.networkMonitor.UnregisterCallback(m.element)
 	}
@@ -136,6 +132,7 @@ func (m *defaultInterfaceMonitor) UnregisterCallback(element *list.Element[Defau
 }
 
 func (m *defaultInterfaceMonitor) emit(defaultInterface *control.Interface, flags int) {
+	if m.checkSchedule.isClosed() { return }
 	m.access.Lock()
 	callbacks := m.callbacks.Array()
 	m.access.Unlock()

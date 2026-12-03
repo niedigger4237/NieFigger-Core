@@ -52,6 +52,7 @@ type Endpoint struct {
 	nfRootNetwork  nfRootBindNetwork
 	nfRootDirty    bool
 	nfVPNRestart   bool
+	nfRootHandover atomic.Bool
 }
 
 func NewEndpoint(ctx context.Context, router adapter.Router, logger log.ContextLogger, tag string, options option.WireGuardEndpointOptions) (adapter.Endpoint, error) {
@@ -137,6 +138,7 @@ func NewEndpoint(ctx context.Context, router adapter.Router, logger log.ContextL
 	}
 	wgEndpoint, err := wireguard.NewEndpoint(wireguard.EndpointOptions{
 		NFChainPeerCounter: options.NFChainPeerCounter,
+		NFRootHandoverPending: ep.nfRootHandover.Load,
 		Context:         ctx,
 		Logger:          logger,
 		AndroidSocketControl: androidSocketControl,
@@ -264,6 +266,9 @@ func (w *Endpoint) updateBind(ctx context.Context) {
 		return
 	}
 	start := time.Now()
+	// Native handover owns priority while routes settle and retries run.
+	w.nfRootHandover.Store(true)
+	defer w.nfRootHandover.Store(false)
 	w.nfRootDirty = true
 	w.logger.Info("ROOT WireGuard restart: ", w.nfRootNetwork.name, " -> ", network.name)
 	attempts, err := nfRetryRootBind(ctx, func() error {

@@ -162,7 +162,7 @@ func (e *Endpoint) Start(postStart bool) error {
 		return err
 	}
 	logger := newNFDeviceLogger(e.options.Logger, e.options.Amnezia != nil)
-	wgDevice := device.NewDevice(e.options.Context, e.returnDevice, bind, logger, e.options.Workers, e.options.PreallocatedBuffersPerPool, e.options.DisablePauses)
+	wgDevice := device.NewDevice(e.nfRecoveryContext(isUDPListener), e.returnDevice, bind, logger, e.options.Workers, e.options.PreallocatedBuffersPerPool, e.options.DisablePauses)
 	wgDevice.SetNieFiggerReserved(e.reserved)
 	// Detection only until the recovery backend and lifecycle fences are reviewed.
 	wgDevice.EnableNieFiggerHandshakeDetection(e.options.NFHandshakeDetection && isUDPListener)

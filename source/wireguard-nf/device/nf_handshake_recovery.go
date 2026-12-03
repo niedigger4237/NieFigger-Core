@@ -34,6 +34,13 @@ func (device *Device) nfScheduleHandshakeRecovery(peer *Peer, epoch uint64) {
 	if !device.net.rebindPending.CompareAndSwap(false, true) { return }
 	go func() {
 		defer device.net.rebindPending.Store(false)
+		// Rescan is asynchronous and rate-limited independently of recovery.
+		if device.nfRecoveryLive(peer) && generation == device.net.nfBindGeneration.Load() {
+			if _, active := peer.nfHandshake.candidateAge(epoch,time.Now()); active {
+				nfRequestInterfaceCheck(device.nfHandshakeRecoveryContext,time.Now())
+			}
+		}
+		if nfRootHandoverPending(device.nfHandshakeRecoveryContext) { return }
 		if device.nfTryRecoveryRestart(peer, epoch, generation) { return }
 		next, ok, attempted := device.nfRecoverBind(peer, epoch, generation, false)
 		if attempted && !ok {
@@ -61,12 +68,12 @@ func (device *Device) nfRecoverBind(peer *Peer, epoch, generation uint64, retry 
 	defer device.net.Unlock()
 
 	current := device.net.nfBindGeneration.Load()
-	if !device.nfRecoveryLive(peer) || current != generation { return current, false, false }
+	if !device.nfRecoveryLive(peer) || current != generation || nfRootRecoveryDeferred(device.nfHandshakeRecoveryContext,retry) { return current, false, false }
 	now := time.Now()
 	if !retry && !nfRecoveryAllowed(generation, current, peer.nfHandshake.isCandidate(epoch), device.net.nfLastRecovery, now) {
 		return current, false, false
 	}
-	if !device.nfRecoveryLive(peer) || (!retry && !peer.nfHandshake.isCandidate(epoch)) {
+	if !device.nfRecoveryLive(peer) || nfRootRecoveryDeferred(device.nfHandshakeRecoveryContext,retry) || (!retry && !peer.nfHandshake.isCandidate(epoch)) {
 		return current, false, false
 	}
 	if !retry {
