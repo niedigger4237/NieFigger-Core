@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/hex"
-	"fmt"
 	"net"
 	"net/netip"
 	"os"
@@ -151,15 +150,12 @@ func (e *Endpoint) Start(postStart bool) error {
 	if err != nil {
 		return err
 	}
-	logger := &device.Logger{
-		Verbosef: func(format string, args ...any) {
-			e.options.Logger.Debug(fmt.Sprintf(strings.ToLower(format), args...))
-		},
-		Errorf: func(format string, args ...any) {
-			e.options.Logger.Error(fmt.Sprintf(strings.ToLower(format), args...))
-		},
-	}
+	logger := newNFDeviceLogger(e.options.Logger, e.options.Amnezia != nil)
 	wgDevice := device.NewDevice(e.options.Context, e.returnDevice, bind, logger, e.options.Workers, e.options.PreallocatedBuffersPerPool, e.options.DisablePauses)
+	if e.options.Amnezia != nil {
+		// Observe session transitions before IpcSet starts any peers.
+		wgDevice.SetSessionStateFunc(nfAWGSessionLogger(e.options.Logger))
+	}
 	e.tunDevice.SetDevice(wgDevice)
 	domainPeers := make(map[device.NoisePublicKey]*peerConfig)
 	for peerIndex, peer := range e.peers {
