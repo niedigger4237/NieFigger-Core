@@ -48,6 +48,7 @@ type DefaultDialer struct {
 	tcpFastOpen            bool
 	bindInterface          string
 	autoDetectBindFunc     control.Func
+	nfRootHandoverRetry    bool
 	connectionManager      adapter.ConnectionManager
 	networkManager         adapter.NetworkManager
 	powerManager           *powerreport.Manager
@@ -266,6 +267,7 @@ func NewDefault(ctx context.Context, options option.DialerOptions) (*DefaultDial
 		tcpFastOpen:            options.TCPFastOpen,
 		bindInterface:          bindInterface,
 		autoDetectBindFunc:     autoDetectBindFunc,
+		nfRootHandoverRetry:    C.IsAndroid && platformInterface == nil && autoDetectBindFunc != nil && options.NetNs == "" && !options.TCPFastOpen,
 		connectionManager:      connectionManager,
 		networkManager:         networkManager,
 		powerManager:           service.FromContext[*powerreport.Manager](ctx),
@@ -304,35 +306,46 @@ func (d *DefaultDialer) DialContext(ctx context.Context, network string, address
 		return nil, E.New("domain not resolved")
 	}
 	if DoNotSelectInterface || d.networkStrategy == nil || !d.canUseNetworkStrategy.Load() {
-		if d.netns == "" && address.Addr.Zone() == "" && isLinkScoped(address.Addr) {
-			if d.bindInterface != "" {
-				address.Addr = address.Addr.WithZone(d.bindInterface)
-			} else if d.autoDetectBindFunc != nil || d.defaultNetworkStrategy {
-				iif, err := d.networkManager.InterfaceFinder().ByAddr(address.Addr)
-				if err != nil {
-					iif = d.networkManager.InterfaceMonitor().DefaultInterface()
-				}
-				if iif != nil {
-					address.Addr = address.Addr.WithZone(strconv.Itoa(iif.Index))
+		// Re-evaluate automatic IPv6 scope and socket binding on every attempt.
+		// Do not overwrite a caller-supplied zone.
+		attemptAddress := address
+		dial := func(attemptCtx context.Context) (net.Conn, error) {
+			attemptAddress = address
+			if d.netns == "" && attemptAddress.Addr.Zone() == "" && isLinkScoped(attemptAddress.Addr) {
+				if d.bindInterface != "" {
+					attemptAddress.Addr = attemptAddress.Addr.WithZone(d.bindInterface)
+				} else if d.autoDetectBindFunc != nil || d.defaultNetworkStrategy {
+					iif, err := d.networkManager.InterfaceFinder().ByAddr(attemptAddress.Addr)
+					if err != nil {
+						iif = d.networkManager.InterfaceMonitor().DefaultInterface()
+					}
+					if iif != nil {
+						attemptAddress.Addr = attemptAddress.Addr.WithZone(strconv.Itoa(iif.Index))
+					}
 				}
 			}
+			return listener.ListenNetworkNamespace[net.Conn](attemptCtx, d.netns, func() (net.Conn, error) {
+				switch N.NetworkName(network) {
+				case N.NetworkUDP:
+					if !attemptAddress.IsIPv6() {
+						return d.udpDialer4.DialContext(attemptCtx, network, attemptAddress.String())
+					}
+					return d.udpDialer6.DialContext(attemptCtx, network, attemptAddress.String())
+				}
+				if !attemptAddress.IsIPv6() {
+					return DialSlowContext(&d.dialer4, attemptCtx, d.netns, network, attemptAddress)
+				}
+				return DialSlowContext(&d.dialer6, attemptCtx, d.netns, network, attemptAddress)
+			})
 		}
-		conn, err := listener.ListenNetworkNamespace[net.Conn](ctx, d.netns, func() (net.Conn, error) {
-			switch N.NetworkName(network) {
-			case N.NetworkUDP:
-				if !address.IsIPv6() {
-					return d.udpDialer4.DialContext(ctx, network, address.String())
-				} else {
-					return d.udpDialer6.DialContext(ctx, network, address.String())
-				}
-			}
-			if !address.IsIPv6() {
-				return DialSlowContext(&d.dialer4, ctx, d.netns, network, address)
-			} else {
-				return DialSlowContext(&d.dialer6, ctx, d.netns, network, address)
-			}
-		})
-		return d.trackConn(ctx, address, conn, err)
+		var conn net.Conn
+		var err error
+		if d.nfRootHandoverRetry {
+			conn, err = nfRetryRootDial(ctx, dial)
+		} else {
+			conn, err = dial(ctx)
+		}
+		return d.trackConn(ctx, attemptAddress, conn, err)
 	} else {
 		return d.DialParallelNetwork(ctx, network, address, nil, nil, nil, nil, 0)
 	}
