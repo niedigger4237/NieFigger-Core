@@ -45,6 +45,9 @@ func (device *Device) nfRefillRecoveryLocked(now time.Time) {
 	for _, peer := range device.peers.keyMap {
 		if peer.timersActive() && peer.nfHandshake.refill(now) {
 			refilled = true
+			if timer := peer.timers.nfExhaustedHandshake; timer != nil && peer.nfHandshake.expediteExhausted(now,timer.Mod) {
+				device.log.Verbosef("NieFigger handshake recovery: exhausted continuation advanced after underlay recovery")
+			}
 		}
 	}
 	if refilled {

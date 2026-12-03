@@ -4,7 +4,7 @@ sing-box-tag=v1.14.6-extended-2.7.4
 wireguard=v0.0.8-extended-1.6.3
 sing-tun=v0.9.7-0.20261126024553-adc31e26d330
 utls=89a07ad380e263f7c3b406a3f7beb2a70dea263c
-review-stage=nf-wireguard-escalation-restart-staged
+review-stage=nf-wireguard-continuation-restart-confirmation-staged
 # XHTTP 0014-0014f deferred to experiment/nf-core-xhttp (7ab2968929125683c35fe6ff050eddc4d8a0f925); XHTTP series remains inactive.
 
 # ROOT recovery power API staged only; registration and native recovery backend pending.
@@ -18,3 +18,5 @@ review-stage=nf-wireguard-escalation-restart-staged
 # Fresh resolver staged; general native timer pause cancellation active. Recovery backend remains opt-in disabled.
 
 # Escalation and deferred Up backend staged; both recovery opt-ins remain disabled.
+
+# Continuation/restart DNS/confirmation/native Up repair staged; recovery activation pending handover integration.

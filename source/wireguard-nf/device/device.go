@@ -234,6 +234,9 @@ func (device *Device) changeState(want deviceState) (err error) {
 		if err == nil {
 			err = errDown
 		}
+		if want == deviceStateUp && err != nil {
+			device.nfArmNativeUpFailureLocked()
+		}
 	}
 	device.log.Verbosef(
 		"Interface state was %s, requested %s, now %s", old, want, device.deviceState())

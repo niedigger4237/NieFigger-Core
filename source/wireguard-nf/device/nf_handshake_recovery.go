@@ -121,7 +121,9 @@ func (peer *Peer) nfScheduleRecoveryHandshake(epoch, generation uint64) {
 // An authenticated response is evidence after a successful reopen, not a
 // claim that the reopen caused it. Stop/reset paths discard the marker.
 func (peer *Peer) nfObserveAuthenticatedRecovery() {
+	if !peer.nfHandshake.active.Load() { return }
 	if peer.nfHandshake.reset() {
 		peer.device.log.Verbosef("NieFigger handshake recovery: authenticated response observed after UDP reopen")
 	}
+	if timer := peer.timers.nfExhaustedHandshake; timer != nil && peer.device.nfHandshakeRecoveryEnabled.Load() { timer.Del() }
 }

@@ -24,6 +24,9 @@ type nfHandshakeDetector struct {
 	recoveryAttempts int
 	reopened bool
 	freshResolve bool
+	restartFresh bool
+	restartAwaiting atomic.Bool
+	exhaustedUntil time.Time
 }
 
 // Preserve monotonic age for failure evidence; a long wall-clock gap
@@ -50,7 +53,8 @@ func nfRecoveryBackoff(attempt int) time.Duration {
 func (d *nfHandshakeDetector) observeCandidate(now time.Time, retry bool) (int, time.Duration, uint64) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if d.first.IsZero() || nfHandshakeGap(now, d.last) {
+	if d.first.IsZero() || d.failureGapLocked(now) {
+		d.exhaustedUntil = time.Time{}
 		d.first = now
 		d.retries = 0
 		d.reported = false
@@ -61,6 +65,7 @@ func (d *nfHandshakeDetector) observeCandidate(now time.Time, retry bool) (int, 
 		d.epoch++
 		if d.epoch == 0 { d.epoch++ }
 	}
+	if !retry { d.exhaustedUntil = time.Time{} }
 	d.last = now
 	d.active.Store(true)
 	if retry && d.retries < nfHandshakeMinRetries {
@@ -101,6 +106,8 @@ func (d *nfHandshakeDetector) reset() bool {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	confirmed := d.active.Load() && d.reopened
+	d.restartFresh = false
+	d.exhaustedUntil = time.Time{}
 	d.reopened = false
 	d.freshResolve = false
 	d.first = time.Time{}
@@ -124,7 +131,8 @@ func (peer *Peer) nfObserveHandshake(retry bool) {
 		return
 	}
 	if peer.device.nfRecoveryPaused() {
-		peer.nfHandshake.reset()
+		// Paused retries are not positive failure evidence. Keep a live
+		// continuation ticket for the verified wake/lease-expiry path.
 		return
 	}
 	if retries, age, epoch := peer.nfHandshake.observeCandidate(time.Now(), retry); epoch != 0 {
@@ -141,7 +149,7 @@ func (d *nfHandshakeDetector) refill(now time.Time) bool {
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if !d.active.Load() || d.first.IsZero() || nfHandshakeGap(now, d.last) {
+	if !d.active.Load() || d.first.IsZero() || d.failureGapLocked(now) {
 		return false
 	}
 	d.epoch++
@@ -161,9 +169,13 @@ func (d *nfHandshakeDetector) takeFreshResolve() bool {
 	if !d.active.Load() { return false }
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if !d.active.Load() || !d.freshResolve || !d.reopened || !d.reported {
-		return false
+	if !d.active.Load() { return false }
+	if d.restartFresh {
+		d.restartFresh = false
+		d.freshResolve = false
+		return true
 	}
+	if !d.freshResolve || !d.reopened || !d.reported { return false }
 	d.freshResolve = false
 	return true
 }
@@ -176,4 +188,75 @@ func (d *nfHandshakeDetector) candidateAge(epoch uint64, now time.Time) (time.Du
 		return 0, false
 	}
 	return now.Sub(d.first), true
+}
+
+// An explicitly armed quiet period is not ordinary idle. Never accept a
+// clock reversal, even while a continuation ticket is pending.
+func (d *nfHandshakeDetector) failureGapLocked(now time.Time) bool {
+	return now.Before(d.last) || now.Round(0).Before(d.last.Round(0)) ||
+		(d.exhaustedUntil.IsZero() && nfHandshakeGap(now,d.last))
+}
+
+func (d *nfHandshakeDetector) armRestartFreshResolve() {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.restartFresh = true
+	d.active.Store(true)
+}
+
+func (d *nfHandshakeDetector) armRestartConfirmation() { d.restartAwaiting.Store(true) }
+func (d *nfHandshakeDetector) confirmRestart() bool { return d.restartAwaiting.CompareAndSwap(true,false) }
+func (d *nfHandshakeDetector) cancelRestartConfirmation() { d.restartAwaiting.Store(false) }
+
+func (d *nfHandshakeDetector) armExhausted(now time.Time) (time.Duration,bool) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if !d.active.Load() || d.first.IsZero() || d.failureGapLocked(now) { return 0,false }
+	if d.exhaustedUntil.IsZero() {
+		d.exhaustedUntil = now.Add(max(nfRecoveryMinInterval,d.nextRecovery.Sub(now)))
+	}
+	return max(0,d.exhaustedUntil.Sub(now)),true
+}
+
+func (d *nfHandshakeDetector) exhaustedDelay(now time.Time) (time.Duration,bool) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if !d.active.Load() || d.exhaustedUntil.IsZero() || d.failureGapLocked(now) { return 0,false }
+	return max(0,d.exhaustedUntil.Sub(now)),true
+}
+
+func (d *nfHandshakeDetector) resumeExhausted(now time.Time) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if !d.active.Load() || d.exhaustedUntil.IsZero() || d.failureGapLocked(now) || now.Before(d.exhaustedUntil) { return false }
+	d.exhaustedUntil = time.Time{}
+	d.last = now
+	return true
+}
+
+// Serialize timer publication with wake: stale callbacks cannot overwrite
+// the new deadline. Callbacks may only inspect atomic flags/Mod the timer.
+func (d *nfHandshakeDetector) scheduleExhausted(now time.Time, minimum func() time.Duration, schedule func(time.Duration)) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if !d.active.Load() || d.exhaustedUntil.IsZero() || d.failureGapLocked(now) { return false }
+	schedule(max(time.Millisecond,d.exhaustedUntil.Sub(now),minimum()))
+	return true
+}
+
+func (d *nfHandshakeDetector) expediteExhausted(now time.Time, schedule func(time.Duration)) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if !d.active.Load() || d.exhaustedUntil.IsZero() || d.failureGapLocked(now) { return false }
+	d.exhaustedUntil = now
+	schedule(time.Millisecond)
+	return true
+}
+
+// An actual ordinary initiation supersedes a quiet continuation, even
+// when the recovery-only power gate blocks collecting new evidence.
+func (d *nfHandshakeDetector) cancelExhausted() {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.exhaustedUntil = time.Time{}
 }

@@ -144,6 +144,7 @@ func expiredRetransmitHandshake(peer *Peer, d time.Duration) {
 			peer.timers.zeroKeyMaterial.Mod(peer.device.keychainExpireTime() * 3)
 		}
 		peer.noteSessionHandshakeStopped()
+		peer.nfArmExhaustedHandshake()
 	} else {
 		peer.timers.handshakeAttempts.Add(1)
 		peer.device.log.Verbosef("%s - Handshake did not complete after %d seconds, retrying (try %d)", peer, int(d.Seconds()), peer.timers.handshakeAttempts.Load()+1)
@@ -236,6 +237,10 @@ func (peer *Peer) timersAnyAuthenticatedPacketReceived() {
 
 /* Should be called after a handshake initiation message is sent. */
 func (peer *Peer) timersHandshakeInitiated() {
+	if peer.device.nfHandshakeRecoveryEnabled.Load() {
+		peer.nfHandshake.cancelExhausted()
+		peer.timers.nfExhaustedHandshake.Del()
+	}
 	peer.nfObserveHandshake(false)
 	if peer.timersActive() {
 		peer.timers.retransmitHandshake.Mod(peer.retransmitHandshakeTimeout() + time.Millisecond*time.Duration(fastrandn(RekeyTimeoutJitterMaxMs)))
@@ -247,6 +252,9 @@ func (peer *Peer) timersHandshakeInitiated() {
 func (peer *Peer) timersHandshakeComplete() {
 	peer.nfObserveAuthenticatedRecovery()
 	if peer.timersActive() {
+		if peer.nfHandshake.confirmRestart() {
+			peer.device.log.Verbosef("NieFigger handshake recovery: authenticated session confirmed after device restart")
+		}
 		peer.timers.retransmitHandshake.Del()
 	}
 	peer.timers.handshakeAttempts.Store(0)
@@ -279,6 +287,7 @@ func (peer *Peer) timersAnyAuthenticatedPacketTraversal() {
 
 func (peer *Peer) timersInit() {
 	peer.timers.retransmitHandshake = peer.NewTimer(expiredRetransmitHandshake)
+	peer.timers.nfExhaustedHandshake = peer.NewTimer(expiredNieFiggerExhaustedHandshake)
 	peer.timers.sendKeepalive = peer.NewTimer(expiredSendKeepalive)
 	peer.timers.newHandshake = peer.NewTimer(expiredNewHandshake)
 	peer.timers.sessionExpired = peer.NewTimer(expiredSession)
@@ -294,12 +303,16 @@ func (peer *Peer) timersStart() {
 }
 
 func (peer *Peer) timersStop() {
+	peer.nfHandshake.cancelRestartConfirmation()
+	peer.nfHandshake.reset()
+	peer.timers.nfExhaustedHandshake.DelSync()
 	peer.timers.retransmitHandshake.DelSync()
 	peer.timers.sendKeepalive.DelSync()
 	peer.timers.newHandshake.DelSync()
 	peer.timers.sessionExpired.DelSync()
 	peer.timers.zeroKeyMaterial.DelSync()
 	peer.timers.persistentKeepalive.DelSync()
+	peer.timers.nfExhaustedHandshake.DelSync()
 	peer.nfHandshake.reset()
 }
 

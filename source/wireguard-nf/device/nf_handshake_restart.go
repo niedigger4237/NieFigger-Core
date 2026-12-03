@@ -148,12 +148,21 @@ func (device *Device) nfRecoveryUpLocked(peer *Peer, expected *uint64) (uint64,b
 	}
 	device.net.nfLastRecovery=time.Time{}
 	device.net.Unlock()
+	// Arm before Start publishes the new lifetime. Opening sockets alone
+	// is not proof of a recovered cryptographic session.
+	peer.nfHandshake.armRestartConfirmation()
+	if device.nfFreshEndpointResolverFn.Load() != nil {
+		peer.nfHandshake.armRestartFreshResolve()
+	}
 	device.nfStartPeersLocked(false)
 	device.nfDownRepair.Store(nil)
-	if peer.timersActive() {
+	if peer.timersActive() && device.nfOwnsRecoveryPeer(peer) {
 		peer.timers.retransmitHandshake.Mod(time.Millisecond)
+		device.log.Verbosef("NieFigger handshake recovery: device Up completed; awaiting authenticated session")
+	} else {
+		peer.nfHandshake.cancelRestartConfirmation()
+		peer.nfHandshake.reset()
 	}
-	device.log.Verbosef("NieFigger handshake recovery: device Up completed; awaiting handshake")
 	return current,true,nil
 }
 
@@ -182,4 +191,24 @@ func (device *Device) nfRequestDownRepair(peer *Peer, restored bool) {
 			device.log.Errorf("NieFigger handshake recovery: deferred Up repair failed: %v",err)
 		}
 	}()
+}
+
+// A failed native Up represents an intent to run, unlike explicit Down.
+// Re-arm only for the sole configured peer after the native rollback.
+func (device *Device) nfArmNativeUpFailureLocked() {
+	if !device.nfRestartEnabled() || device.deviceState()!=deviceStateDown { return }
+	device.peers.RLock()
+	var peer *Peer
+	if len(device.peers.keyMap)==1 {
+		for _, p := range device.peers.keyMap {
+			if !p.deleteOnIdle { peer=p }
+		}
+	}
+	device.peers.RUnlock()
+	if peer==nil { return }
+	device.net.Lock()
+	device.net.port=device.net.nfConfiguredPort
+	device.net.Unlock()
+	device.nfDownRepair.Store(&nfDownRepairTicket{peer:peer,lifecycle:device.nfLifecycleGeneration,next:time.Now().Add(nfDownRepairInterval)})
+	device.log.Verbosef("NieFigger handshake recovery: native Up failed; deferred repair armed")
 }

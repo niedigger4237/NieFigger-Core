@@ -53,6 +53,7 @@ type Peer struct {
 
 	timers struct {
 		retransmitHandshake     *Timer
+		nfExhaustedHandshake    *Timer
 		sendKeepalive           *Timer
 		newHandshake            *Timer
 		sessionExpired          *Timer
