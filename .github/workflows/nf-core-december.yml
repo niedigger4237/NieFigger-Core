@@ -1,0 +1,77 @@
+name: NF-Core December baseline and patch 0001
+on:
+  push:
+    branches: [experiment/nf-core-december]
+    paths:
+      - .github/workflows/nf-core-december.yml
+      - migration/0001/**
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: nf-core-december-import
+  cancel-in-progress: false
+jobs:
+  review:
+    if: github.ref == 'refs/heads/experiment/nf-core-december'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GOTOOLCHAIN: local
+      UPSTREAM_SHA: ec8956ae07d2c0103b19d56b02f0c798e802a68b
+      APP_REFERENCE: 0e185a963aa0a3723fa1ab9ea8a759292f60caa0
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.26.4'
+          cache: false
+      - name: Import pristine December source and dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          grep -Fx 'sing-box=d9442d14b19ddd02605bf3ee893a171947038e19' source/PROVENANCE.txt
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+          git clone --no-checkout https://github.com/shtorm-7/sing-box-extended.git "$tmp/sb"
+          test "$(git -C "$tmp/sb" rev-parse 'v1.14.6-extended-2.7.4^{commit}')" = "$UPSTREAM_SHA"
+          rm -rf source/sing-box source/wireguard-nf source/sing-tun-nf
+          mkdir -p source/sing-box source/wireguard-nf source/sing-tun-nf
+          git -C "$tmp/sb" archive "$UPSTREAM_SHA" | tar -xf - -C source/sing-box
+          download_module() {
+            local module="$1" version="$2" expected="$3" dest="$4" data
+            data="$(cd "$tmp" && go mod download -json "$module@$version")"
+            test "$(jq -r .Sum <<< "$data")" = "$expected"
+            rsync -a "$(jq -r .Dir <<< "$data")/" "$dest/"
+            chmod -R u+w "$dest"
+          }
+          download_module github.com/shtorm-7/wireguard-go v0.0.8-extended-1.6.3 'h1:mR6EP0tatNN793A5xzuNFH8fIuGnX8jFx4ZRCoE3EaM=' source/wireguard-nf
+          download_module github.com/sagernet/sing-tun v0.9.7-0.20261126024553-adc31e26d330 'h1:ZyIZMMum+/QYiN7BS7+Gdq6FbLYAsdGzdcq7/I9TLXg=' source/sing-tun-nf
+          # uTLS alpha.1 is the already imported exact upstream commit.
+          (cd source/sing-box && go mod edit -replace=github.com/sagernet/wireguard-go=../wireguard-nf -replace=github.com/sagernet/sing-tun=../sing-tun-nf -replace=github.com/metacubex/utls=../utls-lx)
+          # Old test/support files retained as reference only. No old patch
+          # series is applied; add each reviewed test with its relevant stage.
+          printf 'app-reference=%s\nsing-box=%s\nsing-box-tag=v1.14.6-extended-2.7.4\nwireguard=v0.0.8-extended-1.6.3\nsing-tun=v0.9.7-0.20261126024553-adc31e26d330\nutls=89a07ad380e263f7c3b406a3f7beb2a70dea263c\nreview-stage=upstream-baseline\n' "$APP_REFERENCE" "$UPSTREAM_SHA" > source/PROVENANCE.txt
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -f -A source
+          git commit -m 'Import clean December 1 NF-Core upstream baseline'
+          git push origin HEAD:refs/heads/experiment/nf-core-december
+      - name: Integrate reviewed 0001 source changes directly
+        shell: bash
+        run: |
+          set -euo pipefail
+          grep -Fx 'review-stage=upstream-baseline' source/PROVENANCE.txt
+          cp -a migration/0001/. source/sing-box/
+          cd source/sing-box
+          gofmt -w box.go common/dialer/default.go protocol/group/selector.go boxapi/*.go nekoutils/callback.go
+          go test -race -count=1 -tags 'with_gvisor,with_quic,with_dhcp,with_wireguard,with_utls,with_clash_api,badlinkname,tfogo_checklinkname0' -run '^TestNFPatch0001' -v ./boxapi ./common/dialer ./protocol/group
+      - name: Commit first reviewed source stage
+        shell: bash
+        run: |
+          set -euo pipefail
+          sed -i 's/review-stage=upstream-baseline/review-stage=0001/' source/PROVENANCE.txt
+          git add -f source
+          git commit -m 'NF-Core 0001: retain Android bridge, stats and interface policy'
+          git push origin HEAD:refs/heads/experiment/nf-core-december
