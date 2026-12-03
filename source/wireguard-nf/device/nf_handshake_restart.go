@@ -34,8 +34,7 @@ func (e *nfRecoveryEscalation) claimRestart(epoch uint64, age time.Duration, now
 	return true
 }
 
-// Separate opt-in; not activated by sing-box until the remaining lifecycle,
-// continuation, confirmation and Android priority patches are reviewed.
+// Separate opt-in for deep restart, enabled with the eligible recovery policy.
 func (device *Device) EnableNieFiggerHandshakeRestart(enabled bool) {
 	device.nfHandshakeRestartEnabled.Store(enabled)
 }

@@ -116,6 +116,8 @@ func NewServer(ctx context.Context, logFactory log.ObservableFactory, options op
 	chiRouter.Use(cors.Handler)
 	chiRouter.Group(func(r chi.Router) {
 		r.Use(authentication(options.Secret))
+		s.registerNFRecoveryPower(r,runtime.GOOS == "android",options.Secret,options.ExternalController)
+		s.registerNFUnderlay(r,runtime.GOOS == "android",options.Secret,options.ExternalController)
 		r.Get("/", hello(options.ExternalUI != ""))
 		r.Get("/logs", getLogs(s.ctx, logFactory))
 		r.Get("/traffic", traffic(s.ctx, trafficManager))

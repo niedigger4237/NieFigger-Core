@@ -4,8 +4,7 @@ import "time"
 
 const nfRecoveryMinInterval = time.Minute
 
-// Backend is deliberately opt-in; sing-box still enables detection only.
-// Power/underlay and restart lifecycle integration must be reviewed first.
+// Recovery is explicitly enabled only for eligible native UDP endpoints.
 func (device *Device) EnableNieFiggerHandshakeRecovery(enabled bool) {
 	device.nfHandshakeRecoveryEnabled.Store(enabled)
 }
@@ -110,7 +109,9 @@ func (peer *Peer) nfScheduleRecoveryHandshake(epoch, generation uint64) {
 	device := peer.device
 	if !device.nfRecoveryLive(peer) { return }
 	timer := peer.timers.retransmitHandshake
-	timer.runningLock.Lock()
+	// A running native retry (including a pause wait) already owns the
+	// next attempt; do not retain the shared rebind admission waiting on it.
+	if !timer.runningLock.TryLock() { return }
 	defer timer.runningLock.Unlock()
 	if !device.nfRecoveryLive(peer) || generation != device.net.nfBindGeneration.Load() || !peer.nfHandshake.isCandidate(epoch) { return }
 	peer.handshake.mutex.RLock()

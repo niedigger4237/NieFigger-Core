@@ -6,7 +6,7 @@ func (e *Endpoint) NotifyNieFiggerSameInterface() {
 	// Advisory hints must not queue behind a concurrent native transition.
 	if !e.stateAccess.TryLock() { return }
 	defer e.stateAccess.Unlock()
-	if e.device != nil && e.options.NFHandshakeDetection && e.options.Context.Err() == nil {
+	if e.device != nil && e.options.NFHandshakeRecovery && e.options.Context.Err() == nil {
 		e.device.NotifyNieFiggerUnderlayRestored()
 	}
 }

@@ -120,8 +120,7 @@ func (d *nfHandshakeDetector) reset() bool {
 	return confirmed
 }
 
-// Configure before starting peers. The current migration only reports
-// candidates; it deliberately does not enable any corrective operation.
+// Configure before starting peers; corrective operations have separate opt-ins.
 func (device *Device) EnableNieFiggerHandshakeDetection(enabled bool) {
 	device.nfHandshakeDetectionEnabled.Store(enabled)
 }

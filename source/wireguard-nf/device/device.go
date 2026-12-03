@@ -63,6 +63,7 @@ type Device struct {
 	nfLifecycleGeneration uint64 // protected by state.Lock
 	nfDownRepair atomic.Pointer[nfDownRepairTicket]
 	nfHandshakeRecoveryContext context.Context
+	nfHandshakeRecoveryCancel context.CancelFunc
 	nfRecoveryIdleUntil atomic.Int64
 
 	staticIdentity struct {
@@ -392,7 +393,7 @@ func NewDevice(ctx context.Context, tunDevice tun.Device, bind conn.Bind, logger
 	var rang UintRange
 
 	device := new(Device)
-	device.nfHandshakeRecoveryContext = ctx
+	device.nfHandshakeRecoveryContext,device.nfHandshakeRecoveryCancel = context.WithCancel(ctx)
 	if !disablePauses {
 		device.pauseManager = service.FromContext[pause.Manager](ctx)
 	}
@@ -749,6 +750,7 @@ func (device *Device) SetNieFiggerFreshEndpointResolverFunc(f PeerEndpointResolv
 }
 
 func (device *Device) Close() {
+	if device.nfHandshakeRecoveryCancel != nil { device.nfHandshakeRecoveryCancel() }
 	// Never unregister a pause callback while holding state or IPC locks.
 	device.nfTimerPauseClose.Do(func() {
 		if device.nfTimerPauseUnregister != nil {
@@ -827,6 +829,7 @@ func closeBindLocked(device *Device) error {
 	netc := &device.net
 	if netc.netlinkCancel != nil {
 		netc.netlinkCancel.Cancel()
+		netc.netlinkCancel = nil
 	}
 	if netc.bind != nil {
 		err = netc.bind.Close()

@@ -2,6 +2,7 @@ package clashapi
 
 import (
 	"encoding/json"
+	"io"
 	"net"
 	"net/http"
 	"os"
@@ -22,8 +23,6 @@ type nfRecoveryPowerRequest struct {
 	Refill   bool  `json:"refill"`
 }
 
-// Staged during migration. Do not call from NewServer until the native
-// recovery-only idle lease and refill backend have been reviewed and wired.
 // Call only inside the existing authenticated controller group.
 func (s *Server) registerNFRecoveryPower(r chi.Router, android bool, secret, address string) {
 	if android && secret != "" && nfRecoveryLoopback(address) {
@@ -43,19 +42,21 @@ func (s *Server) nfRecoveryPowerHandler() http.HandlerFunc {
 			return
 		}
 		var request nfRecoveryPowerRequest
-		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 512)).Decode(&request); err != nil ||
+		decoder := json.NewDecoder(http.MaxBytesReader(w,r.Body,512))
+		decoder.DisallowUnknownFields()
+		if decoder.Decode(&request)!=nil || decoder.Decode(new(any))!=io.EOF ||
 			request.PID != os.Getpid() || request.Sequence <= 0 {
 			http.Error(w, "invalid recovery request", http.StatusBadRequest)
 			return
 		}
 		access.Lock()
 		defer access.Unlock()
-		if request.Sequence <= lastSequence {
-			w.WriteHeader(http.StatusNoContent)
-			return
-		}
 		if s.ctx.Err() != nil || s.endpoint == nil || r.Context().Err() != nil {
 			http.Error(w, "core not running", http.StatusServiceUnavailable)
+			return
+		}
+		if request.Sequence <= lastSequence {
+			w.WriteHeader(http.StatusNoContent)
 			return
 		}
 		lastSequence = request.Sequence

@@ -136,14 +136,15 @@ func NewEndpoint(ctx context.Context, router adapter.Router, logger log.ContextL
 			androidSocketControl = binder.BindAndroidWireGuardSocket
 		}
 	}
+	recoveryPolicy := nfHandshakeRecoveryPolicy(len(options.Peers),options.DisablePauses,ep.nfRootRebind,ep.nfVPNRestart,androidSocketControl != nil)
 	wgEndpoint, err := wireguard.NewEndpoint(wireguard.EndpointOptions{
 		NFChainPeerCounter: options.NFChainPeerCounter,
 		NFRootHandoverPending: ep.nfRootHandover.Load,
 		Context:         ctx,
 		Logger:          logger,
 		AndroidSocketControl: androidSocketControl,
-		NFHandshakeDetection: len(options.Peers) == 1 && !options.DisablePauses &&
-			(ep.nfRootRebind || (ep.nfVPNRestart && androidSocketControl != nil)),
+		NFHandshakeDetection: recoveryPolicy,
+		NFHandshakeRecovery: recoveryPolicy,
 		System:          options.System,
 		Handler:         ep,
 		UDPTimeout:      udpTimeout,
@@ -503,4 +504,9 @@ func nfTakeChainCounter(ctx context.Context, options *option.DialerOptions) (*ch
 	}
 	options.NFChainCounter = "" // do not also instrument DetourDialer
 	return counter, nil
+}
+
+// Only direct Android ROOT or protected/bound embedded VPN with one peer.
+func nfHandshakeRecoveryPolicy(peers int, disablePauses,root,vpn,binder bool) bool {
+	return peers==1 && !disablePauses && (root || (vpn && binder))
 }

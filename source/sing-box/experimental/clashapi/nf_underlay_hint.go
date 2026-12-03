@@ -20,8 +20,7 @@ type nfUnderlayRequest struct {
 	SameInterface string `json:"same_interface,omitempty"`
 }
 
-// Staged alongside the existing power route. Register inside the
-// authenticated controller group when the full recovery integration is enabled.
+// Register only inside the authenticated controller group.
 func (s *Server) registerNFUnderlay(r chi.Router, android bool, secret, address string) {
 	if android && secret != "" && nfRecoveryLoopback(address) {
 		r.Post("/nf/recovery/underlay",s.nfUnderlayHandler())

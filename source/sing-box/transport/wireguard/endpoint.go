@@ -164,7 +164,7 @@ func (e *Endpoint) Start(postStart bool) error {
 	logger := newNFDeviceLogger(e.options.Logger, e.options.Amnezia != nil)
 	wgDevice := device.NewDevice(e.nfRecoveryContext(isUDPListener), e.returnDevice, bind, logger, e.options.Workers, e.options.PreallocatedBuffersPerPool, e.options.DisablePauses)
 	wgDevice.SetNieFiggerReserved(e.reserved)
-	// Detection only until the recovery backend and lifecycle fences are reviewed.
+	recoveryEnabled := e.nfRecoveryEnabled(isUDPListener)
 	wgDevice.EnableNieFiggerHandshakeDetection(e.options.NFHandshakeDetection && isUDPListener)
 	if e.options.Amnezia != nil {
 		// Observe session transitions before IpcSet starts any peers.
@@ -208,7 +208,7 @@ func (e *Endpoint) Start(postStart bool) error {
 			}
 		}
 		wgDevice.SetEndpointResolverFunc(resolve(e.options.ResolvePeer))
-		if e.options.NFHandshakeDetection && isUDPListener && e.options.ResolvePeerFresh != nil {
+		if recoveryEnabled && e.options.ResolvePeerFresh != nil {
 			wgDevice.SetNieFiggerFreshEndpointResolverFunc(resolve(e.options.ResolvePeerFresh))
 		}
 	}
@@ -304,6 +304,10 @@ func (e *Endpoint) Start(postStart bool) error {
 		return E.Cause(err, "setup wireguard: \n", ipcConf.String())
 	}
 	e.device = wgDevice
+	// Enable destructive recovery only after successful IPC setup.
+	wgDevice.EnableNieFiggerHandshakeRecovery(recoveryEnabled)
+	wgDevice.EnableNieFiggerHandshakeRestart(recoveryEnabled)
+	e.options.Logger.Info("WireGuard recovery: enabled=",recoveryEnabled," policy=",e.options.NFHandshakeRecovery," native_udp=",isUDPListener)
 	e.nfRegisterPeerCounter(wgDevice)
 	e.pause = service.FromContext[pause.Manager](e.options.Context)
 	if e.pause != nil {
@@ -340,6 +344,9 @@ func (e *Endpoint) Close() error {
 	defer e.stateAccess.Unlock()
 	e.nfUnregisterPeerCounter()
 	if e.device != nil {
+		e.device.EnableNieFiggerHandshakeRestart(false)
+		e.device.EnableNieFiggerHandshakeRecovery(false)
+		e.device.EnableNieFiggerHandshakeDetection(false)
 		e.device.Down()
 		e.device.Close()
 		e.device = nil
@@ -426,7 +433,7 @@ func (e *Endpoint) onPauseUpdated(event int) {
 func (e *Endpoint) updateNetworkPause() {
 	e.stateAccess.Lock()
 	defer e.stateAccess.Unlock()
-	if e.device == nil {
+	if e.device == nil || e.options.Context.Err()!=nil {
 		return
 	}
 	if e.pause.IsNetworkPaused() {

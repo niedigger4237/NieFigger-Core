@@ -13,7 +13,7 @@ import (
 // The embedded VPN and unsupported endpoint policies remain unchanged.
 func (e *Endpoint) nfRecoveryContext(nativeUDP bool) context.Context {
 	ctx := e.options.Context
-	if !C.IsAndroid || !nativeUDP || !e.options.NFHandshakeDetection ||
+	if !C.IsAndroid || !e.nfRecoveryEnabled(nativeUDP) ||
 		service.FromContext[adapter.PlatformInterface](ctx) != nil {
 		return ctx
 	}
@@ -36,4 +36,9 @@ func (e *Endpoint) nfRecoveryContext(nativeUDP bool) context.Context {
 		}
 		return false
 	})
+}
+
+func (e *Endpoint) nfRecoveryEnabled(nativeUDP bool) bool {
+	return nativeUDP && e.options.NFHandshakeDetection && e.options.NFHandshakeRecovery &&
+		len(e.options.Peers)==1 && !e.options.DisablePauses
 }
