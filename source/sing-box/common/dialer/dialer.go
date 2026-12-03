@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/sagernet/sing-box/adapter"
+	"github.com/sagernet/sing-box/common/chainstats"
 	C "github.com/sagernet/sing-box/constant"
 	"github.com/sagernet/sing-box/experimental/deprecated"
 	"github.com/sagernet/sing-box/option"
@@ -50,6 +51,17 @@ func NewWithOptions(options Options) (N.Dialer, error) {
 			return nil, E.New("missing outbound manager")
 		}
 		dialer = NewDetour(outboundManager, dialOptions.Detour, options.DisableEmptyDirectCheck)
+		if dialOptions.NFChainCounter != "" {
+			registry := service.PtrFromContext[chainstats.Registry](options.Context)
+			if registry == nil {
+				return nil, E.New("missing chain counter registry")
+			}
+			counter := registry.Register(dialOptions.NFChainCounter)
+			if counter == nil {
+				return nil, E.New("invalid or excessive chain counters")
+			}
+			dialer.(*DetourDialer).nfCounter = counter
+		}
 	} else if options.DefaultOutbound {
 		outboundManager := service.FromContext[adapter.OutboundManager](options.Context)
 		if outboundManager == nil {

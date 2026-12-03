@@ -14,6 +14,7 @@ import (
 
 	"github.com/sagernet/cors"
 	"github.com/sagernet/sing-box/adapter"
+	"github.com/sagernet/sing-box/common/chainstats"
 	"github.com/sagernet/sing-box/common/trafficcontrol"
 	"github.com/sagernet/sing-box/common/urltest"
 	C "github.com/sagernet/sing-box/constant"
@@ -118,6 +119,7 @@ func NewServer(ctx context.Context, logFactory log.ObservableFactory, options op
 		r.Get("/", hello(options.ExternalUI != ""))
 		r.Get("/logs", getLogs(s.ctx, logFactory))
 		r.Get("/traffic", traffic(s.ctx, trafficManager))
+		registerNFChainStats(r, options.Secret, service.PtrFromContext[chainstats.Registry](ctx))
 		r.Get("/version", version)
 		r.Mount("/configs", configRouter(s, logFactory))
 		r.Mount("/proxies", proxyRouter(s, s.router))
@@ -364,4 +366,14 @@ func getLogs(ctx context.Context, logFactory log.ObservableFactory) func(w http.
 
 func version(w http.ResponseWriter, r *http.Request) {
 	render.JSON(w, r, render.M{"version": "sing-box " + C.Version, "premium": true, "meta": true})
+}
+
+// Call inside the existing authenticated controller group.
+func registerNFChainStats(r chi.Router, secret string, registry *chainstats.Registry) {
+	if secret == "" || registry == nil {
+		return
+	}
+	r.Get("/nf/chain-stats", func(w http.ResponseWriter, r *http.Request) {
+		render.JSON(w, r, render.M{"version": 1, "counters": registry.Snapshot()})
+	})
 }
