@@ -53,7 +53,8 @@ func (c *DefaultDialerClient) Close() {
 		return
 	}
 	c.closed = true
-	c.client.Transport = force_close.ResetTransport(c.client.Transport)
+	// Keep http.Client.Transport immutable while requests are running.
+	_ = force_close.ResetTransport(c.client.Transport)
 }
 
 func (c *DefaultDialerClient) IsClosed() bool {
@@ -62,55 +63,85 @@ func (c *DefaultDialerClient) IsClosed() bool {
 	return c.closed
 }
 
-func (c *DefaultDialerClient) OpenStream(ctx context.Context, url string, sessionId string, body io.Reader, uploadOnly bool) (wrc io.ReadCloser, remoteAddr, localAddr net.Addr, err error) {
-	// this is done when the TCP/UDP connection to the server was established,
-	// and we can unblock the Dial function and print correct net addresses in
-	// logs
-	gotConn := done.New()
-	ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
-		GotConn: func(connInfo httptrace.GotConnInfo) {
-			remoteAddr = connInfo.Conn.RemoteAddr()
-			localAddr = connInfo.Conn.LocalAddr()
-			gotConn.Close()
-		},
-	})
-	method := "GET" // stream-down
-	if body != nil {
-		method = c.options.GetNormalizedUplinkHTTPMethod() // stream-up/one
+func (c *DefaultDialerClient) OpenStream(ctx context.Context, url string, sessionId string, body io.Reader, uploadOnly bool) (io.ReadCloser, net.Addr, net.Addr, error) {
+	// The caller context is a dial lifetime, not a stream lifetime. Honor it
+	// until acquisition, then keep the existing explicit stream cancellation.
+	if err := ctx.Err(); err != nil {
+		common.Close(body)
+		return nil, nil, nil, err
+	}
+	if c.IsClosed() {
+		common.Close(body)
+		return nil, nil, nil, net.ErrClosed
+	}
+	type acquisition struct {
+		remote, local net.Addr
+		err error
+	}
+	acquired := make(chan acquisition, 1)
+	var publishOnce sync.Once
+	publish := func(result acquisition) {
+		publishOnce.Do(func() { acquired <- result })
 	}
 	reqCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	reqCtx = httptrace.WithClientTrace(reqCtx, &httptrace.ClientTrace{
+		GotConn: func(info httptrace.GotConnInfo) {
+			publish(acquisition{remote: info.Conn.RemoteAddr(), local: info.Conn.LocalAddr()})
+		},
+	})
+	method := "GET"
+	if body != nil {
+		method = c.options.GetNormalizedUplinkHTTPMethod()
+	}
 	req, err := http.NewRequestWithContext(reqCtx, method, url, body)
 	if err != nil {
 		cancel()
+		common.Close(body)
 		return nil, nil, nil, err
 	}
 	FillStreamRequest(req, sessionId, "", c.options)
-	wrc = &WaitReadCloser{wait: done.New(), Cancel: cancel}
+	wrc := &WaitReadCloser{wait: done.New(), Cancel: cancel}
 	go func() {
-		var resp *http.Response
-		resp, err = c.client.Do(req)
+		resp, err := c.client.Do(req)
 		if err != nil {
-			if !uploadOnly && !errors.Is(err, context.Canceled) { // stream-down is enough
+			// Never write to named return values after acquisition.
+			publish(acquisition{err: err})
+			if !uploadOnly && !errors.Is(err, context.Canceled) {
 				c.Close()
 			}
 			cancel()
-			gotConn.Close()
 			common.Close(body)
 			wrc.Close()
 			return
 		}
-		if resp.StatusCode != 200 || uploadOnly { // stream-up
+		// A custom transport can complete without a GotConn callback.
+		// Publish a result rather than leave the caller blocked forever.
+		publish(acquisition{})
+		if resp.StatusCode != 200 || uploadOnly {
 			io.Copy(io.Discard, resp.Body)
-			resp.Body.Close() // if it is called immediately, the upload will be interrupted also
+			resp.Body.Close()
 			common.Close(body)
 			cancel()
 			wrc.Close()
 			return
 		}
-		wrc.(*WaitReadCloser).Set(resp.Body)
+		wrc.Set(resp.Body)
 	}()
-	<-gotConn.Wait()
-	return
+	select {
+	case result := <-acquired:
+		if result.err != nil {
+			cancel()
+			wrc.Close()
+			common.Close(body)
+			return nil, nil, nil, result.err
+		}
+		return wrc, result.remote, result.local, nil
+	case <-ctx.Done():
+		cancel()
+		wrc.Close()
+		common.Close(body)
+		return nil, nil, nil, ctx.Err()
+	}
 }
 
 func (c *DefaultDialerClient) PostPacket(ctx context.Context, url string, sessionId string, seqStr string, payload buf.MultiBuffer) error {

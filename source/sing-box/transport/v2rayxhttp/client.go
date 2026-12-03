@@ -170,7 +170,13 @@ func (c *Client) DialContext(ctx context.Context) (net.Conn, error) {
 			xmuxClient.LeftRequests.Add(-1)
 		}
 		conn.reader, conn.remoteAddr, conn.localAddr, err = httpClient.OpenStream(ctx, requestURL.String(), sessionId, reader, false)
-		if err != nil { // browser dialer only
+		if err != nil {
+			conn.onClose()
+			_ = writer.Close()
+			_ = reader.Close()
+			if conn.reader != nil {
+				_ = conn.reader.Close()
+			}
 			return nil, err
 		}
 		return &conn, nil
@@ -179,7 +185,13 @@ func (c *Client) DialContext(ctx context.Context) (net.Conn, error) {
 			xmuxClient2.LeftRequests.Add(-1)
 		}
 		conn.reader, conn.remoteAddr, conn.localAddr, err = httpClient2.OpenStream(ctx, requestURL2.String(), sessionId, nil, false)
-		if err != nil { // browser dialer only
+		if err != nil {
+			conn.onClose()
+			_ = writer.Close()
+			_ = reader.Close()
+			if conn.reader != nil {
+				_ = conn.reader.Close()
+			}
 			return nil, err
 		}
 	}
@@ -188,7 +200,13 @@ func (c *Client) DialContext(ctx context.Context) (net.Conn, error) {
 			xmuxClient.LeftRequests.Add(-1)
 		}
 		_, _, _, err = httpClient.OpenStream(ctx, requestURL.String(), sessionId, reader, true)
-		if err != nil { // browser dialer only
+		if err != nil {
+			conn.onClose()
+			_ = writer.Close()
+			_ = reader.Close()
+			if conn.reader != nil {
+				_ = conn.reader.Close()
+			}
 			return nil, err
 		}
 		return &conn, nil
