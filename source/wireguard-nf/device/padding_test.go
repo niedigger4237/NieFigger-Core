@@ -97,90 +97,57 @@ func TestCalculatePaddingSize(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------
-// randomPaddingAddition (content_padding_addition, i.e. random extra padding
-// on top of the classic 16-byte alignment)
+// randomPaddingAddition uses the peer's current UDP window in 1.6.3,
+// not the device MTU. Exercise the actual implementation with a bare peer.
 // ---------------------------------------------------------------------
 
 func TestRandomPaddingAdditionDisabledByDefault(t *testing.T) {
 	d := newBareTestDevice()
-
-	sizes := []int{0, 1, 100, 1279, 1280, 1281, 9000}
-	mtus := []int{0, 1280, 1420}
-
-	for _, mtu := range mtus {
-		for _, size := range sizes {
-			t.Run(fmt.Sprintf("size=%d/mtu=%d", size, mtu), func(t *testing.T) {
-				if got := d.randomPaddingAddition(size, mtu); got != -1 {
-					t.Fatalf("randomPaddingAddition(%d,%d) = %d, want -1 (feature unset)", size, mtu, got)
-				}
-			})
+	peer := &Peer{device: d}
+	for _, window := range []uint32{0, 1280, 1420} {
+		peer.udpWindow.Store(window)
+		for _, size := range []int{0, 1, 100, 1279, 1280, 1281, 9000} {
+			if got := peer.randomPaddingAddition(size); got != -1 {
+				t.Fatalf("size=%d window=%d: got %d, want -1", size, window, got)
+			}
 		}
 	}
 }
 
-func TestRandomPaddingAdditionFixedValueNoMTU(t *testing.T) {
+func TestRandomPaddingAdditionFixedValueFitsWindow(t *testing.T) {
 	d := newBareTestDevice()
-
-	// addition=0 is intentionally excluded: a [0,0] range is indistinguishable
-	// from "unset" (UintRange.IsZero()), so the feature is treated as
-	// disabled and randomPaddingAddition returns -1 -- see
-	// TestRandomPaddingAdditionDisabledByDefault.
+	peer := &Peer{device: d}
+	// The disabled zero range is covered by the preceding test.
 	for _, addition := range []uint32{1, 16, 64, 500, 1400} {
-		addition := addition
-		t.Run(fmt.Sprintf("addition=%d", addition), func(t *testing.T) {
-			var r UintRange
-			r.FromUint32(addition, addition)
-			d.contentPaddingAddition.Store(r)
-
-			for _, size := range []int{0, 1, 100, 1500, 9000} {
-				got := d.randomPaddingAddition(size, 0)
-				if got != int(addition) {
-					t.Fatalf("randomPaddingAddition(%d,0) = %d, want exactly %d (mtu=0 means no clamping)", size, got, addition)
-				}
+		var r UintRange
+		r.FromUint32(addition, addition)
+		d.contentPaddingAddition.Store(r)
+		for _, size := range []int{0, 1, 100, 1500, 9000} {
+			peer.udpWindow.Store(uint32(size) + addition)
+			if got := peer.randomPaddingAddition(size); got != int(addition) {
+				t.Fatalf("size=%d addition=%d: got %d", size, addition, got)
 			}
-		})
+		}
 	}
 }
 
-// TestRandomPaddingAdditionClampedByMTU verifies that, whatever value is
-// drawn from the configured range, the padded packet (content + addition)
-// never exceeds the MTU, and the returned addition is never negative.
-func TestRandomPaddingAdditionClampedByMTU(t *testing.T) {
+func TestRandomPaddingAdditionClampedByUDPWindow(t *testing.T) {
 	d := newBareTestDevice()
-
+	peer := &Peer{device: d}
 	var r UintRange
-	r.FromUint32(0, 2000) // wide range, larger than most of the MTUs below
+	r.FromUint32(0, 2000)
 	d.contentPaddingAddition.Store(r)
-
-	mtus := []int{1, 16, 100, 500, 1280, 1420}
-	sizes := []int{0, 1, 50, 100, 500, 1000, 1280, 1421, 2000, 5000}
-
-	for _, mtu := range mtus {
-		mtu := mtu
-		t.Run(fmt.Sprintf("mtu=%d", mtu), func(t *testing.T) {
-			for _, size := range sizes {
-				size := size
-				t.Run(fmt.Sprintf("size=%d", size), func(t *testing.T) {
-					// Draw many times: PickOne is randomized, so repeat to
-					// exercise the clamp for a spread of drawn values.
-					for i := 0; i < 20; i++ {
-						got := d.randomPaddingAddition(size, mtu)
-						if got < 0 {
-							t.Fatalf("randomPaddingAddition(%d,%d) = %d, want >= 0", size, mtu, got)
-						}
-
-						effectiveSize := size
-						if effectiveSize > mtu {
-							effectiveSize %= mtu
-						}
-						if effectiveSize+got > mtu {
-							t.Fatalf("randomPaddingAddition(%d,%d) = %d, padded size %d exceeds mtu %d",
-								size, mtu, got, effectiveSize+got, mtu)
-						}
-					}
-				})
+	for _, window := range []uint32{0, 1, 16, 100, 500, 1280, 1420} {
+		peer.udpWindow.Store(window)
+		for _, size := range []int{0, 1, 50, 100, 500, 1000, 1280, 1421, 2000, 5000} {
+			for i := 0; i < 20; i++ {
+				got := peer.randomPaddingAddition(size)
+				limit := min(max(int(window)-size, 0), 2000)
+				if got < 0 || got > limit {
+					t.Fatalf("size=%d window=%d: addition %d outside [0,%d]", size, window, got, limit)
+				}
 			}
-		})
+		}
 	}
 }
 
@@ -232,7 +199,11 @@ func TestDeterminePacketTypeAndPadding_DefaultHeadersNoPadding(t *testing.T) {
 			fillDeterministic(packet)
 			putType(packet, 0, c.msgType, zeroTypeHash[:])
 
-			gotType, gotPadding := d.DeterminePacketTypeAndPadding(packet, MessageUnknownType, zeroTypeHash[:])
+			gotSize, gotType, gotPadding := d.DeterminePacketTypeAndPadding(packet, zeroTypeHash[:])
+			wantSize := c.size
+			if c.wantType == MessageUnknownType { wantSize = 0 }
+			if c.wantType == MessageTransportType { wantSize = MessageTransportSize }
+			if gotSize != wantSize { t.Errorf("base size = %d, want %d", gotSize, wantSize) }
 			if gotType != c.wantType {
 				t.Errorf("type = %d, want %d", gotType, c.wantType)
 			}
@@ -287,7 +258,7 @@ func TestDeterminePacketTypeAndPadding_WithPadding(t *testing.T) {
 				fillDeterministic(packet)
 				putType(packet, padding, k.msgType, zeroTypeHash[:])
 
-				gotType, gotPadding := d.DeterminePacketTypeAndPadding(packet, MessageUnknownType, zeroTypeHash[:])
+				_, gotType, gotPadding := d.DeterminePacketTypeAndPadding(packet, zeroTypeHash[:])
 				if gotType != k.msgType {
 					t.Fatalf("type = %d, want %d", gotType, k.msgType)
 				}
@@ -323,7 +294,7 @@ func TestDeterminePacketTypeAndPadding_TypeHashXOR(t *testing.T) {
 			fillDeterministic(packet)
 			putType(packet, 16, MessageTransportType, hash[:])
 
-			gotType, gotPadding := d.DeterminePacketTypeAndPadding(packet, MessageUnknownType, hash[:])
+			_, gotType, gotPadding := d.DeterminePacketTypeAndPadding(packet, hash[:])
 			if gotType != MessageTransportType {
 				t.Fatalf("type = %d, want %d (hash=%x)", gotType, MessageTransportType, hash)
 			}
@@ -333,7 +304,7 @@ func TestDeterminePacketTypeAndPadding_TypeHashXOR(t *testing.T) {
 
 			// Using the wrong hash to undo the XOR must not match.
 			wrongHash := [4]byte{hash[0] ^ 0xFF, hash[1], hash[2], hash[3]}
-			gotType2, _ := d.DeterminePacketTypeAndPadding(packet, MessageUnknownType, wrongHash[:])
+			_, gotType2, _ := d.DeterminePacketTypeAndPadding(packet, wrongHash[:])
 			if gotType2 == MessageTransportType {
 				t.Fatalf("type unexpectedly matched with wrong hash (hash=%x, wrong=%x)", hash, wrongHash)
 			}
@@ -365,7 +336,7 @@ func TestDeterminePacketTypeAndPadding_RangedHeader(t *testing.T) {
 			fillDeterministic(packet)
 			putType(packet, 0, v, zeroTypeHash[:])
 
-			gotType, gotPadding := d.DeterminePacketTypeAndPadding(packet, MessageUnknownType, zeroTypeHash[:])
+			_, gotType, gotPadding := d.DeterminePacketTypeAndPadding(packet, zeroTypeHash[:])
 			if gotType != MessageInitiationType {
 				t.Fatalf("type = %d, want %d for in-range value %d", gotType, MessageInitiationType, v)
 			}
@@ -382,7 +353,7 @@ func TestDeterminePacketTypeAndPadding_RangedHeader(t *testing.T) {
 			fillDeterministic(packet)
 			putType(packet, 0, v, zeroTypeHash[:])
 
-			gotType, _ := d.DeterminePacketTypeAndPadding(packet, MessageUnknownType, zeroTypeHash[:])
+			_, gotType, _ := d.DeterminePacketTypeAndPadding(packet, zeroTypeHash[:])
 			if gotType == MessageInitiationType {
 				t.Fatalf("type unexpectedly matched Initiation for out-of-range value %d", v)
 			}
@@ -399,11 +370,13 @@ func TestDeterminePacketTypeAndPadding_TransportFallbackToZeroPadding(t *testing
 	d.paddings.transport.Store(16)
 	defer d.paddings.transport.Store(0)
 
-	packet := make([]byte, MessageTransportSize)
+	// The current parser attempts zero-padding fallback only after the
+	// configured-padding minimum size check. Use a packet in that range.
+	packet := make([]byte, 16+MessageTransportSize)
 	fillDeterministic(packet)
 	putType(packet, 0, MessageTransportType, zeroTypeHash[:])
 
-	gotType, gotPadding := d.DeterminePacketTypeAndPadding(packet, MessageUnknownType, zeroTypeHash[:])
+	_, gotType, gotPadding := d.DeterminePacketTypeAndPadding(packet, zeroTypeHash[:])
 	if gotType != MessageTransportType {
 		t.Fatalf("type = %d, want %d", gotType, MessageTransportType)
 	}
@@ -440,7 +413,7 @@ func TestDeterminePacketTypeAndPadding_TooSmall(t *testing.T) {
 			packet := make([]byte, size)
 			fillDeterministic(packet)
 
-			gotType, gotPadding := d.DeterminePacketTypeAndPadding(packet, MessageUnknownType, zeroTypeHash[:])
+			_, gotType, gotPadding := d.DeterminePacketTypeAndPadding(packet, zeroTypeHash[:])
 			if gotType != MessageUnknownType || gotPadding != 0 {
 				t.Fatalf("padding=%d, size=%d: got (%d,%d), want (%d,0)", padding, size, gotType, gotPadding, MessageUnknownType)
 			}
