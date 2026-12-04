@@ -4,7 +4,7 @@ sing-box-tag=v1.14.6-extended-2.7.4
 wireguard=v0.0.8-extended-1.6.3
 sing-tun=v0.9.7-0.20261126024553-adc31e26d330
 utls=89a07ad380e263f7c3b406a3f7beb2a70dea263c
-review-stage=nf-lifecycle-final-regression-experimental
+review-stage=nf-december-build-contract-experimental
 # XHTTP 0014-0014f deferred to experiment/nf-core-xhttp (7ab2968929125683c35fe6ff050eddc4d8a0f925); XHTTP series remains inactive.
 
 # ROOT recovery power API staged only; registration and native recovery backend pending.
@@ -40,3 +40,5 @@ review-stage=nf-lifecycle-final-regression-experimental
 # Failed bind/Up CI 47210012919 passed; coalesced verified underlay/ROOT wake repair delivery added; regression CI pending. XHTTP unchanged.
 
 # Underlay/wake CI 47274058124 passed; bounded native socket follow-up and repeat lifecycle race regression added; final lifecycle CI pending. XHTTP unchanged.
+
+# Final lifecycle CI 47276081658 passed; direct snapshot standalone build contract/manual workflow added; no Android compilation yet. XHTTP unchanged.

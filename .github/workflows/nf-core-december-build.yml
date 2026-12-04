@@ -1,0 +1,46 @@
+name: NF-Core December Android build
+on:
+  workflow_dispatch:
+    inputs:
+      fast:
+        description: ARM64 only
+        type: boolean
+        default: true
+      native_naive:
+        description: Include Native NaiveProxy (Cronet)
+        type: boolean
+        default: true
+permissions:
+  contents: read
+concurrency:
+  group: nf-core-december-android-build
+  cancel-in-progress: false
+jobs:
+  root:
+    if: github.ref == 'refs/heads/experiment/nf-core-december'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.26.4'
+          cache: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Install pinned Android toolchain
+        run: sdkmanager 'ndk;28.0.13004108' 'platforms;android-36' 'build-tools;36.0.0'
+      - name: Build standalone NF-Core from snapshot
+        env:
+          ROOTCORE_ABIS: ${{ inputs.fast && 'arm64-v8a' || 'arm64-v8a armeabi-v7a x86_64' }}
+          NATIVE_NAIVE: ${{ inputs.native_naive && '1' || '0' }}
+        run: bash buildScript/december/build-root.sh
+      - uses: actions/upload-artifact@v6
+        with:
+          name: nf-core-december-root
+          path: dist/nf-core-december/
+          if-no-files-found: error
