@@ -143,20 +143,21 @@ func StartWithContext(home string, managed, observe bool) (func(), error) {
 		if snapshot.Generation <= previousGeneration {
 			return dnsSnapshot{}, fmt.Errorf("non-increasing system DNS generation")
 		}
+		if previousGeneration == 0 {
+			_ = connection.SetReadDeadline(time.Time{})
+		}
 		previousGeneration = snapshot.Generation
 		return snapshot, nil
 	}
-	snapshot, err := read()
-	if err != nil {
-		stop()
-		return nil, fmt.Errorf("system DNS initial snapshot: %w", err)
-	}
-	update(snapshot, bootID, managed)
-	_, _ = fmt.Fprintf(os.Stderr, "System DNS: initial snapshot accepted (%d endpoints)\n", len(snapshot.Servers))
-	_ = connection.SetReadDeadline(time.Time{})
-	pump = startSnapshotPump(snapshot, read, func(next dnsSnapshot) {
+	first := true
+	pump, err = startDNSObserverPump(managed, read, func(next dnsSnapshot) {
 		update(next, bootID, managed)
-		_, _ = fmt.Fprintf(os.Stderr, "System DNS: snapshot updated (%d endpoints, generation %d)\n", len(next.Servers), next.Generation)
+		if first {
+			first = false
+			_, _ = fmt.Fprintf(os.Stderr, "System DNS: initial snapshot accepted (%d endpoints)\n", len(next.Servers))
+		} else {
+			_, _ = fmt.Fprintf(os.Stderr, "System DNS: snapshot updated (%d endpoints, generation %d)\n", len(next.Servers), next.Generation)
+		}
 	}, func(err error) {
 		physicalContext.clear()
 		if !managed {
@@ -172,5 +173,9 @@ func StartWithContext(home string, managed, observe bool) (func(), error) {
 		_ = syscall.Kill(os.Getpid(), syscall.SIGTERM)
 		time.AfterFunc(10*time.Second, func() { os.Exit(70) })
 	})
+	if err != nil {
+		stop()
+		return nil, fmt.Errorf("system DNS initial snapshot: %w", err)
+	}
 	return stop, nil
 }

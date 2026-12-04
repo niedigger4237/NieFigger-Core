@@ -50,3 +50,20 @@ func (p *snapshotPump) stop(closeRead, clear func()) {
 	<-p.done
 	clear()
 }
+
+// Managed System DNS needs an initial authoritative snapshot before core
+// startup. Optional ROOT persistence must not consume the supervisor's
+// readiness window while waiting on Android Binder or the first network.
+// Its empty initial generation admits no cache until the pump publishes.
+func startDNSObserverPump(managed bool, read func() (dnsSnapshot, error), publish func(dnsSnapshot), fail func(error)) (*snapshotPump, error) {
+	var initial dnsSnapshot
+	if managed {
+		var err error
+		initial, err = read()
+		if err != nil {
+			return nil, err
+		}
+		publish(initial)
+	}
+	return startSnapshotPump(initial, read, publish, fail), nil
+}
