@@ -3,6 +3,7 @@ package dns
 import (
 	"context"
 	"errors"
+	"net/netip"
 	"strings"
 	"testing"
 	"time"
@@ -172,5 +173,35 @@ func TestNFPersistentDNSScopedMemoryFallback(t *testing.T) {
 	c.ClearCache()
 	if got, _, _ := c.loadResponse(key); got != nil {
 		t.Fatal("memory response survived clear")
+	}
+}
+
+func TestNFPersistentDNSTransportAdmission(t *testing.T) {
+	c := &Client{persistentNetworkContext: func() (uint64, string) {
+		return 1, strings.Repeat("a", 64)
+	}}
+	for _, kind := range []string{"udp", "tcp", "tls", "https", "quic", "h3"} {
+		if !c.persistentTransportCacheAllowed(kind) { t.Fatalf("static transport %s rejected", kind) }
+	}
+	for _, kind := range []string{"nf-android-system", "local", "hosts", "fakeip",
+		"dhcp", "mdns", "tailscale", "sdns", "fallback", "openconnect", "openvpn", "legacy", "", "unknown"} {
+		if c.persistentTransportCacheAllowed(kind) { t.Fatalf("unverified transport %s admitted", kind) }
+		if (&Client{}).persistentTransportCacheAllowed(kind) == false { t.Fatalf("legacy transport %s changed", kind) }
+	}
+}
+
+func TestNFPersistentDNSDirectRemoteAndECSIsolation(t *testing.T) {
+	base := dnsCacheKey{transportTag: "remote", physicalGeneration: 1, physicalFingerprint: strings.Repeat("a", 64)}
+	direct := base
+	direct.transportTag = "direct"
+	ecs := base
+	ecs.clientSubnet = netip.MustParsePrefix("192.0.2.0/24")
+	environment := base
+	environment.environment = 42
+	seen := make(map[string]bool)
+	for _, key := range []dnsCacheKey{base, direct, ecs, environment} {
+		name := key.persistentName()
+		if seen[name] { t.Fatal("different DNS route/option scopes shared a disk bucket") }
+		seen[name] = true
 	}
 }

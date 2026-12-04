@@ -318,7 +318,7 @@ func (c *Client) beginExchange(ctx context.Context, transport adapter.DNSTranspo
 	if managedCache {
 		options.DisableOptimisticCache = true
 	}
-	disableCache := !isSimpleRequest || c.disableCache || options.DisableCache
+	disableCache := !isSimpleRequest || c.disableCache || options.DisableCache || !c.persistentTransportCacheAllowed(transport.Type())
 	if managedCache {
 		// Managed DNS cache is valid only within a ready network generation.
 		// RDRC is not environment-scoped; persistent and non-expiring caches
@@ -617,7 +617,7 @@ func (c *Client) lookupToExchange(ctx context.Context, transport adapter.DNSTran
 		Question: []dns.Question{question},
 	}
 	// Managed DNS must use the environment-checked Exchange path.
-	disableCache := c.disableCache || options.DisableCache || transport.Type() == "nf-android-system"
+	disableCache := c.disableCache || options.DisableCache || transport.Type() == "nf-android-system" || !c.persistentTransportCacheAllowed(transport.Type())
 	if !disableCache {
 		cachedAddresses, err := c.questionCache(ctx, transport, &message, options, responseChecker)
 		if err != ErrNotCached {
