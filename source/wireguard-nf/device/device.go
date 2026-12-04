@@ -69,6 +69,7 @@ type Device struct {
 	nfRebindWorkerMu sync.Mutex
 	nfRebindWorkerClosing atomic.Bool
 	nfRebindWorkers sync.WaitGroup
+	nfRebindFollowup func() // one verified event, protected by nfRebindWorkerMu
 	nfTUNEventsDone chan struct{}
 
 	staticIdentity struct {
@@ -762,6 +763,7 @@ func (device *Device) Close() {
 	// worker must not start a new bind during teardown.
 	device.nfRebindWorkerMu.Lock()
 	device.nfRebindWorkerClosing.Store(true)
+	device.nfRebindFollowup = nil
 	device.nfRebindWorkerMu.Unlock()
 	if device.nfHandshakeRecoveryCancel != nil { device.nfHandshakeRecoveryCancel() }
 	// Never unregister a pause callback while holding state or IPC locks.
@@ -908,16 +910,40 @@ func (device *Device) scheduleBindUpdate(generation uint64) {
 // No lifecycle/network lock is acquired here: packet and timer callers may
 // already hold a network read lock or a timer running lock.
 func (device *Device) nfStartRebindWorker(work func()) bool {
+	return device.nfStartRebindWorkerOrDefer(work, false)
+}
+
+// Only verified underlay/wake repair may leave a follow-up. Ordinary packet,
+// handshake and socket-error callers keep the original drop-on-busy policy.
+// The single slot coalesces events; no new goroutine or timer is allocated
+// while busy. Consume or release admission atomically under the same mutex.
+func (device *Device) nfStartRebindWorkerOrDefer(work func(), verified bool) bool {
 	device.nfRebindWorkerMu.Lock()
 	defer device.nfRebindWorkerMu.Unlock()
-	if device.nfRebindWorkerClosing.Load() || !device.net.rebindPending.CompareAndSwap(false, true) {
+	if device.nfRebindWorkerClosing.Load() {
+		return false
+	}
+	if !device.net.rebindPending.CompareAndSwap(false, true) {
+		if verified {
+			device.nfRebindFollowup = work
+		}
 		return false
 	}
 	device.nfRebindWorkers.Add(1)
 	go func() {
 		defer device.nfRebindWorkers.Done()
-		defer device.net.rebindPending.Store(false)
-		work()
+		for {
+			work()
+			device.nfRebindWorkerMu.Lock()
+			work = device.nfRebindFollowup
+			device.nfRebindFollowup = nil
+			if work == nil || device.nfRebindWorkerClosing.Load() {
+				device.net.rebindPending.Store(false)
+				device.nfRebindWorkerMu.Unlock()
+				return
+			}
+			device.nfRebindWorkerMu.Unlock()
+		}
 	}()
 	return true
 }

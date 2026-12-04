@@ -180,12 +180,19 @@ func (device *Device) nfRequestDownRepair(peer *Peer, restored bool) {
 		device.nfRecoveryPaused() || !nfDownRepairDue(ticket.next,time.Now(),restored) {
 		return
 	}
-	device.nfStartRebindWorker(func(){
+	device.nfStartRebindWorkerOrDefer(func(){
 		device.state.Lock()
 		defer device.state.Unlock()
 		device.ipcMutex.Lock()
 		defer device.ipcMutex.Unlock()
-		if device.nfDownRepair.Load()!=ticket || device.nfLifecycleGeneration!=ticket.lifecycle ||
+		// A verified event follows the same pending Up intent, even if the
+		// active worker renewed its ticket or IPC replaced the sole peer.
+		// Never follow a new explicit Up/Down lifetime.
+		current := device.nfDownRepair.Load()
+		if restored && current != nil && current.lifecycle == ticket.lifecycle {
+			ticket = current
+		}
+		if current!=ticket || device.nfLifecycleGeneration!=ticket.lifecycle ||
 			device.deviceState()!=deviceStateDown || !device.nfRestartEnabled() ||
 			device.nfRecoveryPaused() || !nfDownRepairDue(ticket.next,time.Now(),restored) { return }
 		if !device.nfOwnsRecoveryPeer(ticket.peer) {
@@ -196,7 +203,7 @@ func (device *Device) nfRequestDownRepair(peer *Peer, restored bool) {
 			device.nfDownRepair.Store(&nfDownRepairTicket{peer:ticket.peer,lifecycle:ticket.lifecycle,next:time.Now().Add(nfDownRepairInterval)})
 			device.log.Errorf("NieFigger handshake recovery: deferred Up repair failed: %v",err)
 		}
-	})
+	},restored)
 }
 
 // Called at the end of a successful IPC transaction, with ipcMutex held.

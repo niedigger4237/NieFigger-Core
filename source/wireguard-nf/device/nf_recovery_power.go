@@ -25,10 +25,12 @@ func (device *Device) nfRecoveryContextActive() bool {
 // still owns that generation, even if the failure episode is renewed.
 func (device *Device) NotifyNieFiggerUnderlayRestored() {
 	if !device.nfRecoveryContextActive() { return }
-	device.nfRequestDownRepair(nil, true)
+	// Observe intent after any committed Down/Up transaction. Otherwise
+	// a notification during Down before ticket publication can be lost.
 	device.state.Lock()
 	defer device.state.Unlock()
 	device.nfRefillRecoveryLocked(time.Now())
+	device.nfRequestDownRepair(nil, true)
 }
 
 // Caller holds state.Lock. Keep native lock order state -> net -> peers.

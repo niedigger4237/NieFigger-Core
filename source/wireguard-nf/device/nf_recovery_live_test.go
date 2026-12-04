@@ -226,3 +226,80 @@ func TestNieFiggerRecoveryFailedNativeUpAfterPeerReplacement(t *testing.T) {
 	d.NotifyNieFiggerUnderlayRestored()
 	if d.isUp() || d.nfDownRepair.Load()!=nil { t.Fatal("explicit Down resurrected device") }
 }
+
+func TestNieFiggerRecoveryVerifiedEventWhileBusy(t *testing.T) {
+	for _, mode := range []string{"underlay","root-wake","explicit-down","close"} {
+		t.Run(mode,func(t *testing.T) {
+			a:=newTestEndpoint(t)
+			defer a.Close()
+			d:=a.device
+			_,key:=genKeypair(t)
+			if err:=d.IpcSet("public_key="+hex.EncodeToString(key[:])+"\n");err!=nil { t.Fatal(err) }
+			peer:=d.LookupPeer(key)
+			d.EnableNieFiggerHandshakeRecovery(true)
+			d.EnableNieFiggerHandshakeRestart(true)
+			if err:=d.Down();err!=nil { t.Fatal(err) }
+			occupied,err:=net.ListenUDP("udp4",&net.UDPAddr{IP:net.IPv4zero})
+			if err!=nil { t.Fatal(err) }
+			defer occupied.Close()
+			port:=occupied.LocalAddr().(*net.UDPAddr).Port
+			if err:=d.IpcSet("listen_port="+strconv.Itoa(port)+"\n");err!=nil { t.Fatal(err) }
+			if err:=d.Up();err==nil { t.Fatal("occupied port unexpectedly opened") }
+			if d.nfDownRepair.Load()==nil { t.Fatal("missing pending Up intent") }
+			if err:=occupied.Close();err!=nil { t.Fatal(err) }
+			entered,release:=make(chan struct{}),make(chan struct{})
+			defer func(){select {case <-release:default:close(release)}}()
+			if !d.nfStartRebindWorker(func(){close(entered);<-release}) { t.Fatal("worker rejected") }
+			<-entered
+			// Traffic during cooldown must not enqueue or bypass it.
+			d.nfRequestDownRepair(peer,false)
+			d.nfRebindWorkerMu.Lock()
+			queued:=d.nfRebindFollowup!=nil
+			d.nfRebindWorkerMu.Unlock()
+			if queued { t.Fatal("traffic bypassed cooldown") }
+			if mode=="root-wake" {
+				d.SetNieFiggerRootRecoveryPower(true,false)
+				d.NotifyNieFiggerUnderlayRestored()
+				d.nfRebindWorkerMu.Lock()
+				queued=d.nfRebindFollowup!=nil
+				d.nfRebindWorkerMu.Unlock()
+				if queued { t.Fatal("idle event queued destructive repair") }
+				d.SetNieFiggerRootRecoveryPower(false,true)
+			} else {
+				d.NotifyNieFiggerUnderlayRestored()
+				d.NotifyNieFiggerUnderlayRestored()
+			}
+			d.nfRebindWorkerMu.Lock()
+			queued=d.nfRebindFollowup!=nil
+			d.nfRebindWorkerMu.Unlock()
+			if !queued || d.isUp() { t.Fatal("verified event lost or executed concurrently") }
+			if mode=="explicit-down" {
+				if err:=d.Down();err!=nil { t.Fatal(err) }
+			}
+			generation:=d.net.nfBindGeneration.Load()
+			var closed chan struct{}
+			if mode=="close" {
+				closed=make(chan struct{})
+				go func(){d.Close();close(closed)}()
+				select {
+				case <-d.nfHandshakeRecoveryContext.Done():
+				case <-time.After(3*time.Second):t.Fatal("close did not cancel")
+				}
+			}
+			close(release)
+			d.nfRebindWorkers.Wait()
+			if closed!=nil {
+				select {case <-closed:case <-time.After(3*time.Second):t.Fatal("close did not finish")}
+			}
+			if mode=="explicit-down" || mode=="close" {
+				if d.isUp() || peer.isRunning.Load() || d.nfDownRepair.Load()!=nil { t.Fatal("stale verified event resurrected device") }
+				if mode=="explicit-down" && d.net.nfBindGeneration.Load()!=generation {t.Fatal("stale event reopened bind")}
+			} else {
+				if !d.isUp() || !peer.isRunning.Load() || d.nfDownRepair.Load()!=nil || d.net.nfBindGeneration.Load()!=generation+1 {
+					t.Fatal("queued event did not restore device exactly once")
+				}
+			}
+			if d.net.rebindPending.Load() { t.Fatal("admission retained") }
+		})
+	}
+}
