@@ -7,6 +7,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/sagernet/bbolt"
@@ -50,6 +51,7 @@ type CacheFile struct {
 	storeRDRC          bool
 	storeDNS           bool
 	optionalRootDNS    bool
+	optionalRootDNSFailed atomic.Bool
 	storeWARPConfig    bool
 	storeMASQUEConfig  bool
 	storeSubscriptions bool
@@ -329,6 +331,17 @@ func (c *CacheFile) resetDB(failedDB *bbolt.DB, reason any) {
 	c.dbAccess.Lock()
 	defer c.dbAccess.Unlock()
 	if c.DB != failedDB {
+		return
+	}
+	if c.optionalRootDNS {
+		// Never unlink or recreate a ROOT cache from a runtime error.
+		// The next verified app preparation can decide how to recover it.
+		c.optionalRootDNSFailed.Store(true)
+		c.DB = nil
+		_ = failedDB.Close()
+		if c.logger != nil {
+			c.logger.Warn("ROOT persistent DNS database failed; disk cache bypassed")
+		}
 		return
 	}
 	c.logger.Error("database corrupted: ", reason, ": resetting")

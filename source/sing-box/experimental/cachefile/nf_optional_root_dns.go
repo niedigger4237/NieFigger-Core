@@ -1,7 +1,6 @@
 package cachefile
 
 import (
-	"os"
 	"path/filepath"
 	"time"
 
@@ -21,21 +20,10 @@ func (c *CacheFile) EnableOptionalRootDNS() {
 // autonomous restart must not create or remove it on weaker evidence.
 // Do not retry a contended database for the upstream ten-second window.
 func (c *CacheFile) startOptionalRootDNS() error {
-	dir, err := os.Lstat(filepath.Dir(c.path))
-	if err != nil {
-		return err
-	}
-	if !dir.IsDir() || dir.Mode().Perm() != 0o700 {
-		return os.ErrPermission
-	}
-	info, err := os.Lstat(c.path)
-	if err != nil {
-		return err
-	}
-	if !info.Mode().IsRegular() || info.Mode().Perm() != 0o600 {
-		return os.ErrPermission
-	}
-	db, err := bbolt.Open(c.path, 0o600, &bbolt.Options{Timeout: 200 * time.Millisecond})
+	db, err := bbolt.Open(c.path, 0o600, &bbolt.Options{
+		Timeout: 200 * time.Millisecond,
+		OpenFile: openPreparedRootDNSFile,
+	})
 	if err != nil {
 		return err
 	}

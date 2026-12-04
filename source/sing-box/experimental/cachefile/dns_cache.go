@@ -24,10 +24,13 @@ func (c *CacheFile) StoreDNS() bool {
 }
 
 func (c *CacheFile) LoadDNSCache(transportName string, qName string, qType uint16) (rawMessage []byte, expireAt time.Time, loaded bool) {
+	if c.optionalRootDNSFailed.Load() {
+		return nil, time.Time{}, false
+	}
 	c.saveDNSCacheAccess.RLock()
 	entry, cached := c.saveDNSCache[saveCacheKey{transportName, qName, qType}]
 	c.saveDNSCacheAccess.RUnlock()
-	if cached {
+	if cached && !c.optionalRootDNSFailed.Load() {
 		return entry.rawMessage, entry.expireAt, true
 	}
 	key := buf.Get(2 + len(qName))
@@ -97,7 +100,7 @@ func (c *CacheFile) SaveDNSCacheAsync(transportName string, qName string, qType 
 func (c *CacheFile) queueDNSCacheSave(saveKey saveCacheKey, rawMessage []byte, expireAt time.Time) (uint64, bool) {
 	c.saveDNSCacheAccess.Lock()
 	defer c.saveDNSCacheAccess.Unlock()
-	if c.dnsCacheClosed {
+	if c.dnsCacheClosed || c.optionalRootDNSFailed.Load() {
 		return c.dnsCacheEpoch, false
 	}
 	entry, exists := c.saveDNSCache[saveKey]
@@ -185,7 +188,7 @@ func (c *CacheFile) closeDatabase() error {
 	c.saveDNSCacheAccess.Unlock()
 
 	var drainErr error
-	if len(pending) != 0 {
+	if len(pending) != 0 && !c.optionalRootDNSFailed.Load() {
 		drainErr = c.batch(func(tx *bbolt.Tx) error {
 			for key, entry := range pending {
 				if err := c.putDNSCache(tx, key, entry.rawMessage, entry.expireAt); err != nil {
