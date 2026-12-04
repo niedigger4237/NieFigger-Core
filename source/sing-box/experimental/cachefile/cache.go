@@ -67,6 +67,7 @@ type CacheFile struct {
 	// Flushes share the barrier; clearing is exclusive across the disk transaction.
 	dnsCacheClearBarrier sync.RWMutex
 	dnsCacheEpoch        uint64 // protected by saveDNSCacheAccess
+	dnsCacheClosed       bool   // protected by saveDNSCacheAccess
 	saveDNSCache       map[saveCacheKey]saveDNSCacheEntry
 }
 
@@ -153,13 +154,7 @@ func (c *CacheFile) Start(stage adapter.StartStage, scope *adapter.Scope) error 
 		if err != nil {
 			return err
 		}
-		scope.Add(func() error {
-			db := c.database()
-			if db == nil {
-				return nil
-			}
-			return db.Close()
-		})
+		scope.Add(c.closeDatabase)
 	case adapter.StartStateStart:
 		c.startCacheCleanup()
 	}

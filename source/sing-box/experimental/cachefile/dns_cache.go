@@ -2,6 +2,7 @@ package cachefile
 
 import (
 	"encoding/binary"
+	"errors"
 	"time"
 
 	"github.com/sagernet/bbolt"
@@ -52,25 +53,29 @@ func (c *CacheFile) LoadDNSCache(transportName string, qName string, qType uint1
 }
 
 func (c *CacheFile) SaveDNSCache(transportName string, qName string, qType uint16, rawMessage []byte, expireAt time.Time) error {
-	value := buf.Get(8 + len(rawMessage))
-	defer buf.Put(value)
+	return c.batch(func(tx *bbolt.Tx) error {
+		return c.putDNSCache(tx, saveCacheKey{transportName, qName, qType}, rawMessage, expireAt)
+	})
+}
+
+func (c *CacheFile) putDNSCache(tx *bbolt.Tx, saveKey saveCacheKey, rawMessage []byte, expireAt time.Time) error {
+	// bbolt retains Put values until commit. Use owned buffers, including
+	// when multiple records are written in the shutdown transaction.
+	value := make([]byte, 8+len(rawMessage))
 	binary.BigEndian.PutUint64(value[:8], uint64(expireAt.Unix()))
 	copy(value[8:], rawMessage)
-	return c.batch(func(tx *bbolt.Tx) error {
-		bucket, err := c.createBucket(tx, bucketDNSCache)
-		if err != nil {
-			return err
-		}
-		bucket, err = bucket.CreateBucketIfNotExists([]byte(transportName))
-		if err != nil {
-			return err
-		}
-		key := buf.Get(2 + len(qName))
-		binary.BigEndian.PutUint16(key, qType)
-		copy(key[2:], qName)
-		defer buf.Put(key)
-		return bucket.Put(key, value)
-	})
+	bucket, err := c.createBucket(tx, bucketDNSCache)
+	if err != nil {
+		return err
+	}
+	bucket, err = bucket.CreateBucketIfNotExists([]byte(saveKey.TransportName))
+	if err != nil {
+		return err
+	}
+	key := make([]byte, 2+len(saveKey.QuestionName))
+	binary.BigEndian.PutUint16(key, saveKey.QType)
+	copy(key[2:], saveKey.QuestionName)
+	return bucket.Put(key, value)
 }
 
 func (c *CacheFile) SaveDNSCacheAsync(transportName string, qName string, qType uint16, rawMessage []byte, expireAt time.Time, logger logger.Logger) {
@@ -85,6 +90,9 @@ func (c *CacheFile) SaveDNSCacheAsync(transportName string, qName string, qType 
 func (c *CacheFile) queueDNSCacheSave(saveKey saveCacheKey, rawMessage []byte, expireAt time.Time) (uint64, bool) {
 	c.saveDNSCacheAccess.Lock()
 	defer c.saveDNSCacheAccess.Unlock()
+	if c.dnsCacheClosed {
+		return c.dnsCacheEpoch, false
+	}
 	entry := c.saveDNSCache[saveKey]
 	entry.rawMessage = append([]byte(nil), rawMessage...)
 	entry.expireAt = expireAt
@@ -118,7 +126,7 @@ func (c *CacheFile) flushDNSCacheIteration(saveKey saveCacheKey, epoch uint64, l
 	if !loaded || currentEpoch != epoch {
 		return false
 	}
-	if err := save(entry); err != nil {
+	if err := save(entry); err != nil && logger != nil {
 		logger.Warn("save DNS cache: ", err)
 	}
 	c.saveDNSCacheAccess.Lock()
@@ -132,6 +140,40 @@ func (c *CacheFile) flushDNSCacheIteration(saveKey saveCacheKey, epoch uint64, l
 	}
 	delete(c.saveDNSCache, saveKey)
 	return false
+}
+
+// closeDatabase stops queue admission, drains the latest pending records in
+// one transaction, then closes bbolt. Workers delayed before the barrier
+// cannot write after the database has closed.
+func (c *CacheFile) closeDatabase() error {
+	c.dnsCacheClearBarrier.Lock()
+	defer c.dnsCacheClearBarrier.Unlock()
+	c.saveDNSCacheAccess.Lock()
+	c.dnsCacheClosed = true
+	c.dnsCacheEpoch++
+	pending := c.saveDNSCache
+	c.saveDNSCache = nil
+	c.saveDNSCacheAccess.Unlock()
+
+	var drainErr error
+	if len(pending) != 0 {
+		drainErr = c.batch(func(tx *bbolt.Tx) error {
+			for key, entry := range pending {
+				if err := c.putDNSCache(tx, key, entry.rawMessage, entry.expireAt); err != nil {
+					return err
+				}
+			}
+			return nil
+		})
+	}
+	c.dbAccess.Lock()
+	db := c.DB
+	c.DB = nil
+	c.dbAccess.Unlock()
+	if db == nil {
+		return drainErr
+	}
+	return errors.Join(drainErr, db.Close())
 }
 
 func (c *CacheFile) ClearDNSCache() error {
