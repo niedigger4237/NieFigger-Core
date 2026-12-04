@@ -64,6 +64,9 @@ type CacheFile struct {
 	saveRDRCAccess     sync.RWMutex
 	saveRDRC           map[saveCacheKey]bool
 	saveDNSCacheAccess sync.RWMutex
+	// Flushes share the barrier; clearing is exclusive across the disk transaction.
+	dnsCacheClearBarrier sync.RWMutex
+	dnsCacheEpoch        uint64 // protected by saveDNSCacheAccess
 	saveDNSCache       map[saveCacheKey]saveDNSCacheEntry
 }
 

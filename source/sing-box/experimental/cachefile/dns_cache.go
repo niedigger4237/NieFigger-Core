@@ -75,13 +75,14 @@ func (c *CacheFile) SaveDNSCache(transportName string, qName string, qType uint1
 
 func (c *CacheFile) SaveDNSCacheAsync(transportName string, qName string, qType uint16, rawMessage []byte, expireAt time.Time, logger logger.Logger) {
 	saveKey := saveCacheKey{transportName, qName, qType}
-	if !c.queueDNSCacheSave(saveKey, rawMessage, expireAt) {
+	epoch, start := c.queueDNSCacheSave(saveKey, rawMessage, expireAt)
+	if !start {
 		return
 	}
-	go c.flushPendingDNSCache(saveKey, logger)
+	go c.flushPendingDNSCache(saveKey, epoch, logger)
 }
 
-func (c *CacheFile) queueDNSCacheSave(saveKey saveCacheKey, rawMessage []byte, expireAt time.Time) bool {
+func (c *CacheFile) queueDNSCacheSave(saveKey saveCacheKey, rawMessage []byte, expireAt time.Time) (uint64, bool) {
 	c.saveDNSCacheAccess.Lock()
 	defer c.saveDNSCacheAccess.Unlock()
 	entry := c.saveDNSCache[saveKey]
@@ -91,45 +92,53 @@ func (c *CacheFile) queueDNSCacheSave(saveKey saveCacheKey, rawMessage []byte, e
 	startFlush := !entry.saving
 	entry.saving = true
 	c.saveDNSCache[saveKey] = entry
-	return startFlush
+	return c.dnsCacheEpoch, startFlush
 }
 
-func (c *CacheFile) flushPendingDNSCache(saveKey saveCacheKey, logger logger.Logger) {
-	c.flushPendingDNSCacheWith(saveKey, logger, func(entry saveDNSCacheEntry) error {
+func (c *CacheFile) flushPendingDNSCache(saveKey saveCacheKey, epoch uint64, logger logger.Logger) {
+	c.flushPendingDNSCacheWith(saveKey, epoch, logger, func(entry saveDNSCacheEntry) error {
 		return c.SaveDNSCache(saveKey.TransportName, saveKey.QuestionName, saveKey.QType, entry.rawMessage, entry.expireAt)
 	})
 }
 
-func (c *CacheFile) flushPendingDNSCacheWith(saveKey saveCacheKey, logger logger.Logger, save func(saveDNSCacheEntry) error) {
-	for {
-		c.saveDNSCacheAccess.RLock()
-		entry, loaded := c.saveDNSCache[saveKey]
-		c.saveDNSCacheAccess.RUnlock()
-		if !loaded {
-			return
-		}
-		err := save(entry)
-		if err != nil {
-			logger.Warn("save DNS cache: ", err)
-		}
-		c.saveDNSCacheAccess.Lock()
-		currentEntry, loaded := c.saveDNSCache[saveKey]
-		if !loaded {
-			c.saveDNSCacheAccess.Unlock()
-			return
-		}
-		if currentEntry.sequence != entry.sequence {
-			c.saveDNSCacheAccess.Unlock()
-			continue
-		}
-		delete(c.saveDNSCache, saveKey)
-		c.saveDNSCacheAccess.Unlock()
-		return
+func (c *CacheFile) flushPendingDNSCacheWith(saveKey saveCacheKey, epoch uint64, logger logger.Logger, save func(saveDNSCacheEntry) error) {
+	for c.flushDNSCacheIteration(saveKey, epoch, logger, save) {
 	}
 }
 
-func (c *CacheFile) ClearDNSCache() error {
+func (c *CacheFile) flushDNSCacheIteration(saveKey saveCacheKey, epoch uint64, logger logger.Logger, save func(saveDNSCacheEntry) error) bool {
+	// Do not hold the queue lock during I/O. Distinct keys may still batch
+	// concurrently; a clear waits for their current transactions to finish.
+	c.dnsCacheClearBarrier.RLock()
+	defer c.dnsCacheClearBarrier.RUnlock()
+	c.saveDNSCacheAccess.RLock()
+	entry, loaded := c.saveDNSCache[saveKey]
+	currentEpoch := c.dnsCacheEpoch
+	c.saveDNSCacheAccess.RUnlock()
+	if !loaded || currentEpoch != epoch {
+		return false
+	}
+	if err := save(entry); err != nil {
+		logger.Warn("save DNS cache: ", err)
+	}
 	c.saveDNSCacheAccess.Lock()
+	defer c.saveDNSCacheAccess.Unlock()
+	currentEntry, loaded := c.saveDNSCache[saveKey]
+	if !loaded {
+		return false
+	}
+	if currentEntry.sequence != entry.sequence {
+		return true
+	}
+	delete(c.saveDNSCache, saveKey)
+	return false
+}
+
+func (c *CacheFile) ClearDNSCache() error {
+	c.dnsCacheClearBarrier.Lock()
+	defer c.dnsCacheClearBarrier.Unlock()
+	c.saveDNSCacheAccess.Lock()
+	c.dnsCacheEpoch++
 	clear(c.saveDNSCache)
 	c.saveDNSCacheAccess.Unlock()
 	return c.batch(func(tx *bbolt.Tx) error {
