@@ -39,4 +39,4 @@ jobs:
           go test -race -count=1 -tags 'with_gvisor,with_quic,with_dhcp,with_wireguard,with_utls,with_clash_api,badlinkname,tfogo_checklinkname0' -run '^Test(NFPatch0003|NFDNSNetworkContext)' -v ./route
       - name: Verify ROOT CLI observer admission
         working-directory: source/sing-box
-        run: go test -race -count=1 -ldflags "$(cat release/LDFLAGS)" -tags 'with_gvisor,with_quic,with_dhcp,with_wireguard,with_utls,with_clash_api,badlinkname,tfogo_checklinkname0' -run '^TestNFRootPersistentDNSObserverAdmission' -v ./cmd/sing-box
+        run: go test -race -count=1 -ldflags "$(cat release/LDFLAGS)" -tags 'with_gvisor,with_quic,with_dhcp,with_wireguard,with_utls,with_clash_api,badlinkname,tfogo_checklinkname0' -run '^TestNFRootPersistentDNS(ObserverAdmission|ConfigScope)' -v ./cmd/sing-box

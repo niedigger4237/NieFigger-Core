@@ -140,10 +140,10 @@ func create(options option.Options) (*box.Box, context.CancelFunc, error) {
 		options.Log.DisableColor = true
 	}
 	ctx, cancel := context.WithCancel(service.ExtendContext(globalCtx))
-	if rootPersistentDNSRequested(options) {
+	if configScope := rootPersistentDNSConfigScope(options); configScope != "" {
 		ctx = service.ContextWith[adapter.PersistentDNSNetworkContext](ctx, func() (uint64, string) {
 			current := manageddns.CurrentPhysicalContext()
-			return current.Generation, current.Fingerprint
+			return current.Generation, rootPersistentDNSCombinedScope(configScope, current.Fingerprint)
 		})
 	}
 	instance, err := box.New(box.Options{
@@ -202,7 +202,10 @@ func run() error {
 				if server.Type == "nf-android-system" { managed = true; break }
 			}
 		}
-		observe := rootPersistentDNSRequested(options)
+		observe := rootPersistentDNSConfigScope(options) != ""
+		if rootPersistentDNSRequested(options) && !observe {
+			log.Warn("ROOT persistent DNS config scope unavailable; disk cache bypassed")
+		}
 		stopDNS, dnsErr := manageddns.StartWithContext(".", managed, observe)
 		if dnsErr != nil {
 			if managed {
