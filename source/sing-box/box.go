@@ -445,6 +445,9 @@ func New(options Options) (*Box, error) {
 	}
 	if needCacheFile {
 		cacheFile := cachefile.New(ctx, logFactory.NewLogger("cache-file"), common.PtrValueOrDefault(experimentalOptions.CacheFile))
+		if dnsOptions.NFRootPersistentDNS {
+			cacheFile.EnableOptionalRootDNS()
+		}
 		service.MustRegister[adapter.CacheFile](ctx, cacheFile)
 		internalServices = append(internalServices, cacheFile)
 	}

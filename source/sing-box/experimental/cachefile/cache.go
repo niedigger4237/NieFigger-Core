@@ -49,6 +49,7 @@ type CacheFile struct {
 	storeFakeIP        bool
 	storeRDRC          bool
 	storeDNS           bool
+	optionalRootDNS    bool
 	storeWARPConfig    bool
 	storeMASQUEConfig  bool
 	storeSubscriptions bool
@@ -153,7 +154,14 @@ func (c *CacheFile) Start(stage adapter.StartStage, scope *adapter.Scope) error 
 	case adapter.StartStateInitialize:
 		err := c.start()
 		if err != nil {
-			return err
+			if !c.optionalRootDNS {
+				return err
+			}
+			c.storeDNS = false
+			if c.logger != nil {
+				c.logger.Warn("ROOT persistent DNS database unavailable; using memory cache")
+			}
+			return nil
 		}
 		scope.Add(c.closeDatabase)
 	case adapter.StartStateStart:
@@ -182,6 +190,9 @@ func (c *CacheFile) startCacheCleanup() {
 }
 
 func (c *CacheFile) start() error {
+	if c.optionalRootDNS {
+		return c.startOptionalRootDNS()
+	}
 	const fileMode = 0o666
 	cacheFile, err := filemanager.OpenFile(c.ctx, c.path, os.O_RDWR|os.O_CREATE, fileMode)
 	if err != nil {
