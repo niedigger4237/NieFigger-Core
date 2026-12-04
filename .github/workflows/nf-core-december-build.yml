@@ -1,5 +1,9 @@
 name: NF-Core December Android build
 on:
+  push:
+    branches: [experiment/nf-core-december]
+    paths:
+      - buildScript/december/build-request.txt
   workflow_dispatch:
     inputs:
       fast:
@@ -36,9 +40,14 @@ jobs:
         run: sdkmanager 'ndk;28.0.13004108' 'platforms;android-36' 'build-tools;36.0.0'
       - name: Build standalone NF-Core from snapshot
         env:
-          ROOTCORE_ABIS: ${{ inputs.fast && 'arm64-v8a' || 'arm64-v8a armeabi-v7a x86_64' }}
-          NATIVE_NAIVE: ${{ inputs.native_naive && '1' || '0' }}
-        run: bash buildScript/december/build-root.sh
+          ROOTCORE_ABIS: ${{ (github.event_name == 'push' || inputs.fast) && 'arm64-v8a' || 'arm64-v8a armeabi-v7a x86_64' }}
+          NATIVE_NAIVE: ${{ (github.event_name == 'push' || inputs.native_naive) && '1' || '0' }}
+        run: |
+          set -euo pipefail
+          # Hosted runners may already export a different NDK revision.
+          export ANDROID_NDK_HOME="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}/ndk/28.0.13004108"
+          export ANDROID_NDK_ROOT="$ANDROID_NDK_HOME" NDK="$ANDROID_NDK_HOME"
+          bash buildScript/december/build-root.sh
       - uses: actions/upload-artifact@v6
         with:
           name: nf-core-december-root
