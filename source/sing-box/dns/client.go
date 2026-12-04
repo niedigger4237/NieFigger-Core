@@ -46,6 +46,7 @@ type Client struct {
 	initRDRCFunc      func() adapter.RDRCStore
 	dnsCache          adapter.DNSCacheStore
 	initDNSCacheFunc  func() adapter.DNSCacheStore
+	persistentNetworkContext func() (uint64, string)
 	networkManager    adapter.NetworkManager
 	logger            logger.ContextLogger
 	cache             *freelru.Cache[dnsCacheKey, *dns.Msg]
@@ -63,6 +64,8 @@ type ClientOptions struct {
 	ClientSubnet      netip.Prefix
 	RDRC              func() adapter.RDRCStore
 	DNSCache          func() adapter.DNSCacheStore
+	// Optional ROOT-only disk cache scope provider. Nil preserves upstream behavior.
+	PersistentNetworkContext func() (generation uint64, fingerprint string)
 	Logger            logger.ContextLogger
 }
 
@@ -78,6 +81,7 @@ func NewClient(options ClientOptions) *Client {
 		clientSubnet:      options.ClientSubnet,
 		initRDRCFunc:      options.RDRC,
 		initDNSCacheFunc:  options.DNSCache,
+		persistentNetworkContext: options.PersistentNetworkContext,
 		logger:            options.Logger,
 	}
 	if client.timeout == 0 {
@@ -94,6 +98,8 @@ type dnsCacheKey struct {
 	transportTag string
 	clientSubnet netip.Prefix
 	environment  uint64
+	physicalGeneration uint64
+	physicalFingerprint string
 }
 
 type dnsExchangeKey struct {
@@ -109,6 +115,10 @@ func (k dnsCacheKey) persistentName() string {
 	if k.environment != 0 {
 		name += "\x01" + strconv.FormatUint(k.environment, 36)
 	}
+	if k.physicalFingerprint != "" {
+		// Generation is process-local and must never be part of the disk key.
+		name += "\x02nf-root-v1:" + k.physicalFingerprint
+	}
 	return name
 }
 
@@ -123,17 +133,24 @@ func (c *Client) newCacheKey(transport adapter.DNSTransport, question dns.Questi
 			clientSubnet = clientSubnetFromMessage(message)
 		}
 	}
-	return dnsCacheKey{
+	key := dnsCacheKey{
 		Question:     question,
 		transportTag: transport.Tag(),
 		clientSubnet: clientSubnet,
 		environment:  c.environmentHash(transport),
 	}
+	if c.scopedPersistentDNS() {
+		key.physicalGeneration, key.physicalFingerprint = c.persistentNetworkContext()
+	}
+	return key
 }
 
 func (c *Client) finishCacheKey(transport adapter.DNSTransport, key dnsCacheKey) (dnsCacheKey, bool) {
 	environment := c.environmentHash(transport)
-	if environment == key.environment || key.environment == 0 {
+	if !c.persistentContextCurrent(key) {
+		return key, false
+	}
+	if environment == key.environment || (!c.scopedPersistentDNS() && key.environment == 0) {
 		key.environment = environment
 		return key, true
 	}
@@ -322,6 +339,7 @@ func (c *Client) beginExchange(ctx context.Context, transport adapter.DNSTranspo
 		for {
 			response, ttl, isStale := c.loadResponse(cacheKey)
 			if response != nil && (!isStale || !options.DisableOptimisticCache) &&
+				c.persistentContextCurrent(cacheKey) &&
 				(!managedCache || (managedDNSCacheReady(transport) && c.environmentHash(transport) == cacheKey.environment)) {
 				operation.release()
 				if isStale {
@@ -365,7 +383,7 @@ func (c *Client) beginExchange(ctx context.Context, transport adapter.DNSTranspo
 	}
 
 	operation.ctx = adapter.ContextWithDNSTransportTag(interrupt.ContextWithIsExternalConnection(ctx, false), transport.Tag())
-	if !disableCache && responseChecker != nil && c.rdrc != nil {
+	if !disableCache && responseChecker != nil && c.rdrc != nil && !c.scopedPersistentDNS() {
 		rejected := c.rdrc.LoadRDRC(transport.Tag(), question.Name, question.Qtype)
 		if rejected {
 			operation.release()
@@ -387,7 +405,7 @@ func (c *Client) finishExchange(transport adapter.DNSTransport, operation *excha
 			rejected = !operation.responseChecker(response)
 		}
 		if rejected {
-			if !disableCache && c.rdrc != nil {
+			if !disableCache && c.rdrc != nil && !c.scopedPersistentDNS() {
 				c.rdrc.SaveRDRCAsync(transport.Tag(), question.Name, question.Qtype, c.logger)
 			}
 			logRejectedResponse(c.logger, ctx, response)
@@ -539,7 +557,7 @@ func (c *Client) storeCache(key dnsCacheKey, message *dns.Msg, timeToLive uint32
 	}
 	if c.dnsCache != nil {
 		packed, err := message.Pack()
-		if err == nil {
+		if err == nil && c.persistentContextCurrent(key) {
 			expireAt := time.Now().Add(time.Second * time.Duration(timeToLive))
 			c.dnsCache.SaveDNSCacheAsync(key.persistentName(), key.Name, key.Qtype, packed, expireAt, c.logger)
 		}
@@ -589,7 +607,7 @@ func (c *Client) questionCache(ctx context.Context, transport adapter.DNSTranspo
 	question := message.Question[0]
 	cacheKey := c.newCacheKey(transport, question, message, options)
 	response, _, isStale := c.loadResponse(cacheKey)
-	if response == nil {
+	if response == nil || !c.persistentContextCurrent(cacheKey) {
 		return nil, ErrNotCached
 	}
 	if isStale {
@@ -613,7 +631,14 @@ func (c *Client) questionCache(ctx context.Context, transport adapter.DNSTranspo
 
 func (c *Client) loadResponse(key dnsCacheKey) (*dns.Msg, int, bool) {
 	if c.dnsCache != nil {
-		return c.loadPersistentResponse(key)
+		if !c.persistentContextCurrent(key) {
+			return nil, 0, false
+		}
+		response, ttl, stale := c.loadPersistentResponse(key)
+		if !c.persistentContextCurrent(key) {
+			return nil, 0, false
+		}
+		return response, ttl, stale
 	}
 	if c.cache == nil {
 		return nil, 0, false
@@ -697,12 +722,18 @@ func applyResponseOptions(question dns.Question, response *dns.Msg, options adap
 }
 
 func (c *Client) backgroundRefreshDNS(transport adapter.DNSTransport, key dnsCacheKey, message *dns.Msg, options adapter.DNSQueryOptions) {
+	if !c.persistentContextCurrent(key) {
+		return
+	}
 	_, loaded := c.backgroundRefresh.LoadOrStore(key, struct{}{})
 	if loaded {
 		return
 	}
 	go func() {
 		defer c.backgroundRefresh.Delete(key)
+		if !c.persistentContextCurrent(key) {
+			return
+		}
 		timeout := options.Timeout
 		if timeout == 0 {
 			timeout = c.timeout
