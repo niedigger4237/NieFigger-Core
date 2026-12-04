@@ -1,6 +1,9 @@
 package dns
 
-import C "github.com/sagernet/sing-box/constant"
+import (
+	"github.com/miekg/dns"
+	C "github.com/sagernet/sing-box/constant"
+)
 
 func (c *Client) scopedPersistentDNS() bool {
 	return c.persistentNetworkContext != nil
@@ -36,5 +39,37 @@ func (c *Client) persistentTransportCacheAllowed(kind string) bool {
 		return true
 	default:
 		return false
+	}
+}
+
+// The bbolt key has no Qclass field. Keep uncommon classes on the ordinary
+// transport path without changing the upstream cache format or behavior.
+func (c *Client) persistentQuestionCacheAllowed(class uint16) bool {
+	return !c.scopedPersistentDNS() || class == dns.ClassINET
+}
+
+// A warm disk can hold far more stale names than the RAM LRU. Bound the
+// number of concurrent optimistic refreshes for this optional ROOT cache;
+// never queue work when full. Ordinary cache clients keep upstream behavior.
+const maxPersistentDNSRefresh = 16
+
+func (c *Client) tryAcquirePersistentRefresh() bool {
+	if !c.scopedPersistentDNS() {
+		return true
+	}
+	for {
+		current := c.persistentRefreshCount.Load()
+		if current >= maxPersistentDNSRefresh {
+			return false
+		}
+		if c.persistentRefreshCount.CompareAndSwap(current, current+1) {
+			return true
+		}
+	}
+}
+
+func (c *Client) releasePersistentRefresh() {
+	if c.scopedPersistentDNS() {
+		c.persistentRefreshCount.Add(-1)
 	}
 }

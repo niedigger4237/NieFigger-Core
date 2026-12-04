@@ -274,3 +274,47 @@ func TestNFPersistentDNSClearFailureKeepsFreshMemory(t *testing.T) {
 		t.Fatal("post-clear scoped RAM fallback unavailable or disk reused")
 	}
 }
+
+func TestNFPersistentDNSQuestionClassAdmission(t *testing.T) {
+	fingerprint := strings.Repeat("a", 64)
+	c := NewClient(ClientOptions{Context: context.Background(), PersistentNetworkContext: func() (uint64, string) { return 1, fingerprint }})
+	request := new(dns.Msg)
+	request.SetQuestion("example.test.", dns.TypeTXT)
+	key := dnsCacheKey{Question: request.Question[0], transportTag: "remote", physicalGeneration: 1, physicalFingerprint: fingerprint}
+	response := new(dns.Msg)
+	response.SetReply(request)
+	response.Question[0].Qclass = dns.ClassCHAOS
+	raw, err := response.Pack()
+	if err != nil { t.Fatal(err) }
+	disk := &nfScopedDiskStore{raw: raw}
+	c.dnsCache = disk
+	if got, _, _ := c.loadResponse(key); got != nil || disk.reads != 1 {
+		t.Fatal("previous disk entry from another DNS class was admitted")
+	}
+	key.Qclass = dns.ClassCHAOS
+	c.storeCache(key, response, 60)
+	if got, _, _ := c.loadResponse(key); got != nil || disk.writes != 0 || disk.reads != 1 {
+		t.Fatal("non-IN class accessed the optional cache")
+	}
+	if !(&Client{}).persistentQuestionCacheAllowed(dns.ClassCHAOS) {
+		t.Fatal("ordinary cache admission changed")
+	}
+}
+
+func TestNFPersistentDNSOptimisticRefreshBudget(t *testing.T) {
+	c := &Client{persistentNetworkContext: func() (uint64, string) { return 1, strings.Repeat("a", 64) }}
+	for i := 0; i < maxPersistentDNSRefresh; i++ {
+		if !c.tryAcquirePersistentRefresh() { t.Fatal("refresh budget exhausted early") }
+	}
+	if c.tryAcquirePersistentRefresh() { t.Fatal("refresh budget exceeded") }
+	c.releasePersistentRefresh()
+	if !c.tryAcquirePersistentRefresh() { t.Fatal("refresh slot not released") }
+	for i := 0; i < maxPersistentDNSRefresh; i++ { c.releasePersistentRefresh() }
+	if c.persistentRefreshCount.Load() != 0 { t.Fatal("refresh budget leaked") }
+	legacy := &Client{}
+	for i := 0; i < maxPersistentDNSRefresh*2; i++ {
+		if !legacy.tryAcquirePersistentRefresh() { t.Fatal("ordinary refresh throttled") }
+		legacy.releasePersistentRefresh()
+	}
+	if legacy.persistentRefreshCount.Load() != 0 { t.Fatal("ordinary refresh accounting changed") }
+}

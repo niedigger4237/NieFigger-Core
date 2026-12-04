@@ -52,6 +52,7 @@ type Client struct {
 	persistentClearAccess sync.RWMutex
 	persistentClearEpoch atomic.Uint64
 	persistentClearFailed atomic.Bool
+	persistentRefreshCount atomic.Int32
 	networkManager    adapter.NetworkManager
 	logger            logger.ContextLogger
 	cache             *freelru.Cache[dnsCacheKey, *dns.Msg]
@@ -318,7 +319,7 @@ func (c *Client) beginExchange(ctx context.Context, transport adapter.DNSTranspo
 	if managedCache {
 		options.DisableOptimisticCache = true
 	}
-	disableCache := !isSimpleRequest || c.disableCache || options.DisableCache || !c.persistentTransportCacheAllowed(transport.Type())
+	disableCache := !isSimpleRequest || c.disableCache || options.DisableCache || !c.persistentTransportCacheAllowed(transport.Type()) || !c.persistentQuestionCacheAllowed(question.Qclass)
 	if managedCache {
 		// Managed DNS cache is valid only within a ready network generation.
 		// RDRC is not environment-scoped; persistent and non-expiring caches
@@ -571,7 +572,7 @@ func sortAddresses(response4 []netip.Addr, response6 []netip.Addr, strategy C.Do
 }
 
 func (c *Client) storeCache(key dnsCacheKey, message *dns.Msg, timeToLive uint32) {
-	if timeToLive == 0 {
+	if timeToLive == 0 || !c.persistentQuestionCacheAllowed(key.Qclass) {
 		return
 	}
 	if c.scopedPersistentDNS() {
@@ -661,7 +662,7 @@ func (c *Client) questionCache(ctx context.Context, transport adapter.DNSTranspo
 }
 
 func (c *Client) loadResponse(key dnsCacheKey) (*dns.Msg, int, bool) {
-	if !c.persistentContextCurrent(key) {
+	if !c.persistentQuestionCacheAllowed(key.Qclass) || !c.persistentContextCurrent(key) {
 		return nil, 0, false
 	}
 	if !c.scopedPersistentDNS() {
@@ -743,6 +744,11 @@ func (c *Client) loadPersistentResponse(key dnsCacheKey) (*dns.Msg, int, bool) {
 	if err != nil {
 		return nil, 0, false
 	}
+	// Older scoped files used a disk key without Qclass. Never trust a
+	// response from another question/class even if the bucket key matches.
+	if c.scopedPersistentDNS() && (len(response.Question) != 1 || response.Question[0] != key.Question) {
+		return nil, 0, false
+	}
 	if c.disableExpire {
 		return response, 0, false
 	}
@@ -785,14 +791,16 @@ func applyResponseOptions(question dns.Question, response *dns.Msg, options adap
 }
 
 func (c *Client) backgroundRefreshDNS(transport adapter.DNSTransport, key dnsCacheKey, message *dns.Msg, options adapter.DNSQueryOptions) {
-	if !c.persistentContextCurrent(key) {
+	if !c.persistentContextCurrent(key) || !c.tryAcquirePersistentRefresh() {
 		return
 	}
 	_, loaded := c.backgroundRefresh.LoadOrStore(key, struct{}{})
 	if loaded {
+		c.releasePersistentRefresh()
 		return
 	}
 	go func() {
+		defer c.releasePersistentRefresh()
 		defer c.backgroundRefresh.Delete(key)
 		if !c.persistentContextCurrent(key) {
 			return
