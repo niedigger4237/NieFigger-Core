@@ -70,6 +70,7 @@ type Device struct {
 	nfRebindWorkerClosing atomic.Bool
 	nfRebindWorkers sync.WaitGroup
 	nfRebindFollowup func() // one verified event, protected by nfRebindWorkerMu
+	nfRebindSocketFollowup func() // one current socket error, same mutex
 	nfTUNEventsDone chan struct{}
 
 	staticIdentity struct {
@@ -764,6 +765,7 @@ func (device *Device) Close() {
 	device.nfRebindWorkerMu.Lock()
 	device.nfRebindWorkerClosing.Store(true)
 	device.nfRebindFollowup = nil
+	device.nfRebindSocketFollowup = nil
 	device.nfRebindWorkerMu.Unlock()
 	if device.nfHandshakeRecoveryCancel != nil { device.nfHandshakeRecoveryCancel() }
 	// Never unregister a pause callback while holding state or IPC locks.
@@ -899,11 +901,11 @@ func (device *Device) scheduleBindUpdate(generation uint64) {
 	if generation != device.net.nfBindGeneration.Load() || !device.isUp() {
 		return
 	}
-	device.nfStartRebindWorker(func() {
+	device.nfStartRebindWorkerWithSocket(func() {
 		if err := device.nfSocketErrorBindUpdate(generation); err != nil {
 			device.log.Errorf("Failed to reopen bind: %v", err)
 		}
-	})
+	}, false, &generation)
 }
 
 // All three asynchronous rebind paths share admission and shutdown ownership.
@@ -913,31 +915,56 @@ func (device *Device) nfStartRebindWorker(work func()) bool {
 	return device.nfStartRebindWorkerOrDefer(work, false)
 }
 
-// Only verified underlay/wake repair may leave a follow-up. Ordinary packet,
-// handshake and socket-error callers keep the original drop-on-busy policy.
-// The single slot coalesces events; no new goroutine or timer is allocated
-// while busy. Consume or release admission atomically under the same mutex.
 func (device *Device) nfStartRebindWorkerOrDefer(work func(), verified bool) bool {
+	return device.nfStartRebindWorkerWithSocket(work, verified, nil)
+}
+
+// Keep independent coalesced slots for verified wake and current-generation
+// native socket errors. A socket receiver exits on ErrRebindRequired, so an
+// error must not vanish solely because a handshake worker owns admission.
+// At most one native follow-up per worker lifetime prevents a tight reopen
+// loop when every replacement immediately reports an error. Ordinary traffic
+// and handshake callers still drop on busy; no polling or additional timer.
+func (device *Device) nfStartRebindWorkerWithSocket(work func(), verified bool, socketGeneration *uint64) bool {
 	device.nfRebindWorkerMu.Lock()
 	defer device.nfRebindWorkerMu.Unlock()
 	if device.nfRebindWorkerClosing.Load() {
 		return false
 	}
+	// Recheck under admission so a late stale reporter cannot overwrite a
+	// current queued error. Execution also validates under net.Lock.
+	if socketGeneration != nil && (*socketGeneration != device.net.nfBindGeneration.Load() || !device.isUp()) {
+		return false
+	}
 	if !device.net.rebindPending.CompareAndSwap(false, true) {
 		if verified {
 			device.nfRebindFollowup = work
+		} else if socketGeneration != nil {
+			device.nfRebindSocketFollowup = work
 		}
 		return false
 	}
 	device.nfRebindWorkers.Add(1)
 	go func() {
 		defer device.nfRebindWorkers.Done()
+		socketFollowupUsed := false
 		for {
 			work()
 			device.nfRebindWorkerMu.Lock()
-			work = device.nfRebindFollowup
-			device.nfRebindFollowup = nil
+			if !socketFollowupUsed && device.nfRebindSocketFollowup != nil {
+				work = device.nfRebindSocketFollowup
+				device.nfRebindSocketFollowup = nil
+				socketFollowupUsed = true
+			} else {
+				work = device.nfRebindFollowup
+				device.nfRebindFollowup = nil
+				// Preserve the original native retry bound after one extra
+				// attempt; subsequent independent events can start fresh.
+				device.nfRebindSocketFollowup = nil
+			}
 			if work == nil || device.nfRebindWorkerClosing.Load() {
+				device.nfRebindFollowup = nil
+				device.nfRebindSocketFollowup = nil
 				device.net.rebindPending.Store(false)
 				device.nfRebindWorkerMu.Unlock()
 				return

@@ -196,3 +196,58 @@ func TestNieFiggerRecoveryNativeBindRollback(t *testing.T) {
 		})
 	}
 }
+
+// A current native error must survive another worker; stale generations
+// cannot replace it, and its slot must not displace a verified wake event.
+func TestNieFiggerRecoverySocketErrorWhileBusy(t *testing.T) {
+	for _, mode := range []string{"current", "replaced", "down", "shutdown"} {
+		t.Run(mode,func(t *testing.T) {
+			d,_,b,_,_:=nfRecoveryTestDevice(t,0)
+			entered,release:=make(chan struct{}),make(chan struct{})
+			defer func(){select {case <-release:default:close(release)}}()
+			if !d.nfStartRebindWorker(func(){close(entered);<-release}) {t.Fatal("worker rejected")}
+			<-entered
+			d.net.nfBindGeneration.Store(7)
+			wakeCount:=0
+			d.nfStartRebindWorkerOrDefer(func(){wakeCount++},true)
+			d.scheduleBindUpdate(7)
+			d.scheduleBindUpdate(7)
+			d.scheduleBindUpdate(6)
+			d.nfRebindWorkerMu.Lock()
+			both:=d.nfRebindFollowup!=nil && d.nfRebindSocketFollowup!=nil
+			d.nfRebindWorkerMu.Unlock()
+			if !both {t.Fatal("independent event lost")}
+			switch mode {
+			case "replaced": d.net.nfBindGeneration.Store(8)
+			case "down": d.state.state.Store(uint32(deviceStateDown))
+			case "shutdown":
+				d.nfRebindWorkerMu.Lock()
+				d.nfRebindWorkerClosing.Store(true)
+				d.nfRebindFollowup=nil
+				d.nfRebindSocketFollowup=nil
+				d.nfRebindWorkerMu.Unlock()
+			}
+			close(release)
+			d.nfRebindWorkers.Wait()
+			if mode=="current" {
+				if len(b.ports)!=1 || d.net.nfBindGeneration.Load()!=8 {t.Fatal("current error did not reopen exactly once")}
+			} else if len(b.ports)!=0 {t.Fatal("stale socket error reopened bind")}
+			if (mode=="shutdown" && wakeCount!=0) || (mode!="shutdown" && wakeCount!=1) {t.Fatal("verified event lost or duplicated")}
+			if d.net.rebindPending.Load() || d.nfRebindFollowup!=nil || d.nfRebindSocketFollowup!=nil {t.Fatal("pending work retained")}
+		})
+	}
+}
+
+func TestNieFiggerRecoverySocketFollowupBound(t *testing.T) {
+	d,_,_,_,_:=nfRecoveryTestDevice(t,0)
+	generation:=d.net.nfBindGeneration.Load()
+	attempts:=0
+	var report func()
+	report=func(){
+		attempts++
+		d.nfStartRebindWorkerWithSocket(report,false,&generation)
+	}
+	if !d.nfStartRebindWorkerWithSocket(report,false,&generation) {t.Fatal("worker rejected")}
+	d.nfRebindWorkers.Wait()
+	if attempts!=2 || d.net.rebindPending.Load() || d.nfRebindSocketFollowup!=nil {t.Fatal("native follow-up was not bounded")}
+}
