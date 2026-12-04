@@ -18,6 +18,8 @@ func (r *NetworkManager) NetworkEnvironment() uint64 {
 }
 
 func (r *NetworkManager) postUpdateNetworkEnvironment() {
+	// Invalidate before waiting on the debounced sampler.
+	r.dnsContextCandidate.invalidate()
 	r.environmentUpdateAccess.Lock()
 	defer r.environmentUpdateAccess.Unlock()
 	if r.environmentUpdateTimer == nil {
@@ -33,6 +35,7 @@ func (r *NetworkManager) updateNetworkEnvironment() {
 	if r.environmentUpdateTimer != nil {
 		r.environmentUpdateTimer.Stop()
 	}
+	generation := r.dnsContextCandidate.invalidate()
 	var defaultInterface *adapter.NetworkInterface
 	if r.interfaceMonitor != nil {
 		defaultInterface = r.DefaultNetworkInterface()
@@ -86,6 +89,9 @@ func (r *NetworkManager) updateNetworkEnvironment() {
 	changed := environmentHash != r.networkEnvironment
 	r.networkEnvironment = environmentHash
 	r.stateAccess.Unlock()
+	// The upstream hash is a candidate only; it is not sufficient to admit
+	// persistent ROOT DNS records until a stronger identity is established.
+	r.dnsContextCandidate.publish(generation, environmentHash)
 	if !changed {
 		return
 	}
