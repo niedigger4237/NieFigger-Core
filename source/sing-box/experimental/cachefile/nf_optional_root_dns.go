@@ -7,6 +7,8 @@ import (
 	"github.com/sagernet/bbolt"
 )
 
+const maxOptionalRootDNSFileBytes = 32 << 20
+
 // EnableOptionalRootDNS is called before initialization only. Restrict
 // fallback to the app's dedicated DNS-only file, not general cache stores.
 func (c *CacheFile) EnableOptionalRootDNS() {
@@ -22,6 +24,7 @@ func (c *CacheFile) EnableOptionalRootDNS() {
 func (c *CacheFile) startOptionalRootDNS() error {
 	db, err := bbolt.Open(c.path, 0o600, &bbolt.Options{
 		Timeout: 200 * time.Millisecond,
+		MaxSize: maxOptionalRootDNSFileBytes,
 		OpenFile: openPreparedRootDNSFile,
 	})
 	if err != nil {

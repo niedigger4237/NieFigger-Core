@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/sagernet/bbolt"
+	bboltErrors "github.com/sagernet/bbolt/errors"
 	"github.com/sagernet/sing/common/buf"
 	"github.com/sagernet/sing/common/logger"
 )
@@ -63,9 +64,13 @@ func (c *CacheFile) LoadDNSCache(transportName string, qName string, qType uint1
 }
 
 func (c *CacheFile) SaveDNSCache(transportName string, qName string, qType uint16, rawMessage []byte, expireAt time.Time) error {
-	return c.batch(func(tx *bbolt.Tx) error {
+	if c.optionalRootDNS && c.optionalRootDNSFull.Load() {
+		return nil
+	}
+	err := c.batch(func(tx *bbolt.Tx) error {
 		return c.putDNSCache(tx, saveCacheKey{transportName, qName, qType}, rawMessage, expireAt)
 	})
+	return c.handleOptionalRootDNSWriteError(err)
 }
 
 func (c *CacheFile) putDNSCache(tx *bbolt.Tx, saveKey saveCacheKey, rawMessage []byte, expireAt time.Time) error {
@@ -100,7 +105,7 @@ func (c *CacheFile) SaveDNSCacheAsync(transportName string, qName string, qType 
 func (c *CacheFile) queueDNSCacheSave(saveKey saveCacheKey, rawMessage []byte, expireAt time.Time) (uint64, bool) {
 	c.saveDNSCacheAccess.Lock()
 	defer c.saveDNSCacheAccess.Unlock()
-	if c.dnsCacheClosed || c.optionalRootDNSFailed.Load() {
+	if c.dnsCacheClosed || c.optionalRootDNSFailed.Load() || c.optionalRootDNSFull.Load() {
 		return c.dnsCacheEpoch, false
 	}
 	entry, exists := c.saveDNSCache[saveKey]
@@ -188,7 +193,7 @@ func (c *CacheFile) closeDatabase() error {
 	c.saveDNSCacheAccess.Unlock()
 
 	var drainErr error
-	if len(pending) != 0 && !c.optionalRootDNSFailed.Load() {
+	if len(pending) != 0 && !c.optionalRootDNSFailed.Load() && !c.optionalRootDNSFull.Load() {
 		drainErr = c.batch(func(tx *bbolt.Tx) error {
 			for key, entry := range pending {
 				if err := c.putDNSCache(tx, key, entry.rawMessage, entry.expireAt); err != nil {
@@ -197,6 +202,7 @@ func (c *CacheFile) closeDatabase() error {
 			}
 			return nil
 		})
+		drainErr = c.handleOptionalRootDNSWriteError(drainErr)
 	}
 	c.dbAccess.Lock()
 	db := c.DB
@@ -380,4 +386,17 @@ func (c *CacheFile) cleanupRDRC() {
 	if err != nil {
 		c.logger.Warn("cleanup RDRC: ", err)
 	}
+}
+
+// Reaching the size limit is not corruption. Keep committed entries readable
+// and stop admitting writes for this core lifetime. Existing TTL cleanup still
+// runs. The next start can reuse free pages without deleting the database.
+func (c *CacheFile) handleOptionalRootDNSWriteError(err error) error {
+	if !c.optionalRootDNS || !errors.Is(err, bboltErrors.ErrMaxSizeReached) {
+		return err
+	}
+	if c.optionalRootDNSFull.CompareAndSwap(false, true) && c.logger != nil {
+		c.logger.Warn("ROOT persistent DNS size limit reached; new disk writes suspended")
+	}
+	return nil
 }

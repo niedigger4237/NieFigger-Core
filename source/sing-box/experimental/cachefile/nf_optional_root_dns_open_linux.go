@@ -38,5 +38,9 @@ func openPreparedRootDNSFile(path string, _ int, _ os.FileMode) (*os.File, error
 		unix.Close(fd)
 		return nil, os.ErrPermission
 	}
+	if info.Size > maxOptionalRootDNSFileBytes {
+		unix.Close(fd)
+		return nil, os.ErrInvalid
+	}
 	return os.NewFile(uintptr(fd), path), nil
 }

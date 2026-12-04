@@ -52,6 +52,7 @@ type CacheFile struct {
 	storeDNS           bool
 	optionalRootDNS    bool
 	optionalRootDNSFailed atomic.Bool
+	optionalRootDNSFull atomic.Bool
 	storeWARPConfig    bool
 	storeMASQUEConfig  bool
 	storeSubscriptions bool
