@@ -68,6 +68,7 @@ type CacheFile struct {
 	dnsCacheClearBarrier sync.RWMutex
 	dnsCacheEpoch        uint64 // protected by saveDNSCacheAccess
 	dnsCacheClosed       bool   // protected by saveDNSCacheAccess
+	dnsCachePendingBytes int    // protected by saveDNSCacheAccess
 	saveDNSCache       map[saveCacheKey]saveDNSCacheEntry
 }
 

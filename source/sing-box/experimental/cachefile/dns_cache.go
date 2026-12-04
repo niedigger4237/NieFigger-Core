@@ -12,6 +12,13 @@ import (
 
 var bucketDNSCache = []byte("dns_cache")
 
+// DNS caching is best-effort. Bound the uncommitted work so bursts cannot
+// indefinitely grow the shutdown transaction or spawn unbounded workers.
+const (
+	maxPendingDNSCacheEntries = 512
+	maxPendingDNSCacheBytes = 2 << 20
+)
+
 func (c *CacheFile) StoreDNS() bool {
 	return c.storeDNS
 }
@@ -93,7 +100,18 @@ func (c *CacheFile) queueDNSCacheSave(saveKey saveCacheKey, rawMessage []byte, e
 	if c.dnsCacheClosed {
 		return c.dnsCacheEpoch, false
 	}
-	entry := c.saveDNSCache[saveKey]
+	entry, exists := c.saveDNSCache[saveKey]
+	oldSize := 0
+	if exists {
+		oldSize = dnsCachePendingSize(saveKey, entry.rawMessage)
+	}
+	newSize := dnsCachePendingSize(saveKey, rawMessage)
+	if (!exists && len(c.saveDNSCache) >= maxPendingDNSCacheEntries) ||
+		newSize > maxPendingDNSCacheBytes ||
+		c.dnsCachePendingBytes-oldSize > maxPendingDNSCacheBytes-newSize {
+		return c.dnsCacheEpoch, false
+	}
+	c.dnsCachePendingBytes += newSize - oldSize
 	entry.rawMessage = append([]byte(nil), rawMessage...)
 	entry.expireAt = expireAt
 	entry.sequence++
@@ -101,6 +119,11 @@ func (c *CacheFile) queueDNSCacheSave(saveKey saveCacheKey, rawMessage []byte, e
 	entry.saving = true
 	c.saveDNSCache[saveKey] = entry
 	return c.dnsCacheEpoch, startFlush
+}
+
+func dnsCachePendingSize(key saveCacheKey, raw []byte) int {
+	// Include key bytes and serialized TTL/type, not just response payload.
+	return len(key.TransportName) + len(key.QuestionName) + len(raw) + 10
 }
 
 func (c *CacheFile) flushPendingDNSCache(saveKey saveCacheKey, epoch uint64, logger logger.Logger) {
@@ -138,6 +161,7 @@ func (c *CacheFile) flushDNSCacheIteration(saveKey saveCacheKey, epoch uint64, l
 	if currentEntry.sequence != entry.sequence {
 		return true
 	}
+	c.dnsCachePendingBytes -= dnsCachePendingSize(saveKey, currentEntry.rawMessage)
 	delete(c.saveDNSCache, saveKey)
 	return false
 }
@@ -146,13 +170,18 @@ func (c *CacheFile) flushDNSCacheIteration(saveKey saveCacheKey, epoch uint64, l
 // one transaction, then closes bbolt. Workers delayed before the barrier
 // cannot write after the database has closed.
 func (c *CacheFile) closeDatabase() error {
+	// Close admission before waiting for active disk writes. The queue lock
+	// is released before the barrier, preserving the worker lock order.
+	c.saveDNSCacheAccess.Lock()
+	c.dnsCacheClosed = true
+	c.saveDNSCacheAccess.Unlock()
 	c.dnsCacheClearBarrier.Lock()
 	defer c.dnsCacheClearBarrier.Unlock()
 	c.saveDNSCacheAccess.Lock()
-	c.dnsCacheClosed = true
 	c.dnsCacheEpoch++
 	pending := c.saveDNSCache
 	c.saveDNSCache = nil
+	c.dnsCachePendingBytes = 0
 	c.saveDNSCacheAccess.Unlock()
 
 	var drainErr error
@@ -182,6 +211,7 @@ func (c *CacheFile) ClearDNSCache() error {
 	c.saveDNSCacheAccess.Lock()
 	c.dnsCacheEpoch++
 	clear(c.saveDNSCache)
+	c.dnsCachePendingBytes = 0
 	c.saveDNSCacheAccess.Unlock()
 	return c.batch(func(tx *bbolt.Tx) error {
 		if c.cacheID == nil {
