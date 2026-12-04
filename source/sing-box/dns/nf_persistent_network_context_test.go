@@ -71,6 +71,7 @@ func TestNFPersistentDNSContextGuardsDiskIO(t *testing.T) {
 	}
 	disk := &nfScopedDiskStore{raw: raw}
 	c.dnsCache = disk
+	c.cache = nil
 	key := dnsCacheKey{Question: message.Question[0], transportTag: "remote", physicalGeneration: generation, physicalFingerprint: fingerprint}
 	if got, _, _ := c.loadResponse(key); got == nil || disk.reads != 1 {
 		t.Fatal("ready scope could not read disk")
@@ -118,6 +119,7 @@ func TestNFPersistentDNSClearFencesInFlightQueries(t *testing.T) {
 	if err != nil { t.Fatal(err) }
 	disk := &nfScopedDiskStore{raw: raw}
 	c.dnsCache = disk
+	c.cache = nil
 	old := dnsCacheKey{Question: message.Question[0], transportTag: "remote", physicalGeneration: 1, physicalFingerprint: fingerprint}
 	c.ClearCache()
 	c.storeCache(old, response, 60)
@@ -137,4 +139,38 @@ func TestNFPersistentDNSClearFencesInFlightQueries(t *testing.T) {
 	c.storeCache(fresh, response, 60)
 	if disk.writes != 1 { t.Fatal("failed clear allowed writes") }
 	if got, _, _ := c.loadResponse(fresh); got != nil { t.Fatal("failed clear allowed reads") }
+}
+
+func TestNFPersistentDNSScopedMemoryFallback(t *testing.T) {
+	generation, fingerprint := uint64(1), strings.Repeat("a", 64)
+	c := NewClient(ClientOptions{Context: context.Background(), PersistentNetworkContext: func() (uint64, string) {
+		return generation, fingerprint
+	}})
+	message := new(dns.Msg)
+	message.SetQuestion("example.test.", dns.TypeA)
+	response := new(dns.Msg)
+	response.SetReply(message)
+	key := dnsCacheKey{Question: message.Question[0], transportTag: "remote", physicalGeneration: generation, physicalFingerprint: fingerprint}
+	c.storeCache(key, response, 60)
+	if got, _, _ := c.loadResponse(key); got == nil {
+		t.Fatal("known scope without disk did not use memory")
+	}
+	generation++
+	if got, _, _ := c.loadResponse(key); got != nil {
+		t.Fatal("memory response crossed network generation")
+	}
+	key.physicalGeneration = generation
+	fingerprint = ""
+	key.physicalFingerprint = ""
+	c.storeCache(key, response, 60)
+	if got, _, _ := c.loadResponse(key); got != nil {
+		t.Fatal("unknown network admitted memory cache")
+	}
+	fingerprint = strings.Repeat("b", 64)
+	key.physicalFingerprint = fingerprint
+	c.storeCache(key, response, 60)
+	c.ClearCache()
+	if got, _, _ := c.loadResponse(key); got != nil {
+		t.Fatal("memory response survived clear")
+	}
 }

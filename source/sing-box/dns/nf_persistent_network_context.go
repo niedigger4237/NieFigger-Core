@@ -1,7 +1,7 @@
 package dns
 
 func (c *Client) scopedPersistentDNS() bool {
-	return c.dnsCache != nil && c.persistentNetworkContext != nil
+	return c.persistentNetworkContext != nil
 }
 
 func (c *Client) persistentContextCurrent(key dnsCacheKey) bool {

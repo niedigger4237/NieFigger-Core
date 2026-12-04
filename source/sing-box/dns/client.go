@@ -146,8 +146,10 @@ func (c *Client) newCacheKey(transport adapter.DNSTransport, question dns.Questi
 		environment:  c.environmentHash(transport),
 	}
 	if c.scopedPersistentDNS() {
+		c.persistentClearAccess.RLock()
 		key.persistentClearEpoch = c.persistentClearEpoch.Load()
 		key.physicalGeneration, key.physicalFingerprint = c.persistentNetworkContext()
+		c.persistentClearAccess.RUnlock()
 	}
 	return key
 }
@@ -196,7 +198,7 @@ func (c *Client) Start() {
 	if c.initDNSCacheFunc != nil {
 		c.dnsCache = c.initDNSCacheFunc()
 	}
-	if c.dnsCache == nil {
+	if c.dnsCache == nil || c.scopedPersistentDNS() {
 		c.initializeMemoryCache()
 	}
 }
@@ -542,19 +544,17 @@ func (c *Client) ClearCache() {
 	if c.scopedPersistentDNS() {
 		c.persistentClearAccess.Lock()
 		defer c.persistentClearAccess.Unlock()
+		c.persistentClearEpoch.Add(1)
 	}
 	if c.cache != nil {
 		c.cache.Purge()
 	}
 	if c.dnsCache != nil {
-		// Keep the old epoch until deletion finishes. Requests starting
-		// during clear retain the old epoch and cannot repopulate disk.
 		err := c.dnsCache.ClearDNSCache()
 		if c.scopedPersistentDNS() {
 			if err != nil {
 				c.persistentClearFailed.Store(true)
 			}
-			c.persistentClearEpoch.Add(1)
 		}
 		if err != nil && c.logger != nil {
 			c.logger.Warn("clear DNS cache: ", err)
@@ -574,16 +574,24 @@ func (c *Client) storeCache(key dnsCacheKey, message *dns.Msg, timeToLive uint32
 	if timeToLive == 0 {
 		return
 	}
-	if c.dnsCache != nil {
-		if c.scopedPersistentDNS() {
-			c.persistentClearAccess.RLock()
-			defer c.persistentClearAccess.RUnlock()
+	if c.scopedPersistentDNS() {
+		c.persistentClearAccess.RLock()
+		defer c.persistentClearAccess.RUnlock()
+		if !c.persistentContextCurrent(key) {
+			return
 		}
+	}
+	if c.dnsCache != nil {
 		packed, err := message.Pack()
 		if err == nil && c.persistentContextCurrent(key) {
 			expireAt := time.Now().Add(time.Second * time.Duration(timeToLive))
 			c.dnsCache.SaveDNSCacheAsync(key.persistentName(), key.Name, key.Qtype, packed, expireAt, c.logger)
 		}
+		if !c.scopedPersistentDNS() {
+			return
+		}
+	}
+	if !c.persistentContextCurrent(key) {
 		return
 	}
 	if c.cache == nil {
@@ -653,16 +661,30 @@ func (c *Client) questionCache(ctx context.Context, transport adapter.DNSTranspo
 }
 
 func (c *Client) loadResponse(key dnsCacheKey) (*dns.Msg, int, bool) {
-	if c.dnsCache != nil {
-		if !c.persistentContextCurrent(key) {
-			return nil, 0, false
+	if !c.persistentContextCurrent(key) {
+		return nil, 0, false
+	}
+	// Prefer a fresh process-local answer over an older disk record when
+	// the optional store is full, unavailable, or has rejected a write.
+	if c.scopedPersistentDNS() {
+		if response, ttl, stale := c.loadMemoryResponse(key); response != nil {
+			if !c.persistentContextCurrent(key) {
+				return nil, 0, false
+			}
+			return response, ttl, stale
 		}
+	}
+	if c.dnsCache != nil {
 		response, ttl, stale := c.loadPersistentResponse(key)
 		if !c.persistentContextCurrent(key) {
 			return nil, 0, false
 		}
 		return response, ttl, stale
 	}
+	return c.loadMemoryResponse(key)
+}
+
+func (c *Client) loadMemoryResponse(key dnsCacheKey) (*dns.Msg, int, bool) {
 	if c.cache == nil {
 		return nil, 0, false
 	}
