@@ -62,11 +62,16 @@ func TestNFRootPersistentDNSConfigScope(t *testing.T) {
 		rootPersistentDNSCombinedScope(first, "") != "" {
 		t.Fatal("combined scope did not isolate configuration and network")
 	}
-	for _, kind := range []string{"local", "remote", "unknown"} {
+	for _, kind := range []string{"remote", "unknown"} {
 		options.Route = &option.RouteOptions{RuleSet: []option.RuleSet{{Type: kind}}}
 		if rootPersistentDNSConfigScope(options) != "" {
 			t.Fatalf("mutable or unknown rule-set %q admitted", kind)
 		}
+	}
+	options.Route = &option.RouteOptions{RuleSet: []option.RuleSet{{Type: "local", Tag: []string{"geo"}}}}
+	localConfig := rootPersistentDNSConfigScope(options)
+	if localConfig == "" || rootPersistentDNSRuleScope(options, localConfig).Scope() != "" {
+		t.Fatal("local rule-set must await the actual loader")
 	}
 	options.Route = &option.RouteOptions{RuleSet: []option.RuleSet{{Type: "inline"}}}
 	if rootPersistentDNSConfigScope(options) == "" {

@@ -15,6 +15,7 @@ import (
 	"github.com/sagernet/sing-box"
 	"github.com/sagernet/sing-box/adapter"
 	"github.com/sagernet/sing-box/common/androidcli/manageddns"
+	"github.com/sagernet/sing-box/common/nfdnsscope"
 	C "github.com/sagernet/sing-box/constant"
 	"github.com/sagernet/sing-box/log"
 	"github.com/sagernet/sing-box/option"
@@ -141,9 +142,11 @@ func create(options option.Options) (*box.Box, context.CancelFunc, error) {
 	}
 	ctx, cancel := context.WithCancel(service.ExtendContext(globalCtx))
 	if configScope := rootPersistentDNSConfigScope(options); configScope != "" {
+		ruleScope := rootPersistentDNSRuleScope(options, configScope)
+		ctx = service.ContextWith[*nfdnsscope.RuleScope](ctx, ruleScope)
 		ctx = service.ContextWith[adapter.PersistentDNSNetworkContext](ctx, func() (uint64, string) {
 			current := manageddns.CurrentPhysicalContext()
-			return current.Generation, rootPersistentDNSCombinedScope(configScope, current.Fingerprint)
+			return current.Generation, rootPersistentDNSCombinedScope(ruleScope.Scope(), current.Fingerprint)
 		})
 	}
 	instance, err := box.New(box.Options{

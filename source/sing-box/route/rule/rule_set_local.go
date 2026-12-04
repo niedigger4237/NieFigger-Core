@@ -2,6 +2,7 @@ package rule
 
 import (
 	"context"
+	"io"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -10,6 +11,7 @@ import (
 	"github.com/sagernet/fswatch"
 	"github.com/sagernet/sing-box/adapter"
 	"github.com/sagernet/sing-box/common/srs"
+	"github.com/sagernet/sing-box/common/nfdnsscope"
 	C "github.com/sagernet/sing-box/constant"
 	"github.com/sagernet/sing-box/option"
 	"github.com/sagernet/sing/common"
@@ -18,6 +20,7 @@ import (
 	"github.com/sagernet/sing/common/logger"
 	"github.com/sagernet/sing/common/x/list"
 	"github.com/sagernet/sing/service/filemanager"
+	"github.com/sagernet/sing/service"
 
 	"go4.org/netipx"
 )
@@ -94,12 +97,22 @@ func (s *LocalRuleSet) StartContext(ctx context.Context, startContext *adapter.H
 }
 
 func (s *LocalRuleSet) reloadFile(path string) error {
+	// Only opted-in ROOT sessions track the bytes actually consumed by the
+	// parser. Any subsequent reload disables disk caching for this process.
+	scope := service.FromContext[*nfdnsscope.RuleScope](s.ctx)
+	var fingerprint *nfdnsscope.ContentDigest
+	if scope != nil && scope.Begin(s.tag) {
+		fingerprint = nfdnsscope.NewContentDigest()
+	}
 	var ruleSet option.PlainRuleSetCompat
 	switch s.fileFormat {
 	case C.RuleSetFormatSource, "":
 		content, err := filemanager.ReadFile(s.ctx, path)
 		if err != nil {
 			return err
+		}
+		if fingerprint != nil {
+			_, _ = fingerprint.Write(content)
 		}
 		ruleSet, err = json.UnmarshalExtended[option.PlainRuleSetCompat](content)
 		if err != nil {
@@ -112,7 +125,11 @@ func (s *LocalRuleSet) reloadFile(path string) error {
 			return err
 		}
 		defer setFile.Close()
-		ruleSet, err = srs.Read(setFile, false)
+		var reader io.Reader = setFile
+		if fingerprint != nil {
+			reader = io.TeeReader(setFile, fingerprint)
+		}
+		ruleSet, err = srs.Read(reader, false)
 		if err != nil {
 			return err
 		}
@@ -123,7 +140,13 @@ func (s *LocalRuleSet) reloadFile(path string) error {
 	if err != nil {
 		return err
 	}
-	return s.reloadRules(plainRuleSet.Rules)
+	if err := s.reloadRules(plainRuleSet.Rules); err != nil {
+		return err
+	}
+	if fingerprint != nil {
+		scope.Commit(s.tag, fingerprint)
+	}
+	return nil
 }
 
 func (s *LocalRuleSet) reloadRules(headlessRules []option.HeadlessRule) error {

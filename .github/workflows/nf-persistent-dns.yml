@@ -31,7 +31,7 @@ jobs:
         run: bash buildScript/december/check-source.sh
       - name: Verify native cache file lifecycle and namespace isolation
         working-directory: source/sing-box
-        run: go test -race -count=1 -v ./experimental/cachefile
+        run: go test -race -count=1 -v ./experimental/cachefile ./common/nfdnsscope
       - name: Verify DNS and network admission regressions
         working-directory: source/sing-box
         run: |
