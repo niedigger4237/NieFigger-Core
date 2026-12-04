@@ -44,3 +44,5 @@ review-stage=nf-december-first-android-build-experimental
 # Final lifecycle CI 47276081658 passed; direct snapshot standalone build contract/manual workflow added; no Android compilation yet. XHTTP unchanged.
 
 # Build contract CI 47280136195 passed; first ARM64 Cronet build requested via branch-local build-request.txt; result pending.
+
+# First Android build 47280941140 failed at SDK bootstrap (exit 127); add explicit SDK setup and request retry, core source unchanged.
