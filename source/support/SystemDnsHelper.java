@@ -48,6 +48,7 @@ public final class SystemDnsHelper {
     private long generation;
     // Diagnostic state is confined to the network callback worker.
     private String lastDiagnostic;
+    private String lastNetworkIdentity;
 
     private static final class State {
         NetworkCapabilities capabilities;
@@ -157,6 +158,34 @@ public final class SystemDnsHelper {
         serve(output, -1);
     }
 
+    // Separate identity from the plaintext DNS endpoints. Private DNS may
+    // block those endpoints while still providing a physical-network identity.
+    private JSONObject physicalNetwork(Network active, State state) throws Exception {
+        if (active == null || state == null || state.capabilities == null
+                || state.properties == null || lostNetworks.contains(active)
+                || !state.capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+                || !state.capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                || !active.equals(connectivity.getActiveNetwork())) return null;
+        LinkProperties properties = state.properties;
+        String iface = properties.getInterfaceName();
+        List<InetAddress> dns = properties.getDnsServers();
+        if (iface == null || iface.isEmpty() || dns.isEmpty() || dns.size() > 32) return null;
+        JSONArray addresses = new JSONArray();
+        for (InetAddress address : dns) {
+            String host = address.getHostAddress();
+            // LinkProperties binds these addresses to the observed interface.
+            // Go canonicalizes link-local IPv6 with that interface's zone.
+            int zone = host.indexOf('%');
+            addresses.put(zone < 0 ? host : host.substring(0, zone));
+        }
+        boolean privateActive = Build.VERSION.SDK_INT >= 28 && properties.isPrivateDnsActive();
+        String privateName = Build.VERSION.SDK_INT >= 28 ? properties.getPrivateDnsServerName() : null;
+        return new JSONObject().put("handle", active.getNetworkHandle())
+                .put("interface", iface).put("dns_servers", addresses)
+                .put("private_dns_active", privateActive)
+                .put("private_dns_name", privateName == null ? "" : privateName);
+    }
+
     private void publish() {
         try {
             Network active = connectivity.getActiveNetwork();
@@ -216,14 +245,20 @@ public final class SystemDnsHelper {
             String diagnostic = "state=" + reason + " network="
                     + (active == null ? "none" : Long.toString(active.getNetworkHandle()))
                     + " servers=" + servers;
-            if (!diagnostic.equals(lastDiagnostic)) {
+            JSONObject network = physicalNetwork(active, activeState);
+            String identity = network == null ? "" : network.toString();
+            boolean dnsChanged = !diagnostic.equals(lastDiagnostic);
+            if (dnsChanged || !identity.equals(lastNetworkIdentity)) {
                 lastDiagnostic = diagnostic;
-                System.err.println("System DNS helper: " + diagnostic);
+                lastNetworkIdentity = identity;
+                if (dnsChanged) System.err.println("System DNS helper: " + diagnostic);
                 synchronized (changed) {
                     generation++;
-                    snapshot = (new JSONObject().put("version", 2)
+                    snapshot = (new JSONObject().put("version", 3)
                             .put("generation", generation)
-                            .put("servers", new JSONArray(servers)).toString() + "\n").getBytes(StandardCharsets.UTF_8);
+                            .put("servers", new JSONArray(servers))
+                            .put("network", network == null ? JSONObject.NULL : network)
+                            .toString() + "\n").getBytes(StandardCharsets.UTF_8);
                     changed.notifyAll();
                 }
             }

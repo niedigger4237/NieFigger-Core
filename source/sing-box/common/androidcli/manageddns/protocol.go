@@ -13,9 +13,18 @@ import (
 
 const MaxFrame = 8192
 
+type physicalNetworkObservation struct {
+	Handle uint64 `json:"handle"`
+	Interface string `json:"interface"`
+	DNSServers []string `json:"dns_servers"`
+	PrivateDNSActive *bool `json:"private_dns_active"`
+	PrivateDNSName *string `json:"private_dns_name"`
+}
+
 type dnsSnapshot struct {
 	Generation uint64
 	Servers []string
+	Network *physicalNetworkObservation
 }
 
 func decodeSnapshot(frame []byte) (dnsSnapshot, error) {
@@ -23,13 +32,14 @@ func decodeSnapshot(frame []byte) (dnsSnapshot, error) {
 		Version int      `json:"version"`
 		Generation uint64 `json:"generation"`
 		Servers []string `json:"servers"`
+		Network *physicalNetworkObservation `json:"network"`
 	}
 	decoder := json.NewDecoder(bytes.NewReader(frame))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&snapshot); err != nil {
 		return dnsSnapshot{}, err
 	}
-	if decoder.Decode(new(any)) != io.EOF || snapshot.Version != 2 || snapshot.Generation == 0 || snapshot.Servers == nil || len(snapshot.Servers) > 32 {
+	if decoder.Decode(new(any)) != io.EOF || (snapshot.Version != 2 && snapshot.Version != 3) || snapshot.Generation == 0 || snapshot.Servers == nil || len(snapshot.Servers) > 32 {
 		return dnsSnapshot{}, fmt.Errorf("invalid system DNS snapshot")
 	}
 	seen := make(map[string]bool)
@@ -46,5 +56,8 @@ func decodeSnapshot(frame []byte) (dnsSnapshot, error) {
 			servers = append(servers, server)
 		}
 	}
-	return dnsSnapshot{Generation: snapshot.Generation, Servers: servers}, nil
+	if snapshot.Version == 2 && snapshot.Network != nil {
+		return dnsSnapshot{}, fmt.Errorf("unexpected network identity in legacy snapshot")
+	}
+	return dnsSnapshot{Generation: snapshot.Generation, Servers: servers, Network: snapshot.Network}, nil
 }
