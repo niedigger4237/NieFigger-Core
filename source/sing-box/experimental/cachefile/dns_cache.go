@@ -3,6 +3,7 @@ package cachefile
 import (
 	"encoding/binary"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/sagernet/bbolt"
@@ -260,6 +261,10 @@ func (c *CacheFile) cleanupDNSCache() {
 		}
 		var emptyTransports [][]byte
 		err := bucket.ForEachBucket(func(transportName []byte) error {
+			if c.optionalRootDNS && !validOptionalRootDNSNamespace(string(transportName)) {
+				emptyTransports = append(emptyTransports, append([]byte(nil), transportName...))
+				return nil
+			}
 			transportBucket := bucket.Bucket(transportName)
 			if transportBucket == nil {
 				return nil
@@ -305,7 +310,7 @@ func (c *CacheFile) cleanupDNSCache() {
 		}
 		return nil
 	})
-	if err != nil {
+	if err != nil && c.logger != nil {
 		c.logger.Warn("cleanup DNS cache: ", err)
 	}
 }
@@ -399,4 +404,18 @@ func (c *CacheFile) handleOptionalRootDNSWriteError(err error) error {
 		c.logger.Warn("ROOT persistent DNS size limit reached; new disk writes suspended")
 	}
 	return nil
+}
+
+// Keep valid scoped buckets until their TTL/optimistic retention expires.
+// Switching networks must not erase a still-valid compatible disk cache.
+func validOptionalRootDNSNamespace(name string) bool {
+	const marker = "\x02nf-root-v1:"
+	index := strings.LastIndex(name, marker)
+	if index < 0 { return false }
+	fingerprint := name[index+len(marker):]
+	if len(fingerprint) != 64 { return false }
+	for _, ch := range fingerprint {
+		if !(ch >= '0' && ch <= '9' || ch >= 'a' && ch <= 'f') { return false }
+	}
+	return true
 }

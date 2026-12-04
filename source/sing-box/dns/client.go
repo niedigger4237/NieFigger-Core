@@ -8,6 +8,8 @@ import (
 	"net"
 	"net/netip"
 	"strconv"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/sagernet/sing-box/adapter"
@@ -47,6 +49,9 @@ type Client struct {
 	dnsCache          adapter.DNSCacheStore
 	initDNSCacheFunc  func() adapter.DNSCacheStore
 	persistentNetworkContext func() (uint64, string)
+	persistentClearAccess sync.RWMutex
+	persistentClearEpoch atomic.Uint64
+	persistentClearFailed atomic.Bool
 	networkManager    adapter.NetworkManager
 	logger            logger.ContextLogger
 	cache             *freelru.Cache[dnsCacheKey, *dns.Msg]
@@ -100,6 +105,7 @@ type dnsCacheKey struct {
 	environment  uint64
 	physicalGeneration uint64
 	physicalFingerprint string
+	persistentClearEpoch uint64
 }
 
 type dnsExchangeKey struct {
@@ -140,6 +146,7 @@ func (c *Client) newCacheKey(transport adapter.DNSTransport, question dns.Questi
 		environment:  c.environmentHash(transport),
 	}
 	if c.scopedPersistentDNS() {
+		key.persistentClearEpoch = c.persistentClearEpoch.Load()
 		key.physicalGeneration, key.physicalFingerprint = c.persistentNetworkContext()
 	}
 	return key
@@ -532,11 +539,23 @@ func (c *Client) Lookup(ctx context.Context, transport adapter.DNSTransport, dom
 }
 
 func (c *Client) ClearCache() {
+	if c.scopedPersistentDNS() {
+		c.persistentClearAccess.Lock()
+		defer c.persistentClearAccess.Unlock()
+	}
 	if c.cache != nil {
 		c.cache.Purge()
 	}
 	if c.dnsCache != nil {
+		// Keep the old epoch until deletion finishes. Requests starting
+		// during clear retain the old epoch and cannot repopulate disk.
 		err := c.dnsCache.ClearDNSCache()
+		if c.scopedPersistentDNS() {
+			if err != nil {
+				c.persistentClearFailed.Store(true)
+			}
+			c.persistentClearEpoch.Add(1)
+		}
 		if err != nil && c.logger != nil {
 			c.logger.Warn("clear DNS cache: ", err)
 		}
@@ -556,6 +575,10 @@ func (c *Client) storeCache(key dnsCacheKey, message *dns.Msg, timeToLive uint32
 		return
 	}
 	if c.dnsCache != nil {
+		if c.scopedPersistentDNS() {
+			c.persistentClearAccess.RLock()
+			defer c.persistentClearAccess.RUnlock()
+		}
 		packed, err := message.Pack()
 		if err == nil && c.persistentContextCurrent(key) {
 			expireAt := time.Now().Add(time.Second * time.Duration(timeToLive))

@@ -2,6 +2,7 @@ package dns
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -15,6 +16,7 @@ type nfScopedDiskStore struct {
 	read func()
 	reads, writes int
 	lastName string
+	clearErr error
 }
 
 func (s *nfScopedDiskStore) LoadDNSCache(name, _ string, _ uint16) ([]byte, time.Time, bool) {
@@ -36,7 +38,7 @@ func (s *nfScopedDiskStore) SaveDNSCacheAsync(name, qname string, qtype uint16, 
 	_ = s.SaveDNSCache(name, qname, qtype, raw, expiry)
 }
 
-func (s *nfScopedDiskStore) ClearDNSCache() error { return nil }
+func (s *nfScopedDiskStore) ClearDNSCache() error { return s.clearErr }
 
 func TestNFPersistentDNSNetworkKeyIsolation(t *testing.T) {
 	a := dnsCacheKey{transportTag: "remote", physicalGeneration: 1, physicalFingerprint: strings.Repeat("a", 64)}
@@ -101,4 +103,38 @@ func TestNFPersistentDNSContextGuardsDiskIO(t *testing.T) {
 	if got, _, _ := c.loadResponse(dnsCacheKey{Question: key.Question, transportTag: "remote"}); got == nil {
 		t.Fatal("legacy cache path changed")
 	}
+}
+
+func TestNFPersistentDNSClearFencesInFlightQueries(t *testing.T) {
+	fingerprint := strings.Repeat("a", 64)
+	c := NewClient(ClientOptions{Context: context.Background(), PersistentNetworkContext: func() (uint64, string) {
+		return 1, fingerprint
+	}})
+	message := new(dns.Msg)
+	message.SetQuestion("example.test.", dns.TypeA)
+	response := new(dns.Msg)
+	response.SetReply(message)
+	raw, err := response.Pack()
+	if err != nil { t.Fatal(err) }
+	disk := &nfScopedDiskStore{raw: raw}
+	c.dnsCache = disk
+	old := dnsCacheKey{Question: message.Question[0], transportTag: "remote", physicalGeneration: 1, physicalFingerprint: fingerprint}
+	c.ClearCache()
+	c.storeCache(old, response, 60)
+	if disk.writes != 0 { t.Fatal("pre-clear request repopulated disk") }
+	if got, _, _ := c.loadResponse(old); got != nil { t.Fatal("pre-clear key could read disk") }
+	fresh := old
+	fresh.persistentClearEpoch = c.persistentClearEpoch.Load()
+	if old.persistentName() != fresh.persistentName() { t.Fatal("process epoch changed persistent namespace") }
+	c.storeCache(fresh, response, 60)
+	if disk.writes != 1 { t.Fatal("post-clear request rejected") }
+	disk.read = func() { c.ClearCache() }
+	if got, _, _ := c.loadResponse(fresh); got != nil { t.Fatal("read spanning clear returned stale response") }
+	disk.read = nil
+	disk.clearErr = errors.New("clear failed")
+	c.ClearCache()
+	fresh.persistentClearEpoch = c.persistentClearEpoch.Load()
+	c.storeCache(fresh, response, 60)
+	if disk.writes != 1 { t.Fatal("failed clear allowed writes") }
+	if got, _, _ := c.loadResponse(fresh); got != nil { t.Fatal("failed clear allowed reads") }
 }
