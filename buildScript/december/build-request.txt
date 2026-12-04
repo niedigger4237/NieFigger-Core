@@ -1,4 +1,4 @@
-request=retry-december-arm64-cronet-sdk-bootstrap
+request=retry-december-arm64-cronet-upstream-linker-flags
 validated-source=769f0515038ca27e09c936a14badd58722347cab
 abi=arm64-v8a
 native_naive=1

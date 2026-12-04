@@ -23,6 +23,9 @@ case "${NATIVE_NAIVE:-0}" in
 esac
 VERSION="$(sed -n 's/^sing-box-tag=v//p' "$ROOT/source/PROVENANCE.txt")"
 test -n "$VERSION"
+# Use the same shared linker flags as the December upstream Makefile.
+# badlinkname requires -checklinkname=0 (including oomkiller JSON caches).
+LDFLAGS_SHARED="$(cat "$SB/release/LDFLAGS")"
 ABIS="${ROOTCORE_ABIS:-arm64-v8a armeabi-v7a x86_64}"
 for abi in $ABIS; do
   case "$abi" in arm64-v8a|armeabi-v7a|x86_64) ;; *) echo "Unsupported ABI: $abi" >&2; exit 1;; esac
@@ -62,7 +65,7 @@ cp "$STAGE/dex/classes.dex" "$DEX"
     binary="$STAGE/artifacts/niefigger-sing-box-android-$abi"
     CGO_ENABLED=1 GOOS=android GOARCH="$arch" GOARM="$arm" CC="$TOOLCHAIN/${cc}24-clang" \
       go build -mod=readonly -trimpath -buildvcs=false -tags "$ANDROID_TAGS" \
-      -ldflags "-s -w -buildid= -X github.com/sagernet/sing-box/constant.Version=$VERSION" \
+      -ldflags "-s -w -buildid= -X github.com/sagernet/sing-box/constant.Version=$VERSION $LDFLAGS_SHARED" \
       -o "$binary" ./cmd/sing-box
     test -s "$binary"
     "$TOOLCHAIN/llvm-readelf" -h "$binary" | grep -E "Machine:.*$machine"
@@ -74,6 +77,7 @@ cp "$STAGE/dex/classes.dex" "$DEX"
 )
 {
   printf 'source=%s\nversion=%s\nabis=%s\ntags=%s\ngo=%s\nndk=28.0.13004108\napi=24\n' "$(git -C "$ROOT" rev-parse HEAD)" "$VERSION" "$ABIS" "$ANDROID_TAGS" "$(go env GOVERSION)"
+  printf 'ldflags-shared=%s\n' "$LDFLAGS_SHARED"
   cat "$ROOT/source/PROVENANCE.txt"
   printf 'helper-sha256=%s\n' "$(sha256sum "$DEX" | cut -d' ' -f1)"
 } > "$STAGE/artifacts/build-info.txt"

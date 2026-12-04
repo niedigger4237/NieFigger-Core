@@ -34,5 +34,7 @@ test -s "$ROOT/source/support/SystemDnsHelper.java"
 grep -F '//go:embed helper.dex' common/androidcli/manageddns/client_android.go
 grep -F 'nf_root_android_dns' common/androidcli/manageddns/client_android.go
 grep -F 'with_naive_outbound' include/naive_outbound.go
+grep -Fx -- '-X runtime.godebugDefault=multipathtcp=0,tlssha1=1 -checklinkname=0' release/LDFLAGS
+grep -F '$LDFLAGS_SHARED"' "$ROOT/buildScript/december/build-root.sh"
 bash -n "$ROOT/buildScript/december/build-root.sh"
 echo "December source contract validated (no Android build)"

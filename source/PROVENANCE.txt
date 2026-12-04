@@ -46,3 +46,5 @@ review-stage=nf-december-first-android-build-experimental
 # Build contract CI 47280136195 passed; first ARM64 Cronet build requested via branch-local build-request.txt; result pending.
 
 # First Android build 47280941140 failed at SDK bootstrap (exit 127); add explicit SDK setup and request retry, core source unchanged.
+
+# Build 47281171549 passed SDK setup but failed link at oomkiller; consume upstream release/LDFLAGS for standalone, retry requested. Core source unchanged.
