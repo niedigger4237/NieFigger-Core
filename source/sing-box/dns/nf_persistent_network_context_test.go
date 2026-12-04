@@ -14,6 +14,7 @@ import (
 
 type nfScopedDiskStore struct {
 	raw []byte
+	expiry time.Time
 	read func()
 	reads, writes int
 	lastName string
@@ -26,7 +27,11 @@ func (s *nfScopedDiskStore) LoadDNSCache(name, _ string, _ uint16) ([]byte, time
 	if s.read != nil {
 		s.read()
 	}
-	return s.raw, time.Now().Add(time.Hour), true
+	expiry := s.expiry
+	if expiry.IsZero() {
+		expiry = time.Now().Add(time.Hour)
+	}
+	return s.raw, expiry, true
 }
 
 func (s *nfScopedDiskStore) SaveDNSCache(name, _ string, _ uint16, _ []byte, _ time.Time) error {
@@ -203,5 +208,69 @@ func TestNFPersistentDNSDirectRemoteAndECSIsolation(t *testing.T) {
 		name := key.persistentName()
 		if seen[name] { t.Fatal("different DNS route/option scopes shared a disk bucket") }
 		seen[name] = true
+	}
+}
+
+func TestNFPersistentDNSFreshDiskBeatsStaleRAM(t *testing.T) {
+	fingerprint := strings.Repeat("a", 64)
+	c := NewClient(ClientOptions{
+		Context: context.Background(), OptimisticTimeout: time.Hour,
+		PersistentNetworkContext: func() (uint64, string) { return 1, fingerprint },
+	})
+	request := new(dns.Msg)
+	request.SetQuestion("example.test.", dns.TypeA)
+	response := new(dns.Msg)
+	response.SetReply(request)
+	raw, err := response.Pack()
+	if err != nil { t.Fatal(err) }
+	disk := &nfScopedDiskStore{raw: raw, expiry: time.Now().Add(time.Hour)}
+	c.dnsCache = disk
+	key := dnsCacheKey{Question: request.Question[0], transportTag: "remote", physicalGeneration: 1, physicalFingerprint: fingerprint}
+	c.cache.AddWithLifetime(key, response.Copy(), -time.Minute)
+	if got, _, stale := c.loadMemoryResponse(key); got == nil || !stale {
+		t.Fatal("test fixture did not create stale memory")
+	}
+	if got, ttl, stale := c.loadResponse(key); got == nil || stale || ttl <= 0 || disk.reads != 1 {
+		t.Fatal("fresh disk answer masked by stale memory")
+	}
+	disk.expiry = time.Now().Add(-time.Minute)
+	if got, _, stale := c.loadResponse(key); got == nil || !stale {
+		t.Fatal("optimistic fallback lost")
+	}
+	c.cache.AddWithLifetime(key, response.Copy(), time.Minute)
+	reads := disk.reads
+	if got, _, stale := c.loadResponse(key); got == nil || stale || disk.reads != reads {
+		t.Fatal("fresh memory hit performed disk I/O")
+	}
+}
+
+func TestNFPersistentDNSClearFailureKeepsFreshMemory(t *testing.T) {
+	fingerprint := strings.Repeat("b", 64)
+	c := NewClient(ClientOptions{
+		Context: context.Background(),
+		PersistentNetworkContext: func() (uint64, string) { return 1, fingerprint },
+	})
+	request := new(dns.Msg)
+	request.SetQuestion("example.test.", dns.TypeA)
+	response := new(dns.Msg)
+	response.SetReply(request)
+	raw, err := response.Pack()
+	if err != nil { t.Fatal(err) }
+	disk := &nfScopedDiskStore{raw: raw, clearErr: errors.New("disk failure")}
+	c.dnsCache = disk
+	key := dnsCacheKey{Question: request.Question[0], transportTag: "remote", physicalGeneration: 1, physicalFingerprint: fingerprint}
+	c.storeCache(key, response, 60)
+	c.ClearCache()
+	c.storeCache(key, response, 60)
+	if got, _, _ := c.loadResponse(key); got != nil {
+		t.Fatal("pre-clear key survived")
+	}
+	key.persistentClearEpoch = c.persistentClearEpoch.Load()
+	if got, _, _ := c.loadResponse(key); got != nil || disk.reads != 0 {
+		t.Fatal("failed disk clear allowed old disk data")
+	}
+	c.storeCache(key, response, 60)
+	if got, _, _ := c.loadResponse(key); got == nil || disk.writes != 1 || disk.reads != 0 {
+		t.Fatal("post-clear scoped RAM fallback unavailable or disk reused")
 	}
 }

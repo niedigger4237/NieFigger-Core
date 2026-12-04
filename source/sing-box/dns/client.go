@@ -581,7 +581,7 @@ func (c *Client) storeCache(key dnsCacheKey, message *dns.Msg, timeToLive uint32
 			return
 		}
 	}
-	if c.dnsCache != nil {
+	if c.dnsCache != nil && !c.persistentClearFailed.Load() {
 		packed, err := message.Pack()
 		if err == nil && c.persistentContextCurrent(key) {
 			expireAt := time.Now().Add(time.Second * time.Duration(timeToLive))
@@ -664,24 +664,42 @@ func (c *Client) loadResponse(key dnsCacheKey) (*dns.Msg, int, bool) {
 	if !c.persistentContextCurrent(key) {
 		return nil, 0, false
 	}
-	// Prefer a fresh process-local answer over an older disk record when
-	// the optional store is full, unavailable, or has rejected a write.
-	if c.scopedPersistentDNS() {
-		if response, ttl, stale := c.loadMemoryResponse(key); response != nil {
-			if !c.persistentContextCurrent(key) {
-				return nil, 0, false
-			}
-			return response, ttl, stale
+	if !c.scopedPersistentDNS() {
+		if c.dnsCache != nil {
+			return c.loadPersistentResponse(key)
 		}
+		return c.loadMemoryResponse(key)
 	}
-	if c.dnsCache != nil {
-		response, ttl, stale := c.loadPersistentResponse(key)
+
+	// Fresh memory hits avoid disk I/O. Stale memory is a fallback only:
+	// a live disk answer is preferable even if the RAM entry was newer.
+	memory, memoryTTL, memoryStale := c.loadMemoryResponse(key)
+	if memory != nil && !memoryStale {
 		if !c.persistentContextCurrent(key) {
 			return nil, 0, false
 		}
-		return response, ttl, stale
+		return memory, memoryTTL, false
 	}
-	return c.loadMemoryResponse(key)
+	var disk *dns.Msg
+	var diskTTL int
+	var diskStale bool
+	if c.dnsCache != nil && !c.persistentClearFailed.Load() {
+		disk, diskTTL, diskStale = c.loadPersistentResponse(key)
+		// Clear failure permanently fences disk for this client, not RAM.
+		if c.persistentClearFailed.Load() {
+			disk = nil
+		}
+	}
+	if !c.persistentContextCurrent(key) {
+		return nil, 0, false
+	}
+	if disk != nil && !diskStale {
+		return disk, diskTTL, false
+	}
+	if memory != nil {
+		return memory, memoryTTL, memoryStale
+	}
+	return disk, diskTTL, diskStale
 }
 
 func (c *Client) loadMemoryResponse(key dnsCacheKey) (*dns.Msg, int, bool) {
