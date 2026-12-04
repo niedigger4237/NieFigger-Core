@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/sagernet/sing-box"
+	"github.com/sagernet/sing-box/adapter"
 	"github.com/sagernet/sing-box/common/androidcli/manageddns"
 	C "github.com/sagernet/sing-box/constant"
 	"github.com/sagernet/sing-box/log"
@@ -139,6 +140,12 @@ func create(options option.Options) (*box.Box, context.CancelFunc, error) {
 		options.Log.DisableColor = true
 	}
 	ctx, cancel := context.WithCancel(service.ExtendContext(globalCtx))
+	if rootPersistentDNSRequested(options) {
+		ctx = service.ContextWith[adapter.PersistentDNSNetworkContext](ctx, func() (uint64, string) {
+			current := manageddns.CurrentPhysicalContext()
+			return current.Generation, current.Fingerprint
+		})
+	}
 	instance, err := box.New(box.Options{
 		Context:                    ctx,
 		Options:                    options,
@@ -195,8 +202,15 @@ func run() error {
 				if server.Type == "nf-android-system" { managed = true; break }
 			}
 		}
-		stopDNS, dnsErr := manageddns.Start(".", managed)
-		if dnsErr != nil { return dnsErr }
+		observe := rootPersistentDNSRequested(options)
+		stopDNS, dnsErr := manageddns.StartWithContext(".", managed, observe)
+		if dnsErr != nil {
+			if managed {
+				return dnsErr
+			}
+			log.Warn("ROOT persistent DNS observer unavailable; disk cache bypassed")
+			stopDNS = func() {}
+		}
 		instance, cancel, createErr := create(options)
 		if createErr != nil {
 			stopDNS()

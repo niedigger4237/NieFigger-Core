@@ -60,6 +60,7 @@ func (o DNSOptions) DescribeSchema(builder schema.Builder) (*schema.Node, error)
 }
 
 type DNSClientOptions struct {
+	NFRootPersistentDNS bool `json:"nf_root_persistent_dns,omitempty"`
 	Strategy         DomainStrategy        `json:"strategy,omitempty"`
 	Timeout          badoption.Duration    `json:"timeout,omitempty"`
 	DisableCache     bool                  `json:"disable_cache,omitempty"`

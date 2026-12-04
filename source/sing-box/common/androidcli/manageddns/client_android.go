@@ -37,24 +37,30 @@ func ExitCode() int {
 }
 
 // decodeSnapshot already normalized and validated every endpoint.
-func update(snapshot dnsSnapshot, bootID string) {
+func update(snapshot dnsSnapshot, bootID string, managed bool) {
 	physicalContext.clear()
 	servers := snapshot.Servers
 	endpoints := make([]netip.AddrPort, 0, len(servers))
 	for _, server := range servers {
 		endpoints = append(endpoints, netip.MustParseAddrPort(server))
 	}
-	systemconfig.SetManagedServers(endpoints)
+	if managed {
+		systemconfig.SetManagedServers(endpoints)
+	}
 	physicalContext.publish(snapshot, bootID)
 }
 
 // Start is called only for a running CLI service, never JNI or CLI tool commands.
 func Start(home string, enabled bool) (func(), error) {
-	if !enabled { return func() {}, nil }
+	return StartWithContext(home, enabled, false)
+}
+
+func StartWithContext(home string, managed, observe bool) (func(), error) {
+	if !managed && !observe { return func() {}, nil }
 	if os.Geteuid() != 0 { return nil, fmt.Errorf("managed system DNS requires root") }
 	channelFailed.Store(false)
 	physicalContext.clear()
-	systemconfig.SetManagedServers(nil)
+	if managed { systemconfig.SetManagedServers(nil) }
 	bootIDBytes, _ := os.ReadFile("/proc/sys/kernel/random/boot_id")
 	bootID := string(bootIDBytes)
 	path, err := ensureHelper(home, helperDex)
@@ -107,7 +113,7 @@ func Start(home string, enabled bool) (func(), error) {
 	stop := func() {
 		once.Do(func() {
 			closeRead := func() { _ = connection.Close() }
-			clear := func() { physicalContext.clear(); systemconfig.SetManagedServers(nil) }
+			clear := func() { physicalContext.clear(); if managed { systemconfig.SetManagedServers(nil) } }
 			if pump == nil {
 				closeRead()
 				clear()
@@ -145,14 +151,19 @@ func Start(home string, enabled bool) (func(), error) {
 		stop()
 		return nil, fmt.Errorf("system DNS initial snapshot: %w", err)
 	}
-	update(snapshot, bootID)
+	update(snapshot, bootID, managed)
 	_, _ = fmt.Fprintf(os.Stderr, "System DNS: initial snapshot accepted (%d endpoints)\n", len(snapshot.Servers))
 	_ = connection.SetReadDeadline(time.Time{})
 	pump = startSnapshotPump(snapshot, read, func(next dnsSnapshot) {
-		update(next, bootID)
+		update(next, bootID, managed)
 		_, _ = fmt.Fprintf(os.Stderr, "System DNS: snapshot updated (%d endpoints, generation %d)\n", len(next.Servers), next.Generation)
 	}, func(err error) {
 		physicalContext.clear()
+		if !managed {
+			_ = connection.Close()
+			_, _ = fmt.Fprintln(os.Stderr, "ROOT persistent DNS observer lost; disk cache bypassed")
+			return
+		}
 		systemconfig.SetManagedServers(nil)
 		_, _ = fmt.Fprintf(os.Stderr, "system DNS channel failed: %v\n", err)
 		// Shut down like an external SIGTERM so inbounds remove their

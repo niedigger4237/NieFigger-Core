@@ -84,7 +84,16 @@ func NewRouter(ctx context.Context, logFactory log.Factory, options option.DNSOp
 			optimisticTimeout = 3 * 24 * time.Hour
 		}
 	}
+	var persistentContext adapter.PersistentDNSNetworkContext
+	if options.NFRootPersistentDNS {
+		persistentContext = service.FromContext[adapter.PersistentDNSNetworkContext](ctx)
+		if persistentContext == nil {
+			// Unsupported callers must not use unscoped disk entries.
+			persistentContext = func() (uint64, string) { return 0, "" }
+		}
+	}
 	router.client = NewClient(ClientOptions{
+		PersistentNetworkContext: persistentContext,
 		Context:           ctx,
 		Timeout:           time.Duration(options.DNSClientOptions.Timeout),
 		DisableCache:      options.DNSClientOptions.DisableCache,

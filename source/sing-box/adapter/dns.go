@@ -51,6 +51,9 @@ type RDRCStore interface {
 	SaveRDRCAsync(transportName string, qName string, qType uint16, logger logger.Logger)
 }
 
+// PersistentDNSNetworkContext is installed only by the opted-in ROOT CLI.
+type PersistentDNSNetworkContext func() (generation uint64, fingerprint string)
+
 type DNSCacheStore interface {
 	LoadDNSCache(transportName string, qName string, qType uint16) (rawMessage []byte, expireAt time.Time, loaded bool)
 	SaveDNSCache(transportName string, qName string, qType uint16, rawMessage []byte, expireAt time.Time) error
