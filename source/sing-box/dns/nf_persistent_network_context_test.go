@@ -9,6 +9,9 @@ import (
 	"time"
 
 	"github.com/miekg/dns"
+	"github.com/sagernet/sing-box/adapter"
+	C "github.com/sagernet/sing-box/constant"
+	"github.com/sagernet/sing-box/log"
 	"github.com/sagernet/sing/common/logger"
 )
 
@@ -317,4 +320,83 @@ func TestNFPersistentDNSOptimisticRefreshBudget(t *testing.T) {
 		legacy.releasePersistentRefresh()
 	}
 	if legacy.persistentRefreshCount.Load() != 0 { t.Fatal("ordinary refresh accounting changed") }
+}
+
+type nfStaticCacheTransport struct {
+	fakeDNSTransport
+}
+
+func (t *nfStaticCacheTransport) Type() string { return C.DNSTypeUDP }
+
+func TestNFPersistentDNSCDBypassesCache(t *testing.T) {
+	c := NewClient(ClientOptions{Context: context.Background(), Logger: log.NewNOPFactory().Logger(),
+		PersistentNetworkContext: func() (uint64, string) { return 1, strings.Repeat("a", 64) }})
+	transport := &nfStaticCacheTransport{fakeDNSTransport: fakeDNSTransport{tag: "remote", address: netip.MustParseAddr("192.0.2.1")}}
+	request := new(dns.Msg).SetQuestion("cd.test.", dns.TypeA)
+	query := func(cd bool) {
+		message := request.Copy()
+		message.CheckingDisabled = cd
+		if _, err := c.Exchange(context.Background(), transport, message, adapter.DNSQueryOptions{}, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	query(false)
+	query(false)
+	query(true)
+	query(true)
+	query(false)
+	if transport.queryCount.Load() != 3 {
+		t.Fatal("CD query used or replaced a normal RAM entry")
+	}
+	request.CheckingDisabled = true
+	if (&Client{}).persistentRequestCacheAllowed(request) == false {
+		t.Fatal("ordinary cache admission changed")
+	}
+}
+
+func TestNFPersistentDNSResponseOptionIsolation(t *testing.T) {
+	c := NewClient(ClientOptions{Context: context.Background(), PersistentNetworkContext: func() (uint64, string) {
+		return 1, strings.Repeat("a", 64)
+	}})
+	transport := &nfStaticCacheTransport{fakeDNSTransport: fakeDNSTransport{tag: "remote"}}
+	message := new(dns.Msg).SetQuestion("options.test.", dns.TypeHTTPS)
+	zero, sixty, other := uint32(0), uint32(60), uint32(120)
+	options := []adapter.DNSQueryOptions{
+		{}, {RewriteTTL: &zero}, {RewriteTTL: &sixty}, {RewriteTTL: &other},
+		{Strategy: C.DomainStrategyIPv4Only}, {Strategy: C.DomainStrategyIPv6Only},
+		{Strategy: C.DomainStrategyIPv4Only, RewriteTTL: &sixty},
+	}
+	keys := make(map[dnsCacheKey]bool)
+	names := make(map[string]bool)
+	for _, opt := range options {
+		key := c.newCacheKey(transport, message.Question[0], message, opt)
+		if keys[key] || names[key.persistentName()] {
+			t.Fatal("different response options share RAM or disk cache")
+		}
+		keys[key], names[key.persistentName()] = true, true
+	}
+	legacy := &Client{}
+	first := legacy.newCacheKey(transport, message.Question[0], message, options[0])
+	for _, opt := range options[1:] {
+		if legacy.newCacheKey(transport, message.Question[0], message, opt) != first {
+			t.Fatal("ordinary cache key changed")
+		}
+	}
+}
+
+func TestNFPersistentDNSRewriteTTLExchange(t *testing.T) {
+	c := NewClient(ClientOptions{Context: context.Background(), Logger: log.NewNOPFactory().Logger(),
+		PersistentNetworkContext: func() (uint64, string) { return 1, strings.Repeat("a", 64) }})
+	transport := &nfStaticCacheTransport{fakeDNSTransport: fakeDNSTransport{tag: "remote", address: netip.MustParseAddr("192.0.2.1")}}
+	message := new(dns.Msg).SetQuestion("ttl.test.", dns.TypeA)
+	for _, ttl := range []uint32{60, 120, 60} {
+		response, err := c.Exchange(context.Background(), transport, message.Copy(), adapter.DNSQueryOptions{RewriteTTL: &ttl}, nil)
+		if err != nil { t.Fatal(err) }
+		if len(response.Answer) != 1 || response.Answer[0].Header().Ttl > ttl || response.Answer[0].Header().Ttl < ttl-1 {
+			t.Fatalf("unexpected TTL for rewrite %d: %v", ttl, response)
+		}
+	}
+	if transport.queryCount.Load() != 2 {
+		t.Fatal("TTL variants did not cache independently")
+	}
 }

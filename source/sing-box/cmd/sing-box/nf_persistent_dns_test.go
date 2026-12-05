@@ -87,3 +87,35 @@ func TestNFRootPersistentDNSConfigScope(t *testing.T) {
 		t.Fatal("missing effective config admitted")
 	}
 }
+
+func TestNFRootPersistentDNSConfigScopeFlowToken(t *testing.T) {
+	a, b := strings.Repeat("a", 32), strings.Repeat("b", 32)
+	base := `{"inbounds":[{"type":"socks","tag":"socks-in","listen":"127.0.0.1","listen_port":10808,"users":[{"username":"__asterisk_flow_v1","password":"TOKEN"}]}],"dns":{"nf_root_persistent_dns":true},"outbounds":[{"type":"vless","uuid":"other"}]}`
+	withToken := func(raw, token string) []byte { return []byte(strings.ReplaceAll(raw, "TOKEN", token)) }
+	options := option.Options{DNS: &option.DNSOptions{}, Experimental: &option.ExperimentalOptions{
+		CacheFile: &option.CacheFileOptions{Enabled: true, StoreDNS: true},
+	}}
+	options.DNS.NFRootPersistentDNS = true
+	scope := func(raw []byte) string { options.RawMessage = raw; return rootPersistentDNSConfigScope(options) }
+	first, second := scope(withToken(base, a)), scope(withToken(base, b))
+	if len(first) != 64 || first != second {
+		t.Fatal("managed flow token invalidated DNS scope")
+	}
+	for _, changed := range []string{
+		strings.Replace(base, "10808", "10809", 1),
+		strings.Replace(base, "other", "different", 1),
+		strings.Replace(base, "127.0.0.1", "0.0.0.0", 1),
+		strings.Replace(base, "__asterisk_flow_v1", "ordinary", 1),
+	} {
+		if scope(withToken(changed, a)) == first { t.Fatal("non-token configuration change lost") }
+	}
+	for _, ambiguous := range []string{
+		strings.Replace(base, "other", "TOKEN", 1),
+		strings.Replace(base, "__asterisk_flow_v1", "ordinary", 1),
+		strings.Replace(base, "127.0.0.1", "0.0.0.0", 1),
+	} {
+		if scope(withToken(ambiguous, a)) == scope(withToken(ambiguous, b)) {
+			t.Fatal("ambiguous or non-managed credential excluded")
+		}
+	}
+}

@@ -73,3 +73,9 @@ func (c *Client) releasePersistentRefresh() {
 		c.persistentRefreshCount.Add(-1)
 	}
 }
+
+// CD requests explicitly change DNSSEC checking semantics. Do not share
+// either RAM or disk records with normal queries in scoped ROOT mode.
+func (c *Client) persistentRequestCacheAllowed(message *dns.Msg) bool {
+	return !c.scopedPersistentDNS() || !message.CheckingDisabled
+}

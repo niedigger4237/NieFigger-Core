@@ -1,8 +1,10 @@
 package main
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 
 	"github.com/sagernet/sing-box/common/nfdnsscope"
 	C "github.com/sagernet/sing-box/constant"
@@ -46,7 +48,7 @@ func rootPersistentDNSConfigScope(options option.Options) string {
 	}
 	digest := sha256.New()
 	digest.Write([]byte("nf-root-dns-config-v1\x00"))
-	digest.Write(options.RawMessage)
+	digest.Write(rootPersistentDNSConfigBytes(options.RawMessage))
 	return hex.EncodeToString(digest.Sum(nil))
 }
 
@@ -78,4 +80,53 @@ func rootPersistentDNSRuleScope(options option.Options, configScope string) *nfd
 		}
 	}
 	return nfdnsscope.NewRuleScope(configScope, tags)
+}
+
+// The managed loopback SOCKS helper uses a fresh random authentication token
+// on each app startup. Only that exact credential is irrelevant to DNS scope.
+// Preserve every other byte, including all outbound credentials and routing.
+// Ambiguous or unexpected representations retain the full original digest.
+func rootPersistentDNSConfigBytes(raw []byte) []byte {
+	var config struct {
+		Inbounds []struct {
+			Type string `json:"type"`
+			Tag string `json:"tag"`
+			Listen string `json:"listen"`
+			ListenPort int `json:"listen_port"`
+			Users []struct {
+				Username string `json:"username"`
+				Password string `json:"password"`
+			} `json:"users"`
+		} `json:"inbounds"`
+	}
+	if json.Unmarshal(raw, &config) != nil {
+		return raw
+	}
+	var token string
+	var matches int
+	for _, inbound := range config.Inbounds {
+		if inbound.Tag != "socks-in" {
+			continue
+		}
+		matches++
+		if inbound.Type != "socks" || inbound.Listen != "127.0.0.1" ||
+			inbound.ListenPort <= 0 || inbound.ListenPort > 65535 ||
+			len(inbound.Users) != 1 || inbound.Users[0].Username != "__asterisk_flow_v1" {
+			return raw
+		}
+		token = inbound.Users[0].Password
+	}
+	if matches != 1 || len(token) != 32 {
+		return raw
+	}
+	for _, ch := range token {
+		if !(ch >= '0' && ch <= '9' || ch >= 'a' && ch <= 'f') {
+			return raw
+		}
+	}
+	quoted := []byte("\"" + token + "\"")
+	if bytes.Count(raw, quoted) != 1 {
+		return raw
+	}
+	return bytes.Replace(raw, quoted, []byte("\"nf-root-flow-token-v1\""), 1)
 }

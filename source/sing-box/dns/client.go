@@ -107,6 +107,9 @@ type dnsCacheKey struct {
 	physicalGeneration uint64
 	physicalFingerprint string
 	persistentClearEpoch uint64
+	persistentRewriteTTLSet bool
+	persistentRewriteTTL uint32
+	persistentHTTPSStrategy C.DomainStrategy
 }
 
 type dnsExchangeKey struct {
@@ -123,6 +126,12 @@ func (k dnsCacheKey) persistentName() string {
 		name += "\x01" + strconv.FormatUint(k.environment, 36)
 	}
 	if k.physicalFingerprint != "" {
+		if k.persistentRewriteTTLSet {
+			name += "\x03ttl:" + strconv.FormatUint(uint64(k.persistentRewriteTTL), 10)
+		}
+		if k.persistentHTTPSStrategy != C.DomainStrategyAsIS {
+			name += "\x04https:" + strconv.FormatUint(uint64(k.persistentHTTPSStrategy), 10)
+		}
 		// Generation is process-local and must never be part of the disk key.
 		name += "\x02nf-root-v1:" + k.physicalFingerprint
 	}
@@ -147,6 +156,13 @@ func (c *Client) newCacheKey(transport adapter.DNSTransport, question dns.Questi
 		environment:  c.environmentHash(transport),
 	}
 	if c.scopedPersistentDNS() {
+		if options.RewriteTTL != nil {
+			key.persistentRewriteTTLSet = true
+			key.persistentRewriteTTL = *options.RewriteTTL
+		}
+		if question.Qtype == dns.TypeHTTPS && (options.Strategy == C.DomainStrategyIPv4Only || options.Strategy == C.DomainStrategyIPv6Only) {
+			key.persistentHTTPSStrategy = options.Strategy
+		}
 		c.persistentClearAccess.RLock()
 		key.persistentClearEpoch = c.persistentClearEpoch.Load()
 		key.physicalGeneration, key.physicalFingerprint = c.persistentNetworkContext()
@@ -319,7 +335,7 @@ func (c *Client) beginExchange(ctx context.Context, transport adapter.DNSTranspo
 	if managedCache {
 		options.DisableOptimisticCache = true
 	}
-	disableCache := !isSimpleRequest || c.disableCache || options.DisableCache || !c.persistentTransportCacheAllowed(transport.Type()) || !c.persistentQuestionCacheAllowed(question.Qclass)
+	disableCache := !isSimpleRequest || c.disableCache || options.DisableCache || !c.persistentTransportCacheAllowed(transport.Type()) || !c.persistentQuestionCacheAllowed(question.Qclass) || !c.persistentRequestCacheAllowed(message)
 	if managedCache {
 		// Managed DNS cache is valid only within a ready network generation.
 		// RDRC is not environment-scoped; persistent and non-expiring caches
