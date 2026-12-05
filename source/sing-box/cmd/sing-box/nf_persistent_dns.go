@@ -95,7 +95,7 @@ func rootPersistentDNSConfigBytes(raw []byte) []byte {
 			ListenPort int `json:"listen_port"`
 			Users []struct {
 				Username string `json:"username"`
-				Password string `json:"password"`
+				Password json.RawMessage `json:"password"`
 			} `json:"users"`
 		} `json:"inbounds"`
 	}
@@ -103,6 +103,7 @@ func rootPersistentDNSConfigBytes(raw []byte) []byte {
 		return raw
 	}
 	var token string
+	var tokenRaw json.RawMessage
 	var matches int
 	for _, inbound := range config.Inbounds {
 		if inbound.Tag != "socks-in" {
@@ -114,7 +115,10 @@ func rootPersistentDNSConfigBytes(raw []byte) []byte {
 			len(inbound.Users) != 1 || inbound.Users[0].Username != "__asterisk_flow_v1" {
 			return raw
 		}
-		token = inbound.Users[0].Password
+		tokenRaw = inbound.Users[0].Password
+		if json.Unmarshal(tokenRaw, &token) != nil {
+			return raw
+		}
 	}
 	if matches != 1 || len(token) != 32 {
 		return raw
@@ -125,7 +129,7 @@ func rootPersistentDNSConfigBytes(raw []byte) []byte {
 		}
 	}
 	quoted := []byte("\"" + token + "\"")
-	if bytes.Count(raw, quoted) != 1 {
+	if !bytes.Equal(tokenRaw, quoted) || bytes.Count(raw, quoted) != 1 {
 		return raw
 	}
 	return bytes.Replace(raw, quoted, []byte("\"nf-root-flow-token-v1\""), 1)

@@ -348,6 +348,13 @@ func TestNFPersistentDNSCDBypassesCache(t *testing.T) {
 	if transport.queryCount.Load() != 3 {
 		t.Fatal("CD query used or replaced a normal RAM entry")
 	}
+	disk := &nfScopedDiskStore{}
+	c.dnsCache = disk
+	query(true)
+	query(true)
+	if disk.reads != 0 || disk.writes != 0 || transport.queryCount.Load() != 5 {
+		t.Fatal("CD query reached persistent storage")
+	}
 	request.CheckingDisabled = true
 	if (&Client{}).persistentRequestCacheAllowed(request) == false {
 		t.Fatal("ordinary cache admission changed")

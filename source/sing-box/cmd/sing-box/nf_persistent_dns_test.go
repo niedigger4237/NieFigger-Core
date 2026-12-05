@@ -109,6 +109,12 @@ func TestNFRootPersistentDNSConfigScopeFlowToken(t *testing.T) {
 	} {
 		if scope(withToken(changed, a)) == first { t.Fatal("non-token configuration change lost") }
 	}
+	// An escaped password must not cause a matching literal elsewhere to be removed.
+	escaped := strings.Replace(string(withToken(base, a)), `"password":"`+a+`"`, `"password":"\u0061`+a[1:]+`"`, 1)
+	escaped = strings.Replace(escaped, `"other"`, `"`+a+`"`, 1)
+	if string(rootPersistentDNSConfigBytes([]byte(escaped))) != escaped {
+		t.Fatal("escaped token caused an unrelated field to be normalized")
+	}
 	for _, ambiguous := range []string{
 		strings.Replace(base, "other", "TOKEN", 1),
 		strings.Replace(base, "__asterisk_flow_v1", "ordinary", 1),
