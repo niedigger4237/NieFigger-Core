@@ -1,7 +1,7 @@
-name: NF-Core December regression tests
+name: NF Core regression tests
 on:
   push:
-    branches: [experiment/nf-core-december]
+    branches: [main, experiment/nf-core-december]
     paths:
       - .github/workflows/nf-core-december.yml
       - source/**
@@ -11,11 +11,11 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: nf-core-december-regression
+  group: nf-core-regression-${{ github.ref }}
   cancel-in-progress: false
 jobs:
   review:
-    if: github.ref == 'refs/heads/experiment/nf-core-december'
+    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/experiment/nf-core-december'
     runs-on: ubuntu-latest
     env:
       GOTOOLCHAIN: local
@@ -27,6 +27,19 @@ jobs:
         with:
           go-version: '1.26.4'
           cache: false
+      - name: Verify retired patch-based build is absent
+        run: |
+          test ! -e buildScript/lib/core
+          test ! -e buildScript/init
+          test ! -e libcore
+          test ! -e .github/workflows/patched-core.yml
+          test ! -e .github/workflows/nf-core-import.yml
+          test ! -e .github/workflows/nf-core-upgrade.yml
+          test ! -e migration/upgrade-1.14.6.sh
+          test ! -e source/support/test_root_core_host.sh
+          test ! -e source/support/verify_utls.sh
+          test -s source/support/SystemDnsHelper.java
+          test -s source/support/testdata/firefox_wire_test.go
       - name: December checked-in source build contract
         run: bash buildScript/december/check-source.sh
       - name: Targeted NF-Core 0001 regression with race detector

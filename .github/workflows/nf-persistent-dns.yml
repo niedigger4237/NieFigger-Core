@@ -1,7 +1,7 @@
 name: NF Core persistent DNS regression
 on:
   push:
-    branches: [experiment/nf-core-persistent-dns, experiment/nf-core-december]
+    branches: [main, experiment/nf-core-persistent-dns, experiment/nf-core-december]
     paths:
       - 'source/**'
       - 'buildScript/december/**'
@@ -14,7 +14,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   dns:
-    if: github.ref == 'refs/heads/experiment/nf-core-persistent-dns' || github.ref == 'refs/heads/experiment/nf-core-december'
+    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/experiment/nf-core-persistent-dns' || github.ref == 'refs/heads/experiment/nf-core-december'
     runs-on: ubuntu-latest
     env:
       GOTOOLCHAIN: local

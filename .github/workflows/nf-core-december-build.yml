@@ -1,9 +1,5 @@
-name: NF-Core December Android build
+name: NF Core Android build
 on:
-  push:
-    branches: [experiment/nf-core-december]
-    paths:
-      - buildScript/december/build-request.txt
   workflow_dispatch:
     inputs:
       fast:
@@ -17,11 +13,11 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: nf-core-december-android-build
+  group: nf-core-android-build-${{ github.ref }}
   cancel-in-progress: false
 jobs:
   root:
-    if: github.ref == 'refs/heads/experiment/nf-core-december'
+    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/experiment/nf-core-december'
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
@@ -55,8 +51,8 @@ jobs:
           test -x "$SDK/build-tools/36.0.0/d8"
       - name: Build standalone NF-Core from snapshot
         env:
-          ROOTCORE_ABIS: ${{ (github.event_name == 'push' || inputs.fast) && 'arm64-v8a' || 'arm64-v8a armeabi-v7a x86_64' }}
-          NATIVE_NAIVE: ${{ (github.event_name == 'push' || inputs.native_naive) && '1' || '0' }}
+          ROOTCORE_ABIS: ${{ inputs.fast && 'arm64-v8a' || 'arm64-v8a armeabi-v7a x86_64' }}
+          NATIVE_NAIVE: ${{ inputs.native_naive && '1' || '0' }}
         run: |
           set -euo pipefail
           # Hosted runners may already export a different NDK revision.
