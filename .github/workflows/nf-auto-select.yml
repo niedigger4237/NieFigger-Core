@@ -31,4 +31,4 @@ jobs:
         run: bash buildScript/december/check-source.sh
       - name: Auto Select policy and observation regression
         working-directory: source/sing-box
-        run: go test -race -count=3 -v ./protocol/group/autoselect
+        run: go test -race -count=3 -v ./protocol/group/...

@@ -54,14 +54,14 @@ type observationPlan struct {
 	validity        time.Duration
 }
 
-// Only explicit TCP proxy members supported by the staged Xray importer can
-// carry probes. In particular a selector may conceal a direct route.
-func probeCapable(out adapter.Outbound) bool {
+// IsProxy accepts only explicit proxy protocols supported by the staged
+// importer. Groups and unknown wrappers can conceal a direct route.
+func IsProxy(out adapter.Outbound) bool {
 	// A typed nil pointer in an interface is not equal to nil.
 	if out == nil || (reflect.ValueOf(out).Kind() == reflect.Pointer && reflect.ValueOf(out).IsNil()) {
 		return false
 	}
-	if strings.TrimSpace(out.Tag()) == "" || !slices.Contains(out.Network(), N.NetworkTCP) {
+	if strings.TrimSpace(out.Tag()) == "" {
 		return false
 	}
 	switch out.Type() {
@@ -70,6 +70,16 @@ func probeCapable(out adapter.Outbound) bool {
 		return true
 	}
 	return false
+}
+
+func probeCapable(out adapter.Outbound) bool {
+	return IsProxy(out) && slices.Contains(out.Network(), N.NetworkTCP)
+}
+
+// ValidateObserver checks a fully resolved plan without starting any probes.
+func ValidateObserver(c ObserverConfig, members []Member) error {
+	_, err := preparePlan(c, members)
+	return err
 }
 
 func preparePlan(c ObserverConfig, members []Member) (*observationPlan, error) {
