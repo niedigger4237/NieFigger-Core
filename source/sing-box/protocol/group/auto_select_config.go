@@ -104,10 +104,11 @@ func newAutoSelectPlan(tag string, opts option.AutoSelectOutboundOptions) (*auto
 // Bind once at StartStateStart. Keep the resolved proxies, never a lookup
 // through Default(), fallback or a mutable nested selector.
 type autoSelectMembers struct {
-	members  []autoselect.Member
-	byTag    map[string]adapter.Outbound
-	tcp, udp []string
-	observer autoselect.ObserverConfig
+	members      []autoselect.Member
+	byTag        map[string]adapter.Outbound
+	dependencies map[string]adapter.Outbound
+	tcp, udp     []string
+	observer     autoselect.ObserverConfig
 }
 
 func (p *autoSelectPlan) bind(manager adapter.OutboundManager, self string) (*autoSelectMembers, error) {
@@ -146,7 +147,7 @@ func (p *autoSelectPlan) bind(manager adapter.OutboundManager, self string) (*au
 			return nil, err
 		}
 	}
-	b := &autoSelectMembers{byTag: make(map[string]adapter.Outbound), observer: p.observer}
+	b := &autoSelectMembers{dependencies: checked, byTag: make(map[string]adapter.Outbound), observer: p.observer}
 	for _, m := range p.members {
 		out := checked[m.Outbound]
 		tcp := slices.Contains(out.Network(), N.NetworkTCP)

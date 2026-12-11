@@ -1,7 +1,9 @@
 package route
 
 import (
+	"context"
 	"errors"
+	"slices"
 	"testing"
 
 	"github.com/sagernet/sing-box/adapter"
@@ -75,5 +77,45 @@ func TestAutoSelectResolveNestedOnce(t *testing.T) {
 	auto.(*group.AutoSelect).Close()
 	if _, err := resolveOutbound(ctx, selector, "tcp", false); !errors.Is(err, group.ErrNoEligibleMember) {
 		t.Fatalf("failed group leaked: %v", err)
+	}
+}
+
+type resetOrderGroup struct {
+	adapter.PerConnectionGroup
+	order *[]string
+}
+
+func (g resetOrderGroup) InterfaceUpdated(context.Context) { *g.order = append(*g.order, "auto") }
+
+type resetOrderMember struct {
+	adapter.Outbound
+	order *[]string
+}
+
+func (m resetOrderMember) InterfaceUpdated(context.Context) { *m.order = append(*m.order, "member") }
+
+type resetOrderOutbounds struct {
+	adapter.OutboundManager
+	order *[]string
+}
+
+func (m resetOrderOutbounds) Outbounds() []adapter.Outbound {
+	return []adapter.Outbound{resetOrderGroup{order: m.order}, resetOrderMember{order: m.order}}
+}
+
+type resetOrderRouter struct {
+	adapter.Router
+	order *[]string
+}
+
+func (r resetOrderRouter) ResetNetwork() { *r.order = append(*r.order, "router") }
+
+func TestAutoSelectNetworkResetOrder(t *testing.T) {
+	var order []string
+	manager := &NetworkManager{endpoint: niefiggerEndpointManager{}, inbound: niefiggerInboundManager{},
+		outbound: resetOrderOutbounds{order: &order}, router: resetOrderRouter{order: &order}}
+	manager.ResetNetwork(t.Context())
+	if !slices.Equal(order, []string{"member", "router", "auto"}) {
+		t.Fatal(order)
 	}
 }

@@ -132,6 +132,14 @@ func (s *AutoSelect) Network() []string {
 	return networks
 }
 
+// PinsOutbound includes indirect detours and the optional control proxy.
+// Changing any of them requires rebuilding the group and its history.
+func (s *AutoSelect) PinsOutbound(tag string) bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return !s.closed && s.bound != nil && s.bound.dependencies[tag] != nil
+}
+
 func (s *AutoSelect) All() []string {
 	return slices.Clone(s.plan.dependencies[:len(s.plan.members)])
 }

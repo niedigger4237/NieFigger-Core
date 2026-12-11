@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net"
 	"slices"
+	"strings"
 	"testing"
 
 	box "github.com/sagernet/sing-box"
@@ -105,5 +106,29 @@ func TestAutoSelectBoxSelector(t *testing.T) {
 	_, err = auto.DialContext(t.Context(), "tcp", M.Socksaddr{})
 	if !errors.Is(err, group.ErrNoEligibleMember) && !errors.Is(err, net.ErrClosed) {
 		t.Fatalf("group survived box shutdown: %v", err)
+	}
+}
+
+func TestAutoSelectLiveDependencyProtection(t *testing.T) {
+	const config = `{"log":{"disabled":true},"outbounds":[
+	{"type":"auto_select","tag":"auto","strategy":"random","members":[{"tag":"original","outbound":"proxy-hop"}]},
+	{"type":"socks","tag":"proxy-hop","server":"127.0.0.1","server_port":1081,"detour":"transport"},
+	{"type":"socks","tag":"transport","server":"127.0.0.1","server_port":1082},
+	{"type":"direct","tag":"unrelated"}]}`
+	ctx := Context(t.Context())
+	b, err := testAutoBox(t, ctx, config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tag := range []string{"transport", "proxy-hop", "unrelated"} {
+		err := b.Outbound().Create(ctx, b.Router(), b.LogFactory().Logger(), tag, C.TypeDirect, &option.DirectOutboundOptions{})
+		out, ok := b.Outbound().Outbound(tag)
+		if tag == "unrelated" {
+			if err != nil {
+				t.Fatal(err)
+			}
+		} else if err == nil || !ok || out.Type() != C.TypeSOCKS || !strings.Contains(err.Error(), "bound to group") {
+			t.Fatalf("unsafe replacement of %q: %v", tag, err)
+		}
 	}
 }

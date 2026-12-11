@@ -472,14 +472,24 @@ func (r *NetworkManager) ResetNetwork(ctx context.Context) {
 		}
 	}
 
+	var observers []adapter.InterfaceUpdateListener
 	for _, outbound := range r.outbound.Outbounds() {
 		listener, isListener := outbound.(adapter.InterfaceUpdateListener)
 		if isListener {
+			if _, dynamic := outbound.(adapter.PerConnectionGroup); dynamic {
+				observers = append(observers, listener)
+				continue
+			}
 			listener.InterfaceUpdated(ctx)
 		}
 	}
 
 	r.router.ResetNetwork()
+	// Start new checks only after all transports and DNS have reset,
+	// regardless of the declaration order in the configuration.
+	for _, observer := range observers {
+		observer.InterfaceUpdated(ctx)
+	}
 }
 
 func (r *NetworkManager) FlushSystemDNSCache() {

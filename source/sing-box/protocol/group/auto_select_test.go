@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -306,6 +307,116 @@ func TestAutoSelectBurstNetworkWakeAndStop(t *testing.T) {
 		synctest.Wait()
 		if active.Load() != 0 {
 			t.Fatal("observer restarted after close")
+		}
+	})
+}
+
+func TestAutoSelectExpiredAndRebound(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		opts := observedOptions(leastLoad)
+		opts.Members = opts.Members[:1]
+		opts.Observer = &option.AutoSelectObserverOptions{
+			Type: "burstObservatory", Sampling: 1, Interval: badoption.Duration(10 * time.Second),
+			Destination: "http://probe.invalid", Connectivity: "http://control.invalid", ConnectivityOutbound: "b",
+		}
+		m := autoManager()
+		var initial atomic.Bool
+		down := func(context.Context, string, M.Socksaddr) (net.Conn, error) { return nil, errors.New("network down") }
+		m.entries["a"].(*testAutoProxy).dial = func(ctx context.Context, n string, addr M.Socksaddr) (net.Conn, error) {
+			if initial.Swap(true) {
+				return down(ctx, n, addr)
+			}
+			return probeResponse(), nil
+		}
+		m.entries["b"].(*testAutoProxy).dial = down
+		g, scope := startAuto(t, t.Context(), m, opts)
+		synctest.Wait()
+		if _, err := g.SelectForConnection(t.Context(), "tcp"); err != nil {
+			t.Fatal(err)
+		}
+		// Replacing a group with the same tags never copies its observations.
+		other := autoManager()
+		other.entries["a"].(*testAutoProxy).dial = down
+		other.entries["b"].(*testAutoProxy).dial = down
+		next, _ := startAuto(t, t.Context(), other, opts)
+		synctest.Wait()
+		if _, err := next.SelectForConnection(t.Context(), "tcp"); !errors.Is(err, ErrNoEligibleMember) {
+			t.Fatal("reused observation")
+		}
+		time.Sleep(20*time.Second + time.Nanosecond)
+		synctest.Wait()
+		status, err := g.Status()
+		if err != nil || len(status.TCPPool) != 0 || status.Members[0].State != "expired" || status.Members[0].LastCheck == nil {
+			t.Fatalf("unexpected expiry: %+v %v", status, err)
+		}
+		if _, err := g.SelectForConnection(t.Context(), "udp"); !errors.Is(err, ErrNoEligibleMember) {
+			t.Fatal("expired member reused")
+		}
+		scope.Close()
+	})
+}
+
+// The registry test exercises real Reality constructors. These deterministic
+// in-memory peers exercise successful probes and data dispatch on the same shape.
+func TestAutoSelectHappConcurrentConnections(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m := &testAutoManager{entries: make(map[string]adapter.Outbound)}
+		opts := option.AutoSelectOutboundOptions{
+			Strategy: leastLoad,
+			LeastLoad: &option.AutoSelectLoadOptions{Expected: 1, Tolerance: 1, MaxRTT: badoption.Duration(3 * time.Second),
+				Baselines: []badoption.Duration{badoption.Duration(3 * time.Second)}},
+			Observer: &option.AutoSelectObserverOptions{Type: "burstObservatory", Sampling: 1, Timeout: badoption.Duration(3 * time.Second),
+				Interval: badoption.Duration(8 * time.Hour), Destination: "http://probe.invalid"},
+		}
+		var connections atomic.Int32
+		for i := range 14 {
+			tag := fmt.Sprintf("nf-%d", i+1)
+			opts.Members = append(opts.Members, option.AutoSelectMember{Tag: fmt.Sprintf("proxy-%d", i+1), Outbound: tag})
+			proxy := autoProxy(tag, C.TypeVLESS, []string{"tcp", "udp"})
+			proxy.dial = func(ctx context.Context, n string, dst M.Socksaddr) (net.Conn, error) {
+				switch dst.Fqdn {
+				case "probe.invalid":
+					time.Sleep(time.Duration(100+10*i) * time.Millisecond)
+					return probeResponse(), nil
+				case "data.invalid":
+					connections.Add(1)
+					conn, peer := net.Pipe()
+					go func() {
+						defer peer.Close()
+						io.WriteString(peer, tag)
+					}()
+					return conn, nil
+				default:
+					return nil, errors.New("unexpected target")
+				}
+			}
+			m.entries[tag] = proxy
+		}
+		g, _ := startAuto(t, t.Context(), m, opts)
+		time.Sleep(time.Second)
+		synctest.Wait()
+		before, err := g.Status()
+		if err != nil || !slices.Equal(before.TCPPool, g.All()) || !slices.Equal(before.UDPPool, g.All()) {
+			t.Fatalf("incomplete pool: %+v %v", before, err)
+		}
+		var wg sync.WaitGroup
+		for range 64 {
+			wg.Go(func() {
+				conn, err := g.DialContext(t.Context(), "tcp", M.ParseSocksaddr("data.invalid:443"))
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				defer conn.Close()
+				tag, err := io.ReadAll(conn)
+				if err != nil || !slices.Contains(before.TCPPool, string(tag)) {
+					t.Errorf("bad connection %q %v", tag, err)
+				}
+			})
+		}
+		wg.Wait()
+		if connections.Load() != 64 || g.Selected("tcp") != nil {
+			t.Fatal("multiple dispatch or sticky selection")
 		}
 	})
 }
