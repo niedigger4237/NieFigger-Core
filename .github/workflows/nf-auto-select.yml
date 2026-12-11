@@ -1,0 +1,34 @@
+name: NF Core Auto Select regression
+on:
+  push:
+    branches: [experiment/nf-core-auto-select]
+    paths:
+      - 'source/**'
+      - 'buildScript/december/**'
+      - '.github/workflows/nf-auto-select.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: nf-auto-select-regression-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  policy:
+    if: github.ref == 'refs/heads/experiment/nf-core-auto-select'
+    runs-on: ubuntu-latest
+    env:
+      GOTOOLCHAIN: local
+      GOWORK: 'off'
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.26.4'
+          cache: false
+      - name: Verify December source contract
+        run: bash buildScript/december/check-source.sh
+      - name: Auto Select policy and observation regression
+        working-directory: source/sing-box
+        run: go test -race -count=3 -v ./protocol/group/autoselect
