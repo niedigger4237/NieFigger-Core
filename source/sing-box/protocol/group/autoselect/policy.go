@@ -1,5 +1,5 @@
-// Package autoselect contains the observation-only selection policy for NF Core.
-// It performs no network I/O and never selects an unobserved or failed candidate.
+// Package autoselect implements outbound observation and Xray-compatible
+// selection policies for NF Core.
 package autoselect
 
 import (
