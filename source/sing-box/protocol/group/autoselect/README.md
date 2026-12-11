@@ -1,4 +1,4 @@
-# NF Core Auto Select — stage 4A
+# NF Core Auto Select — selection policy
 
 Independent selection policy; not registered as an outbound and not usable
 by the application yet. Existing URLTest and selector are unchanged.
@@ -14,15 +14,15 @@ The implementation is separate and uses no Xray dependency.
 - Positive tolerance excludes failure ratios above the threshold; zero disables
   that filter. A node without any successful samples is never eligible.
 - Baselines are traversed in supplied order; expected is a minimum pool size
-  when positive, not a hard maximum. Selection within that pool belongs to the
-  runtime. No baseline and zero expected means one candidate.
+  when positive, not a hard maximum. Each leastLoad call chooses uniformly within
+  that pool. No baseline and zero expected means one candidate.
 - Unobserved, expired and ambiguous observations cannot route traffic.
   Empty pool is fail-closed rather than the provider's direct fallback.
 - LeastPing keeps the first minimum in whole milliseconds. Tolerance is
   compared at Xray protobuf float precision. Invalid inputs are rejected.
-- Cost expressions and regex matching are not implemented here; the policy
-  accepts resolved numeric weights. No unresolved cost expression should be
-  silently discarded at the future import boundary.
+- ResolveCosts matches substrings or Go regexps against provider tags in order.
+  A non-positive value extracts the first decimal in the matched text,
+  defaulting to one. Empty matches are skipped. Invalid rules fail closed.
 
 Next stage: bounded probe scheduling, observation freshness and cancellation;
 then outbound registration, TCP/UDP dispatch and lifecycle integration.

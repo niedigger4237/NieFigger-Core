@@ -5,6 +5,7 @@ package autoselect
 import (
 	"errors"
 	"math"
+	"math/rand/v2"
 	"sort"
 	"time"
 )
@@ -133,9 +134,18 @@ func LeastPing(candidates []string, observations []Observation) string {
 	return best.Tag
 }
 
-// LeastLoadPool returns the ranked pool, not a single pinned node. A runtime
-// caller chooses uniformly within the pool. Costs must already be resolved
-// against the original provider tags; absent costs have weight one.
+// LeastLoad chooses uniformly from the qualifying pool on each call.
+// An empty tag means no route. Never apply the provider's fallback implicitly.
+func LeastLoad(candidates []string, observations []Observation, p Policy, costs map[string]float64) (string, error) {
+	pool, err := LeastLoadPool(candidates, observations, p, costs)
+	if err != nil || len(pool) == 0 {
+		return "", err
+	}
+	return pool[rand.IntN(len(pool))], nil
+}
+
+// LeastLoadPool ranks the pool using costs resolved against provider tags.
+// Absent costs have weight one.
 func LeastLoadPool(candidates []string, observations []Observation, p Policy, costs map[string]float64) ([]string, error) {
 	if err := p.Validate(); err != nil {
 		return nil, err
