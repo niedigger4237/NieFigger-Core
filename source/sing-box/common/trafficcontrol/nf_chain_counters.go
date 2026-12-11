@@ -4,6 +4,7 @@ import (
 	"strings"
 	"sync/atomic"
 
+	"github.com/sagernet/sing-box/adapter"
 	"github.com/sagernet/sing-box/common/chainstats"
 )
 
@@ -46,6 +47,9 @@ func (m *Manager) chainCounter(info TrackerMetadata) *chainstats.Counter {
 	// Never attribute an internal external-plugin forwarding connection
 	// to a user-visible exit, even if that mapping was not instrumented.
 	if strings.HasPrefix(inbound, "c-") && strings.Contains(inbound, "-mapping-") { return nil }
+	if tag, dynamic := adapter.PerConnectionCounterTag(info.Metadata.OutboundChain, m.chainRoutes); dynamic {
+		return m.chainRoutes[tag]
+	}
 	return m.chainRoutes[info.Outbound]
 }
 

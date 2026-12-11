@@ -64,7 +64,10 @@ func NewStatsService(options option.V2RayStatsServiceOptions) *StatsService {
 func (s *StatsService) RoutedConnection(ctx context.Context, conn net.Conn, metadata adapter.InboundContext, matchedRule adapter.Rule, matchOutbound adapter.Outbound) net.Conn {
 	inbound := metadata.Inbound
 	user := metadata.User
-	outbound := matchOutbound.Tag()
+	outbound, dynamic := adapter.PerConnectionCounterTag(metadata.OutboundChain, s.outbounds)
+	if !dynamic {
+		outbound = matchOutbound.Tag()
+	}
 	var readCounter []*atomic.Int64
 	var writeCounter []*atomic.Int64
 	countInbound := inbound != "" && s.inbounds[inbound]
@@ -93,7 +96,10 @@ func (s *StatsService) RoutedConnection(ctx context.Context, conn net.Conn, meta
 func (s *StatsService) RoutedPacketConnection(ctx context.Context, conn N.PacketConn, metadata adapter.InboundContext, matchedRule adapter.Rule, matchOutbound adapter.Outbound) N.PacketConn {
 	inbound := metadata.Inbound
 	user := metadata.User
-	outbound := matchOutbound.Tag()
+	outbound, dynamic := adapter.PerConnectionCounterTag(metadata.OutboundChain, s.outbounds)
+	if !dynamic {
+		outbound = matchOutbound.Tag()
+	}
 	var readCounter []*atomic.Int64
 	var writeCounter []*atomic.Int64
 	countInbound := inbound != "" && s.inbounds[inbound]
@@ -122,7 +128,10 @@ func (s *StatsService) RoutedPacketConnection(ctx context.Context, conn N.Packet
 func (s *StatsService) RoutedFlow(ctx context.Context, metadata adapter.InboundContext, matchedRule adapter.Rule, matchOutbound adapter.Outbound) tun.FlowTracker {
 	inbound := metadata.Inbound
 	user := metadata.User
-	outbound := matchOutbound.Tag()
+	outbound, dynamic := adapter.PerConnectionCounterTag(metadata.OutboundChain, s.outbounds)
+	if !dynamic {
+		outbound = matchOutbound.Tag()
+	}
 	var uplinkCounter []*atomic.Int64
 	var downlinkCounter []*atomic.Int64
 	countInbound := inbound != "" && s.inbounds[inbound]

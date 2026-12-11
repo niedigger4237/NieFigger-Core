@@ -39,3 +39,10 @@ jobs:
           go test -race -count=3 -timeout=3m -ldflags=-checklinkname=0 -tags "$NF_TAGS" \
             -run '^(TestAutoSelect|TestNFPatch0003|TestNFDNSNetworkContext|TestNFPatch0015)' \
             -v ./include ./route
+      - name: Clash API, accounting, recovery and existing NF regressions
+        working-directory: source/sing-box
+        run: |
+          go test -race -count=1 -timeout=3m -tags "$NF_TAGS" \
+            -run '^(TestAutoSelect|TestNFPatch(0001|0023|0024|0025|ZZClashTraffic|ZZRootPower|ZZUnderlayHint))' \
+            -v ./boxapi ./experimental/clashapi ./experimental/v2rayapi \
+            ./common/chainstats ./common/trafficcontrol ./common/dialer

@@ -70,6 +70,18 @@ func proxyInfo(server *Server, detour adapter.Outbound) *badjson.JSONObject {
 	info.Put("type", clashType)
 	info.Put("name", detour.Tag())
 	info.Put("udp", common.Contains(detour.Network(), N.NetworkUDP))
+	if auto, ok := detour.(*group.AutoSelect); ok {
+		status, err := auto.Status()
+		if err != nil {
+			info.Put("auto_select", render.M{"state": "error"})
+		} else {
+			info.Put("auto_select", status)
+		}
+		info.Put("all", auto.All())
+		info.Put("now", "")
+		info.Put("history", []*adapter.URLTestHistory{})
+		return &info
+	}
 	delayHistory := server.urlTestHistory.LoadURLTestHistory(group.RealTag(detour, N.NetworkTCP))
 	if delayHistory != nil {
 		info.Put("history", []*adapter.URLTestHistory{delayHistory})

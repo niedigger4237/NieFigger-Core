@@ -64,6 +64,24 @@ func getGroupDelay(server *Server) func(w http.ResponseWriter, r *http.Request) 
 		}
 
 		query := r.URL.Query()
+		// With no explicit manual test, return native measurements without
+		// triggering URLTest or updating the shared history.
+		if auto, ok := proxy.(*group.AutoSelect); ok && query.Get("url") == "" {
+			status, err := auto.Status()
+			if err != nil {
+				render.Status(r, http.StatusServiceUnavailable)
+				render.JSON(w, r, newError("Auto Select status unavailable"))
+				return
+			}
+			delays := make(map[string]int64)
+			for _, member := range status.Members {
+				if member.DelayMS != nil {
+					delays[member.Outbound] = *member.DelayMS
+				}
+			}
+			render.JSON(w, r, delays)
+			return
+		}
 		url := query.Get("url")
 		if strings.HasPrefix(url, "http://") {
 			url = ""
