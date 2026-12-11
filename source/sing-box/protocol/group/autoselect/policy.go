@@ -138,10 +138,18 @@ func LeastPing(candidates []string, observations []Observation) string {
 // An empty tag means no route. Never apply the provider's fallback implicitly.
 func LeastLoad(candidates []string, observations []Observation, p Policy, costs map[string]float64) (string, error) {
 	pool, err := LeastLoadPool(candidates, observations, p, costs)
-	if err != nil || len(pool) == 0 {
+	if err != nil {
 		return "", err
 	}
-	return pool[rand.IntN(len(pool))], nil
+	return PickRandom(pool), nil
+}
+
+// PickRandom draws uniformly from an already filtered candidate pool.
+func PickRandom(pool []string) string {
+	if len(pool) == 0 {
+		return ""
+	}
+	return pool[rand.IntN(len(pool))]
 }
 
 // LeastLoadPool ranks the pool using costs resolved against provider tags.

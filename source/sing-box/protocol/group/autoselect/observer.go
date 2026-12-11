@@ -17,8 +17,11 @@ type Observer struct {
 	plan    *observationPlan
 	members []Member
 
-	mu      sync.Mutex
-	history []sampleWindow
+	mu           sync.Mutex
+	history      []sampleWindow
+	stopSchedule context.CancelFunc
+	startedAt    time.Time
+	initialDone  bool
 }
 
 // StartObserver validates the entire plan before scheduling any network I/O.
@@ -51,6 +54,44 @@ func (o *Observer) Close() error {
 	return nil
 }
 
+// Refresh invalidates old observations synchronously. The dispatcher joins
+// canceled workers before starting the replacement sweep.
+func (o *Observer) Refresh() {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	clear(o.history)
+	o.restartLocked()
+}
+
+func (o *Observer) restartLocked() {
+	o.initialDone = false
+	if o.stopSchedule != nil {
+		o.stopSchedule()
+	}
+}
+
+// RetryUnavailable handles a long outage even when the physical interface
+// stayed up. Only a failed routing attempt can request this bounded retry.
+// Do not reset a healthy history just because policy filters excluded it.
+func (o *Observer) RetryUnavailable() {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	now := time.Now()
+	if !o.initialDone || o.ctx.Err() != nil || o.plan.Interval <= time.Minute ||
+		now.Sub(o.startedAt) < max(time.Minute, 2*o.plan.Timeout) {
+		return
+	}
+	for i, m := range o.members {
+		report := o.history[i].get(m.Tag, now, o.plan)
+		if report.All > report.Failed {
+			return
+		}
+	}
+	// Unlike a physical network change, a retry keeps failed samples
+	// until replaced so random and roundRobin cannot re-admit dead members.
+	o.restartLocked()
+}
+
 func (o *Observer) probe(ctx context.Context, index int) {
 	member := o.members[index]
 	p := o.plan
@@ -78,6 +119,17 @@ func (o *Observer) probe(ctx context.Context, index int) {
 // Snapshot returns independent values in stable member order. Recheck expiry
 // on reads even if a sleeping device or connectivity outage stopped all writes.
 func (o *Observer) Snapshot() []Observation {
+	return o.snapshot(nil)
+}
+
+// Status captures reports and the last completed sample times under one lock.
+// A timestamp without a live report identifies an expired observation.
+func (o *Observer) Status() ([]Observation, map[string]time.Time) {
+	last := make(map[string]time.Time)
+	return o.snapshot(last), last
+}
+
+func (o *Observer) snapshot(last map[string]time.Time) []Observation {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	if o.ctx.Err() != nil {
@@ -87,6 +139,9 @@ func (o *Observer) Snapshot() []Observation {
 	result := make([]Observation, 0, len(o.members))
 	for i, m := range o.members {
 		report := o.history[i].get(m.Tag, now, o.plan)
+		if last != nil && !o.history[i].last.IsZero() {
+			last[m.Tag] = o.history[i].last
+		}
 		if report.All > 0 {
 			result = append(result, report)
 		}
@@ -100,6 +155,7 @@ type sampleWindow struct {
 	next    int
 	cached  Observation
 	expires time.Time
+	last    time.Time
 }
 
 func (w *sampleWindow) put(s Sample, capacity int) {
@@ -113,6 +169,7 @@ func (w *sampleWindow) put(s Sample, capacity int) {
 		w.next = (w.next + 1) % capacity
 	}
 	w.expires = time.Time{}
+	w.last = s.At
 }
 
 func (w *sampleWindow) get(tag string, now time.Time, p *observationPlan) Observation {
@@ -122,7 +179,7 @@ func (w *sampleWindow) get(tag string, now time.Time, p *observationPlan) Observ
 	// Summarize is order-independent when the input already fits the window.
 	report, err := Summarize(tag, w.samples, now, p.validity, p.Sampling)
 	if err != nil || report.All == 0 {
-		*w = sampleWindow{}
+		*w = sampleWindow{last: w.last}
 		return Observation{}
 	}
 	if p.Mode == Observatory && report.Failed == 0 {

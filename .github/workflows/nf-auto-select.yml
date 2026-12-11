@@ -13,12 +13,13 @@ concurrency:
   group: nf-auto-select-regression-${{ github.ref }}
   cancel-in-progress: false
 jobs:
-  policy:
+  regression:
     if: github.ref == 'refs/heads/experiment/nf-core-auto-select'
     runs-on: ubuntu-latest
     env:
       GOTOOLCHAIN: local
       GOWORK: 'off'
+      NF_TAGS: 'with_gvisor,with_quic,with_dhcp,with_wireguard,with_utls,with_clash_api,badlinkname,tfogo_checklinkname0'
     steps:
       - uses: actions/checkout@v5
         with:
@@ -32,3 +33,9 @@ jobs:
       - name: Auto Select policy and observation regression
         working-directory: source/sing-box
         run: go test -race -count=3 -v ./protocol/group/...
+      - name: Registry, configuration, startup, Selector and network recovery
+        working-directory: source/sing-box
+        run: |
+          go test -race -count=3 -timeout=3m -ldflags=-checklinkname=0 -tags "$NF_TAGS" \
+            -run '^(TestAutoSelect|TestNFPatch0003|TestNFDNSNetworkContext|TestNFPatch0015)' \
+            -v ./include ./route

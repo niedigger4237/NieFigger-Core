@@ -7,6 +7,9 @@ import (
 	"slices"
 	"sync"
 	"time"
+
+	"github.com/sagernet/sing/service"
+	"github.com/sagernet/sing/service/pause"
 )
 
 type scheduledProbe struct {
@@ -16,12 +19,47 @@ type scheduledProbe struct {
 
 func (o *Observer) run() {
 	defer close(o.done)
+	pm := service.FromContext[pause.Manager](o.ctx)
+	if pm != nil {
+		callback := pm.RegisterCallback(func(int) { o.Refresh() })
+		defer pm.UnregisterCallback(callback)
+	}
+	for o.ctx.Err() == nil {
+		if pm != nil {
+			pm.WaitActiveContext(o.ctx)
+		}
+		o.mu.Lock()
+		if pm != nil && pm.IsPaused() {
+			o.mu.Unlock()
+			continue
+		}
+		ctx, cancel := context.WithCancel(o.ctx)
+		o.stopSchedule = cancel
+		o.startedAt = time.Now()
+		o.mu.Unlock()
+		o.schedule(ctx)
+		cancel()
+	}
+}
+
+func (o *Observer) swept(ctx context.Context) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if ctx.Err() == nil {
+		o.initialDone = true
+	}
+}
+
+func (o *Observer) schedule(ctx context.Context) {
 	p := o.plan
 	if p.Mode == Observatory && !p.EnableConcurrency {
 		for {
 			for i := range o.members {
-				o.probe(o.ctx, i)
-				if !waitFor(o.ctx, p.Interval) {
+				o.probe(ctx, i)
+				if i == len(o.members)-1 {
+					o.swept(ctx)
+				}
+				if !waitFor(ctx, p.Interval) {
 					return
 				}
 			}
@@ -32,10 +70,11 @@ func (o *Observer) run() {
 	for i := range initial {
 		initial[i].member = i
 	}
-	o.runBatch(o.ctx, initial, time.Now())
+	o.runBatch(ctx, initial, time.Now())
+	o.swept(ctx)
 	if p.Mode == Observatory {
-		for waitFor(o.ctx, p.Interval) {
-			o.runBatch(o.ctx, initial, time.Now())
+		for waitFor(ctx, p.Interval) {
+			o.runBatch(ctx, initial, time.Now())
 		}
 		return
 	}
@@ -44,9 +83,9 @@ func (o *Observer) run() {
 	// Later windows cancel pending work and join workers before reusing jobs.
 	period := p.Interval * time.Duration(p.Sampling)
 	jobs := make([]scheduledProbe, len(o.members)*p.Sampling)
-	for o.ctx.Err() == nil {
+	for ctx.Err() == nil {
 		start := time.Now()
-		round, cancel := context.WithDeadline(o.ctx, start.Add(period))
+		round, cancel := context.WithDeadline(ctx, start.Add(period))
 		for i := range jobs {
 			jobs[i] = scheduledProbe{member: i / p.Sampling, delay: time.Duration(rand.Int64N(int64(period)))}
 		}

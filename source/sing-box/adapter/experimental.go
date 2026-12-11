@@ -165,6 +165,13 @@ type OutboundGroup interface {
 	AttachConnection(closer io.Closer) (detach func())
 }
 
+// PerConnectionGroup reserves a member only when routing a new connection.
+// Status reads and speculative flow matching must never advance the strategy.
+type PerConnectionGroup interface {
+	OutboundGroup
+	SelectForConnection(ctx context.Context, network string) (Outbound, error)
+}
+
 type URLTestGroup interface {
 	OutboundGroup
 	URLTest(ctx context.Context) (map[string]uint16, error)

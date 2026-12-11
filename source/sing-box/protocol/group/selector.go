@@ -204,7 +204,7 @@ func (s *Selector) ListenPacket(ctx context.Context, destination M.Socksaddr) (n
 func RealTag(detour adapter.Outbound, network string) string {
 	for {
 		group, isGroup := detour.(adapter.OutboundGroup)
-		if !isGroup {
+		if _, dynamic := detour.(adapter.PerConnectionGroup); !isGroup || dynamic {
 			return detour.Tag()
 		}
 		detour = group.Selected(network)
