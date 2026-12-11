@@ -18,8 +18,8 @@ The implementation is separate and uses no Xray dependency.
   runtime. No baseline and zero expected means one candidate.
 - Unobserved, expired and ambiguous observations cannot route traffic.
   Empty pool is fail-closed rather than the provider's direct fallback.
-- A deterministic tag tie-break is used for leastPing; malformed inputs are
-  rejected rather than silently normalized. Statistics are bounded.
+- LeastPing keeps the first minimum in whole milliseconds. Tolerance is
+  compared at Xray protobuf float precision. Invalid inputs are rejected.
 - Cost expressions and regex matching are not implemented here; the policy
   accepts resolved numeric weights. No unresolved cost expression should be
   silently discarded at the future import boundary.

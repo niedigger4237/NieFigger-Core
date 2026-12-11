@@ -13,15 +13,15 @@ const MaxSamples = 1024
 
 // Sample is one completed probe. Failed probes have no usable RTT.
 type Sample struct {
-	At time.Time
-	RTT time.Duration
+	At     time.Time
+	RTT    time.Duration
 	Failed bool
 }
 
 // Observation contains only valid samples in the current observation window.
 type Observation struct {
-	Tag string
-	All, Failed int
+	Tag                string
+	All, Failed        int
 	Average, Deviation time.Duration
 }
 
@@ -36,7 +36,8 @@ func Summarize(tag string, samples []Sample, now time.Time, validity time.Durati
 	if len(samples) > capacity {
 		samples = samples[len(samples)-capacity:]
 	}
-	var sum float64
+	// MaxSamples * 24h fits in a duration. Preserve integer nanoseconds.
+	var sum time.Duration
 	valid := make([]time.Duration, 0, len(samples))
 	for _, sample := range samples {
 		age := now.Sub(sample.At)
@@ -52,13 +53,13 @@ func Summarize(tag string, samples []Sample, now time.Time, validity time.Durati
 			return Observation{}, errors.New("invalid probe RTT")
 		}
 		result.All++
-		sum += float64(sample.RTT)
+		sum += sample.RTT
 		valid = append(valid, sample.RTT)
 	}
 	if len(valid) == 0 {
 		return result, nil
 	}
-	result.Average = time.Duration(sum / float64(len(valid)))
+	result.Average = sum / time.Duration(len(valid))
 	if len(valid) == 1 {
 		result.Deviation = result.Average / 2
 		return result, nil
@@ -73,8 +74,8 @@ func Summarize(tag string, samples []Sample, now time.Time, validity time.Durati
 }
 
 type Policy struct {
-	Expected int
-	MaxRTT time.Duration
+	Expected  int
+	MaxRTT    time.Duration
 	Baselines []time.Duration
 	Tolerance float64
 }
@@ -120,13 +121,12 @@ func candidateObservations(candidates []string, observations []Observation) []Ob
 	return result
 }
 
-// LeastPing returns the minimum measured average among eligible candidates.
+// LeastPing keeps the first minimum Delay in whole milliseconds, like Xray.
 // Empty means fail closed; no direct or untested fallback is implied.
 func LeastPing(candidates []string, observations []Observation) string {
 	var best Observation
 	for _, o := range candidateObservations(candidates, observations) {
-		if best.Tag == "" || o.Average < best.Average ||
-			(o.Average == best.Average && o.Tag < best.Tag) {
+		if best.Tag == "" || o.Average.Milliseconds() < best.Average.Milliseconds() {
 			best = o
 		}
 	}
@@ -142,8 +142,10 @@ func LeastLoadPool(candidates []string, observations []Observation, p Policy, co
 	}
 	type ranked struct {
 		Observation
-		score float64
+		score time.Duration
 	}
+	// StrategyLeastLoadConfig stores tolerance as a protobuf float.
+	tolerance := float64(float32(p.Tolerance))
 	var nodes []ranked
 	for _, o := range candidateObservations(candidates, observations) {
 		// Xray's Delay is expressed in whole milliseconds. Preserve its
@@ -151,7 +153,7 @@ func LeastLoadPool(candidates []string, observations []Observation, p Policy, co
 		if p.MaxRTT > 0 && o.Average.Milliseconds() >= p.MaxRTT.Milliseconds() {
 			continue
 		}
-		if p.Tolerance > 0 && float64(o.Failed)/float64(o.All) > p.Tolerance {
+		if tolerance > 0 && float64(o.Failed)/float64(o.All) > tolerance {
 			continue
 		}
 		weight := 1.0
@@ -162,7 +164,7 @@ func LeastLoadPool(candidates []string, observations []Observation, p Policy, co
 		if weight < 0 || math.IsNaN(score) || math.IsInf(score, 0) || score >= float64(math.MaxInt64) {
 			return nil, errors.New("invalid least-load cost")
 		}
-		nodes = append(nodes, ranked{o, float64(time.Duration(score))})
+		nodes = append(nodes, ranked{o, time.Duration(score)})
 	}
 	sort.Slice(nodes, func(i, j int) bool {
 		a, b := nodes[i], nodes[j]
@@ -191,7 +193,7 @@ func LeastLoadPool(candidates []string, observations []Observation, p Policy, co
 		count = min(expected, len(nodes))
 	default:
 		for _, baseline := range p.Baselines {
-			for count < len(nodes) && nodes[count].score < float64(baseline) {
+			for count < len(nodes) && nodes[count].score < baseline {
 				count++
 			}
 			if count >= expected {
