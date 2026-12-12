@@ -37,7 +37,7 @@ jobs:
         working-directory: source/sing-box
         run: |
           go test -race -count=3 -timeout=3m -ldflags=-checklinkname=0 -tags "$NF_TAGS" \
-            -v ./include ./route ./option ./adapter ./adapter/outbound ./parser/singbox
+            -v ./transport/v2raygrpclite ./include ./route ./option ./adapter ./adapter/outbound ./parser/singbox
       - name: Clash API, accounting, recovery and existing NF regressions
         working-directory: source/sing-box
         run: |
