@@ -98,7 +98,7 @@ func (d *resolveDialer) DialContext(ctx context.Context, network string, destina
 		return d.dialer.DialContext(ctx, network, destination)
 	}
 	ctx = log.ContextWithOverrideLevel(ctx, log.LevelDebug)
-	addresses, err := d.router.Lookup(ctx, destination.Fqdn, d.queryOptions)
+	addresses, err := d.lookupServer(ctx, destination.Fqdn)
 	if err != nil {
 		return nil, err
 	}
@@ -130,7 +130,7 @@ func (d *resolveDialer) ListenPacketWithDestination(ctx context.Context, destina
 		return conn, netip.Addr{}, err
 	}
 	ctx = log.ContextWithOverrideLevel(ctx, log.LevelDebug)
-	addresses, err := d.router.Lookup(ctx, destination.Fqdn, d.queryOptions)
+	addresses, err := d.lookupServer(ctx, destination.Fqdn)
 	if err != nil {
 		return nil, netip.Addr{}, err
 	}
@@ -163,7 +163,7 @@ func (d *resolveParallelNetworkDialer) DialParallelNetwork(ctx context.Context, 
 	}
 	if len(destinationAddresses) == 0 && destination.IsDomain() {
 		ctx = log.ContextWithOverrideLevel(ctx, log.LevelDebug)
-		destinationAddresses, err = d.router.Lookup(ctx, destination.Fqdn, d.queryOptions)
+		destinationAddresses, err = d.lookupServer(ctx, destination.Fqdn)
 		if err != nil {
 			return nil, err
 		}
@@ -192,7 +192,7 @@ func (d *resolveParallelNetworkDialer) ListenSerialNetworkPacket(ctx context.Con
 	}
 	if len(destinationAddresses) == 0 && destination.IsDomain() {
 		ctx = log.ContextWithOverrideLevel(ctx, log.LevelDebug)
-		destinationAddresses, err = d.router.Lookup(ctx, destination.Fqdn, d.queryOptions)
+		destinationAddresses, err = d.lookupServer(ctx, destination.Fqdn)
 		if err != nil {
 			return nil, netip.Addr{}, err
 		}
