@@ -5,10 +5,12 @@ package include
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"os/exec"
 	"strings"
@@ -19,7 +21,9 @@ import (
 	mDNS "github.com/miekg/dns"
 	box "github.com/sagernet/sing-box"
 	"github.com/sagernet/sing-box/option"
+	tun "github.com/sagernet/sing-tun"
 	"github.com/sagernet/sing/common/json"
+	"golang.org/x/sys/windows"
 )
 
 const nfTunTarget = "198.51.100.77"
@@ -287,6 +291,42 @@ func nfTestWindowsTunStack(t *testing.T, stack, family string) {
 		t.Log("PASS direct OS UDP via Wintun")
 	})
 	t.Run("HalfClose", func(t *testing.T) { nfHalfClose(t, target) })
+	t.Run("WFP", func(t *testing.T) {
+		port := uint16(listener.Addr().(*net.TCPAddr).Port)
+		destination := net.JoinHostPort(target, fmt.Sprint(port))
+		dial := func() error {
+			c, err := net.DialTimeout("tcp"+family, destination, 4*time.Second)
+			if err == nil {
+				c.Close()
+			}
+			return err
+		}
+		if err := dial(); err != nil {
+			t.Fatalf("baseline routed TCP: %v", err)
+		}
+		func() {
+			closeFilter, err := tun.NFTestBlockRoutedTCP(netip.MustParseAddr(target), port)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() {
+				if err := closeFilter(); err != nil {
+					t.Errorf("close WFP test session: %v", err)
+				}
+			}()
+			if err := dial(); !errors.Is(err, windows.WSAEACCES) {
+				t.Errorf("routed TCP must be denied by WFP with WSAEACCES, got %v", err)
+			} else {
+				t.Log("PASS WFP denied scoped routed TCP")
+			}
+			// A different port must remain reachable while the filter is active.
+			nfHalfClose(t, target)
+		}()
+		if err := dial(); err != nil {
+			t.Fatalf("routed TCP not restored after closing WFP session: %v", err)
+		}
+		t.Log("PASS routed TCP restored after scoped WFP session close")
+	})
 	t.Run("DNS", func(t *testing.T) { nfTestWindowsTunDNS(t, target, &dnsQueries) })
 }
 

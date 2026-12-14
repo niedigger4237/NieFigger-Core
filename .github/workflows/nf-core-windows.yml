@@ -8,6 +8,7 @@ on:
       - 'source/**'
       - '!source/sing-box/include/nf_windows_tun_integration_test.go'
       - '!source/sing-tun-nf/nf_session_windows_test.go'
+      - '!source/sing-tun-nf/nf_wfp_probe_windows.go'
       - '!buildScript/windows/*.md'
   workflow_dispatch:
 permissions:
