@@ -44,6 +44,8 @@ jobs:
           name: NF-Core-Windows-x64-experimental
           path: dist/nf-core-windows/
           if-no-files-found: error
+      - name: Native Windows protocol client-server loopbacks
+        run: python buildScript/windows/protocol_smoke.py dist/nf-core-windows/nf-core.exe
       - name: Native Windows Auto Select and XHTTP regressions
         working-directory: source/sing-box
         shell: pwsh
