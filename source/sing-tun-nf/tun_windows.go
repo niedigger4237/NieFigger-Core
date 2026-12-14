@@ -73,6 +73,7 @@ func newWindowsTun(options Options, start func(*wintun.Adapter, uint32) (wintun.
 	}
 	session, err := start(adapter, 0x800000)
 	if err != nil {
+		adapter.Close()
 		return nil, err
 	}
 	nativeTun.session = session

@@ -183,6 +183,9 @@ func nfTestWindowsTunStack(t *testing.T, stack, family string) {
 		t.Fatalf("excluded route present: %s", aliases)
 	}
 	nfCheckRoute(t, iface.Index, prefix, include)
+	if os.Getenv("NF_WINDOWS_TUN_FIREWALL_DIAGNOSTIC") == "1" && stack != "gvisor" {
+		nfScopedTunFirewall(t, name, addr, family)
+	}
 	t.Run("HTTP", func(t *testing.T) {
 		transport := &http.Transport{Proxy: nil, DisableKeepAlives: true}
 		defer transport.CloseIdleConnections()
@@ -328,4 +331,46 @@ func nfWindowsNetworkState(t *testing.T) string {
 		t.Fatalf("snapshot: %v %s", err, out)
 	}
 	return string(out)
+}
+
+// Temporary diagnostic exception for the test executable and synthetic TUN
+// peer only. Never change the host's firewall profile or default policy.
+func nfScopedTunFirewall(t *testing.T, name, cidr, family string) {
+	t.Helper()
+	executable, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	local, _, err := net.ParseCIDR(cidr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	remote := "172.29.254.2"
+	if family == "6" {
+		remote = "fd42:29:254::2"
+	}
+	quote := func(v string) string { return "'" + strings.ReplaceAll(v, "'", "''") + "'" }
+	ruleName := fmt.Sprintf("NF-CI-scoped-%d-%s-%s", os.Getpid(), name, family)
+	run := func(script string) ([]byte, error) {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		return exec.CommandContext(ctx, "powershell.exe", "-NoProfile", "-NonInteractive", "-Command", "$ErrorActionPreference='Stop'; "+script).CombinedOutput()
+	}
+	// Register cleanup before creating the rule, including partial failure.
+	t.Cleanup(func() {
+		out, err := run("Get-NetFirewallRule -Name "+quote(ruleName)+" -ErrorAction SilentlyContinue | Remove-NetFirewallRule")
+		if err != nil {
+			t.Errorf("remove diagnostic firewall rule: %v %s", err, out)
+		}
+	})
+	script := "New-NetFirewallRule -Name "+quote(ruleName)+" -DisplayName "+quote(ruleName)+
+		" -Direction Inbound -Action Allow -Enabled True -Profile Any -Protocol TCP -Program "+quote(executable)+
+		" -InterfaceAlias "+quote(name)+" -LocalAddress "+quote(local.String())+" -RemoteAddress "+quote(remote)+
+		" | Out-Null; Get-NetFirewallRule -PolicyStore ActiveStore -Name "+quote(ruleName)+
+		" | Format-List Name,Enabled,Action,Direction,Profile,PrimaryStatus"
+	out, err := run(script)
+	if err != nil {
+		t.Fatalf("scoped firewall diagnostic rule: %v %s", err, out)
+	}
+	t.Logf("scoped firewall diagnostic: %s", out)
 }
