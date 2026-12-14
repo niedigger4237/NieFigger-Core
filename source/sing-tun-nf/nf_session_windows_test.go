@@ -222,6 +222,19 @@ func TestNFWindowsDNSConfiguration(t *testing.T) {
 						want = "fd42:29:254::2"
 					}
 				}
+				// Windows may report the three legacy site-local DNS
+				// defaults when no IPv6 DNS server is explicitly set.
+				// Accept only this exact default set, not arbitrary fec0/10
+				// addresses or additional servers. This is a configuration
+				// assertion, not a DNS traffic or leak test.
+				if mode == DNSModeDisabled && family == "IPv6" && got != "" {
+					defaults := strings.Fields(got)
+					slices.Sort(defaults)
+					if slices.Equal(defaults, []string{"fec0:0:0:ffff::1", "fec0:0:0:ffff::2", "fec0:0:0:ffff::3"}) {
+						t.Logf("PASS disabled IPv6: Windows default DNS entries only: %q", got)
+						continue
+					}
+				}
 				if got != want {
 					t.Errorf("%s %s DNS servers: got %q want %q", mode, family, got, want)
 				} else {
