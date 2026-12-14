@@ -100,10 +100,10 @@ def configs(kind, transport, inbound_tls, outbound_tls, port, client_port):
               "outbounds": [outbound], "route": {"final": "tunnel"}}
     return server, client
 
-def request(port, backend_port):
+def request(port, backend_port, target=HOST):
     token = "/nf-" + uuid.uuid4().hex
     with contextlib.closing(http.client.HTTPConnection(HOST, port, timeout=15)) as conn:
-        conn.request("GET", f"http://{HOST}:{backend_port}{token}")
+        conn.request("GET", f"http://{target}:{backend_port}{token}")
         response = conn.getresponse()
         if response.status != 200 or response.read() != token.encode("ascii"):
             raise RuntimeError("unexpected end-to-end payload")
@@ -122,7 +122,7 @@ def read_exact(sock, size):
         data.extend(chunk)
     return bytes(data)
 
-def udp_request(port, backend_port):
+def udp_request(port, backend_port, target=HOST):
     # SOCKS5 UDP ASSOCIATE, with the TCP control session held open.
     with socket.create_connection((HOST, port), timeout=15) as control, socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as data:
         data.bind((HOST, 0))
@@ -138,7 +138,7 @@ def udp_request(port, backend_port):
         relay_port = struct.unpack("!H", read_exact(control, 2))[0]
         if relay_host not in ("0.0.0.0", HOST):
             raise RuntimeError("non-loopback UDP relay")
-        prefix = b"\x00\x00\x00\x01" + socket.inet_aton(HOST) + struct.pack("!H", backend_port)
+        prefix = b"\x00\x00\x00\x01" + socket.inet_aton(target) + struct.pack("!H", backend_port)
         for _ in range(3):
             payload = uuid.uuid4().bytes
             data.sendto(prefix + payload, (HOST, relay_port))
