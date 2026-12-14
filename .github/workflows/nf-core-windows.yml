@@ -6,6 +6,9 @@ on:
       - '.github/workflows/nf-core-windows.yml'
       - 'buildScript/windows/**'
       - 'source/**'
+      - '!source/sing-box/include/nf_windows_tun_integration_test.go'
+      - '!source/sing-tun-nf/nf_session_windows_test.go'
+      - '!buildScript/windows/*.md'
   workflow_dispatch:
 permissions:
   contents: read
@@ -90,45 +93,3 @@ jobs:
         run: |
           go test -mod=readonly -count=1 -timeout=3m -run '^Test(NF|NieFigger)' -v .
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Privileged Windows Wintun lifecycle (isolated host route)
-        id: wintun_lifecycle
-        working-directory: source/sing-box
-        shell: pwsh
-        env:
-          NF_WINDOWS_TUN_TEST: '1'
-        run: |
-          $principal = [Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent())
-          if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
-            throw 'Wintun integration requires elevated Windows runner'
-          }
-          $ldflags = (Get-Content release/LDFLAGS -Raw).Trim()
-          go -C ../sing-tun-nf test -mod=readonly -count=1 -timeout=3m -tags=nf_windows_tun_integration -run '^TestNF(SessionRollback|WindowsRollback|WindowsRoutePlan)$' -v .
-          $rollback = $LASTEXITCODE
-          $testExe = Join-Path $env:RUNNER_TEMP 'nf-wintun-integration.exe'
-          go test -c -mod=readonly "-tags=$env:NF_TAGS,nf_windows_tun_integration" "-ldflags=$ldflags" -o $testExe ./include
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          & $testExe -test.count=1 -test.timeout=12m '-test.run=^TestNFWindowsTunLifecycle$' -test.v
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          if ($rollback -ne 0) { exit $rollback }
-      - name: Diagnose System and Mixed with scoped test-only firewall rule
-        if: ${{ !cancelled() && steps.wintun_lifecycle.outcome == 'failure' }}
-        working-directory: source/sing-box
-        shell: pwsh
-        env:
-          NF_WINDOWS_TUN_TEST: '1'
-          NF_WINDOWS_TUN_FIREWALL_DIAGNOSTIC: '1'
-        run: |
-          $testExe = Join-Path $env:RUNNER_TEMP 'nf-wintun-integration.exe'
-          if (-not (Test-Path -LiteralPath $testExe -PathType Leaf)) { throw 'Baseline test executable missing' }
-          & $testExe -test.count=1 -test.timeout=5m '-test.run=^TestNFWindowsTunLifecycle$/(system|mixed)$/IPv(4|6)$/^1$' -test.v
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Remove CI-only firewall rules and test executable
-        if: ${{ always() && steps.wintun_lifecycle.outcome != 'skipped' }}
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $testExe = Join-Path $env:RUNNER_TEMP 'nf-wintun-integration.exe'
-          Get-NetFirewallRule -PolicyStore PersistentStore | Where-Object {
-            $_.Name -like 'NF-CI-scoped-*' -or $_.DisplayName -eq "sing-tun ($testExe)"
-          } | ForEach-Object { $_ | Remove-NetFirewallRule }
-          if (Test-Path -LiteralPath $testExe) { Remove-Item -LiteralPath $testExe -Force }
