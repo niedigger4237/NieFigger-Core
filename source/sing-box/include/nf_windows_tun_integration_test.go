@@ -327,7 +327,127 @@ func nfTestWindowsTunStack(t *testing.T, stack, family string) {
 		}
 		t.Log("PASS routed TCP restored after scoped WFP session close")
 	})
+	t.Run("WFPOwnerExit", func(t *testing.T) {
+		nfTestWindowsWFPOwnerExit(t, target, family, uint16(listener.Addr().(*net.TCPAddr).Port))
+	})
 	t.Run("DNS", func(t *testing.T) { nfTestWindowsTunDNS(t, target, &dnsQueries) })
+}
+
+// The same stable-path test executable owns the scoped filter in a separate
+// process. Kill that process without closing the dynamic WFP session and
+// require that Windows restores the matching connection automatically.
+// No production Strict Route rules, default routes or firewall policy changes.
+func TestNFWindowsWFPFilterOwner(t *testing.T) {
+	if os.Getenv("NF_WINDOWS_TUN_TEST") != "1" {
+		t.Skip("requires explicit opt-in and an elevated disposable Windows host")
+	}
+	fixture := os.Getenv("NF_WFP_OWNER_FIXTURE")
+	ready := os.Getenv("NF_WFP_OWNER_READY")
+	if fixture == "" || ready == "" {
+		t.Skip("child process of WFPOwnerExit only")
+	}
+	dst, err := netip.ParseAddrPort(fixture)
+	if err != nil {
+		t.Fatal(err)
+	}
+	closeFilter, err := tun.NFTestBlockRoutedTCP(dst.Addr(), dst.Port())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := closeFilter(); err != nil {
+			t.Errorf("close child WFP session: %v", err)
+		}
+	}()
+	if err := os.WriteFile(ready, []byte("ready"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	// Parent keeps stdin open until after terminating this process.
+	if _, err := io.Copy(io.Discard, os.Stdin); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func nfTestWindowsWFPOwnerExit(t *testing.T, target, family string, port uint16) {
+	t.Helper()
+	dst := netip.AddrPortFrom(netip.MustParseAddr(target), port)
+	dial := func() error {
+		conn, err := net.DialTimeout("tcp"+family, dst.String(), 4*time.Second)
+		if err == nil {
+			conn.Close()
+		}
+		return err
+	}
+	if err := dial(); err != nil {
+		t.Fatalf("baseline routed TCP: %v", err)
+	}
+	ready := t.TempDir() + "\\ready"
+	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestNFWindowsWFPFilterOwner$")
+	cmd.Env = append(os.Environ(), "NF_WFP_OWNER_FIXTURE="+dst.String(), "NF_WFP_OWNER_READY="+ready)
+	cmd.Stdout = os.Stdout
+	cmd.Stderr = os.Stderr
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stdin.Close()
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	waited := false
+	defer func() {
+		if !waited {
+			_ = cmd.Process.Kill()
+			<-done
+		}
+	}()
+	for {
+		b, err := os.ReadFile(ready)
+		if err == nil && string(b) == "ready" {
+			break
+		}
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			t.Fatal(err)
+		}
+		select {
+		case err := <-done:
+			waited = true
+			t.Fatalf("WFP owner exited before readiness: %v", err)
+		case <-ctx.Done():
+			t.Fatal("WFP owner readiness timeout")
+		case <-time.After(50 * time.Millisecond):
+		}
+	}
+	if err := dial(); !errors.Is(err, windows.WSAEACCES) {
+		t.Fatalf("child-owned filter must deny matching routed TCP with WSAEACCES, got %v", err)
+	}
+	t.Log("PASS child-owned WFP filter denied scoped routed TCP")
+	nfHalfClose(t, target)
+	if err := cmd.Process.Kill(); err != nil {
+		t.Fatalf("terminate WFP owner: %v", err)
+	}
+	err = <-done
+	waited = true
+	var exitErr *exec.ExitError
+	if !errors.As(err, &exitErr) || ctx.Err() != nil {
+		t.Fatalf("expected abnormal owner exit: %v (context: %v)", err, ctx.Err())
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		err := dial()
+		if err == nil {
+			t.Log("PASS routed TCP restored after WFP owner termination")
+			return
+		}
+		if !errors.Is(err, windows.WSAEACCES) || time.Now().After(deadline) {
+			t.Fatalf("routed TCP not restored after WFP owner termination: %v", err)
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
 }
 
 func nfCheckRoute(t *testing.T, index int, prefix, include string) {
