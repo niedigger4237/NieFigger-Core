@@ -1,0 +1,53 @@
+name: NF Core Windows x64 experiment
+on:
+  push:
+    branches: [experiment/nf-core-windows]
+    paths:
+      - '.github/workflows/nf-core-windows.yml'
+      - 'buildScript/windows/**'
+      - 'source/**'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows:
+    if: github.ref == 'refs/heads/experiment/nf-core-windows'
+    runs-on: windows-latest
+    timeout-minutes: 35
+    env:
+      GOTOOLCHAIN: local
+      GOWORK: 'off'
+      GOOS: windows
+      GOARCH: amd64
+      CGO_ENABLED: '0'
+      NF_TAGS: 'with_gvisor,with_quic,with_dhcp,with_wireguard,with_utls,with_clash_api,badlinkname,tfogo_checklinkname0'
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.26.4'
+          cache: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - name: Build release-pinned Windows CLI
+        shell: pwsh
+        run: ./buildScript/windows/build.ps1
+      - name: Local HTTP proxy runtime smoke
+        run: python buildScript/windows/smoke.py dist/nf-core-windows/nf-core.exe
+      - name: Upload experimental binary
+        uses: actions/upload-artifact@v4
+        with:
+          name: NF-Core-Windows-x64-experimental
+          path: dist/nf-core-windows/
+          if-no-files-found: error
+      - name: Native Windows Auto Select and XHTTP regressions
+        working-directory: source/sing-box
+        shell: pwsh
+        run: |
+          $ldflags = (Get-Content release/LDFLAGS -Raw).Trim()
+          go test -mod=readonly -count=1 -timeout=4m "-tags=$env:NF_TAGS" "-ldflags=$ldflags" ./protocol/group/... ./transport/v2rayxhttp ./transport/v2raygrpclite
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
