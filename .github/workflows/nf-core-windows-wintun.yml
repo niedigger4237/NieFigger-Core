@@ -88,6 +88,11 @@ jobs:
           $testExe = Join-Path $env:RUNNER_TEMP 'nf-wintun-integration.exe'
           go test -c -mod=readonly "-tags=$env:NF_TAGS,nf_windows_tun_integration" "-ldflags=$ldflags" -o $testExe ./include
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $listArgs = @('-test.list=^TestNFWindowsTunLifecycle$')
+          $listed = & $testExe @listArgs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ($listed -notcontains 'TestNFWindowsTunLifecycle') { throw 'Wintun test missing from executable' }
+          Write-Host "Verified test executable and native argument passing: $listed"
       - name: IPv4 and IPv6 TCP UDP half-close and reconnect
         id: wintun_lifecycle
         working-directory: source/sing-box
@@ -95,7 +100,8 @@ jobs:
         run: |
           $testExe = Join-Path $env:RUNNER_TEMP 'nf-wintun-integration.exe'
           $filter = '^TestNFWindowsTunLifecycle$/^' + $env:NF_TEST_STACK + '$'
-          & $testExe -test.count=1 -test.timeout=8m "-test.run=$filter" -test.v
+          $testArgs = @('-test.count=1', '-test.timeout=8m', "-test.run=$filter", '-test.v')
+          & $testExe @testArgs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Scoped test-only firewall diagnostic
         if: ${{ !cancelled() && steps.wintun_lifecycle.outcome == 'failure' && matrix.stack != 'gvisor' }}
@@ -106,7 +112,8 @@ jobs:
         run: |
           $testExe = Join-Path $env:RUNNER_TEMP 'nf-wintun-integration.exe'
           $filter = '^TestNFWindowsTunLifecycle$/^' + $env:NF_TEST_STACK + '$/IPv(4|6)$/^1$'
-          & $testExe -test.count=1 -test.timeout=5m "-test.run=$filter" -test.v
+          $testArgs = @('-test.count=1', '-test.timeout=5m', "-test.run=$filter", '-test.v')
+          & $testExe @testArgs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Remove CI-only firewall rules and test executable
         if: ${{ always() && steps.test_build.outcome == 'success' }}
