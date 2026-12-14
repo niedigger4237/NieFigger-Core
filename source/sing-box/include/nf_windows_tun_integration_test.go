@@ -23,24 +23,28 @@ import (
 const nfTunTarget = "198.51.100.77"
 
 // Only run on an explicitly opted-in disposable elevated Windows host.
-// The single TEST-NET host route avoids redirecting runner control traffic.
+// Narrow documentation-only host routes avoids redirecting runner control traffic.
 func TestNFWindowsTunLifecycle(t *testing.T) {
 	if os.Getenv("NF_WINDOWS_TUN_TEST") != "1" {
 		t.Skip("requires explicit opt-in and an elevated disposable Windows host")
 	}
 	for _, stack := range []string{"system", "gvisor", "mixed"} {
 		t.Run(stack, func(t *testing.T) {
-			nfTestWindowsTunStack(t, stack)
+			for _, family := range []string{"4", "6"} {
+				for cycle := 1; cycle <= 2; cycle++ {
+					t.Run(fmt.Sprintf("IPv%s/%d", family, cycle), func(t *testing.T) { nfTestWindowsTunStack(t, stack, family) })
+				}
+			}
 		})
 	}
 }
 
-func nfTunRouteAliases(t *testing.T) string {
+func nfTunRouteAliases(t *testing.T, prefix string) string {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
-		"$ErrorActionPreference = 'Stop'; Get-NetRoute -AddressFamily IPv4 | Where-Object DestinationPrefix -eq '198.51.100.77/32' | Select-Object -ExpandProperty InterfaceAlias")
+		"$ErrorActionPreference = 'Stop'; Get-NetRoute | Where-Object DestinationPrefix -eq '"+prefix+"' | Select-Object -ExpandProperty InterfaceAlias")
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("query test route: %v: %s", err, out)
@@ -48,11 +52,21 @@ func nfTunRouteAliases(t *testing.T) string {
 	return strings.TrimSpace(string(out))
 }
 
-func nfTestWindowsTunStack(t *testing.T, stack string) {
+func nfTestWindowsTunStack(t *testing.T, stack, family string) {
 	t.Helper()
-	if existing := nfTunRouteAliases(t); existing != "" {
+	target, addr, prefix, include, exclude := nfTunTarget, "172.29.254.1/30", "198.51.100.77/32", "198.51.100.76/31", "198.51.100.76/32"
+	if family == "6" {
+		target, addr, prefix, include, exclude = "2001:db8::77", "fd42:29:254::1/126", "2001:db8::77/128", "2001:db8::76/127", "2001:db8::76/128"
+	}
+	if existing := nfTunRouteAliases(t, prefix); existing != "" {
 		t.Fatalf("test route already exists: %s", existing)
 	}
+	before := nfWindowsNetworkState(t)
+	defer func() {
+		if after := nfWindowsNetworkState(t); after != before {
+			t.Errorf("network state changed: before=%s after=%s", before, after)
+		}
+	}()
 	name := fmt.Sprintf("NF-CI-%d-%s", os.Getpid(), stack)
 	if _, err := net.InterfaceByName(name); err == nil {
 		t.Fatal("test adapter already exists")
@@ -65,11 +79,11 @@ func nfTestWindowsTunStack(t *testing.T, stack string) {
 	defer listener.Close()
 	httpServer := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.WriteString(w, r.URL.Path)
-	}), ReadHeaderTimeout: 5*time.Second}
+	}), ReadHeaderTimeout: 5 * time.Second}
 	defer httpServer.Close()
 	go httpServer.Serve(listener)
 
-	udp, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127,0,0,1)})
+	udp, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -88,14 +102,14 @@ func nfTestWindowsTunStack(t *testing.T, stack string) {
 	config := fmt.Sprintf(`{
 	  "log": {"level":"debug"},
 	  "inbounds": [{"type":"tun","tag":"tun","interface_name":%q,
-	    "address":["172.29.254.1/30"],"mtu":1400,"stack":%q,
+	    "address":[%q],"mtu":1400,"stack":%q,
 	    "auto_route":true,"strict_route":false,"dns_mode":"disabled",
-	    "route_address":["198.51.100.77/32"]}],
+	    "route_address":[%q],"route_exclude_address":[%q]}],
 	  "outbounds":[{"type":"direct","tag":"local","inet4_bind_address":"127.0.0.1"}],
 	  "route":{"auto_detect_interface":true,"rules":[
-	    {"inbound":["tun"],"ip_cidr":["198.51.100.77/32"],"action":"route","outbound":"local","override_address":"127.0.0.1"}
+	    {"inbound":["tun"],"ip_cidr":[%q],"action":"route","outbound":"local","override_address":"127.0.0.1"}
 	  ],"final":"local"}
-	}`, name, stack)
+	}`, name, addr, stack, include, exclude, prefix)
 	ctx := Context(t.Context())
 	var opts option.Options
 	if err := json.UnmarshalContext(ctx, []byte(config), &opts); err != nil {
@@ -110,9 +124,9 @@ func nfTestWindowsTunStack(t *testing.T, stack string) {
 		if err := instance.Close(); err != nil {
 			t.Errorf("close core: %v", err)
 		}
-		deadline := time.Now().Add(20*time.Second)
+		deadline := time.Now().Add(20 * time.Second)
 		for {
-			aliases := nfTunRouteAliases(t)
+			aliases := nfTunRouteAliases(t, prefix)
 			_, ifaceErr := net.InterfaceByName(name)
 			if aliases == "" && ifaceErr != nil {
 				t.Log("PASS adapter and test route removed")
@@ -122,7 +136,7 @@ func nfTestWindowsTunStack(t *testing.T, stack string) {
 				t.Errorf("cleanup incomplete: route aliases=%q interface error=%v", aliases, ifaceErr)
 				break
 			}
-			time.Sleep(500*time.Millisecond)
+			time.Sleep(500 * time.Millisecond)
 		}
 	}()
 	if err := instance.Start(); err != nil {
@@ -134,73 +148,184 @@ func nfTestWindowsTunStack(t *testing.T, stack string) {
 	}
 	// net.Interface.MTU on Windows reports the link/adapter MTU, not
 	// the per-address-family network-layer MTU configured by sing-tun.
-	// Query the IPv4 IP interface, and keep the 1400 assertion.
-	t.Logf("adapter MTU=%d; checking IPv4 network-layer MTU", iface.MTU)
+
+	t.Logf("adapter MTU=%d; checking IPv%s network-layer MTU", iface.MTU, family)
 	queryCtx, cancelQuery := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancelQuery()
-	query := fmt.Sprintf("$ErrorActionPreference = 'Stop'; (Get-NetIPInterface -InterfaceIndex %d -AddressFamily IPv4).NlMtu", iface.Index)
+	query := fmt.Sprintf("$ErrorActionPreference = 'Stop'; (Get-NetIPInterface -InterfaceIndex %d -AddressFamily IPv%s).NlMtu", iface.Index, family)
 	out, err := exec.CommandContext(queryCtx, "powershell.exe", "-NoProfile", "-NonInteractive", "-Command", query).CombinedOutput()
 	if err != nil {
-		t.Fatalf("query IPv4 MTU: %v: %s", err, out)
+		t.Fatalf("query IPv%s MTU: %v: %s", family, err, out)
 	}
 	if mtu := strings.TrimSpace(string(out)); mtu != "1400" {
-		t.Fatalf("unexpected IPv4 network-layer MTU %q; adapter MTU=%d", mtu, iface.MTU)
+		t.Fatalf("unexpected IPv%s network-layer MTU %q; adapter MTU=%d", family, mtu, iface.MTU)
 	}
 	addrs, err := iface.Addrs()
 	if err != nil {
 		t.Fatal(err)
 	}
 	foundAddress := false
-	for _, addr := range addrs {
-		if addr.String() == "172.29.254.1/30" {
+	for _, actual := range addrs {
+		if actual.String() == addr {
 			foundAddress = true
 		}
 	}
 	if !foundAddress {
-		t.Fatalf("configured TUN IPv4 address missing: %v", addrs)
+		t.Fatalf("configured TUN IPv%s address missing: %v", family, addrs)
 	}
-	t.Log("PASS IPv4 network-layer MTU 1400 and configured address")
-	if aliases := nfTunRouteAliases(t); !strings.EqualFold(aliases, name) {
+	t.Logf("PASS IPv%s network-layer MTU 1400 and configured address", family)
+	if aliases := nfTunRouteAliases(t, prefix); !strings.EqualFold(aliases, name) {
 		t.Fatalf("test route not exclusively on Wintun: %q", aliases)
 	}
 	t.Logf("PASS Wintun adapter %s and narrow route", name)
 
-	transport := &http.Transport{Proxy: nil, DisableKeepAlives: true}
-	defer transport.CloseIdleConnections()
-	client := &http.Client{Transport: transport, Timeout: 12*time.Second}
-	for i := 0; i < 3; i++ {
-		token := fmt.Sprintf("/nf-tun-%s-%d", stack, i)
-		url := fmt.Sprintf("http://%s:%d%s", nfTunTarget, listener.Addr().(*net.TCPAddr).Port, token)
-		response, err := client.Get(url)
+	if aliases := nfTunRouteAliases(t, exclude); aliases != "" {
+		t.Fatalf("excluded route present: %s", aliases)
+	}
+	nfCheckRoute(t, iface.Index, prefix, include)
+	t.Run("HTTP", func(t *testing.T) {
+		transport := &http.Transport{Proxy: nil, DisableKeepAlives: true}
+		defer transport.CloseIdleConnections()
+		client := &http.Client{Transport: transport, Timeout: 12 * time.Second}
+		for i := 0; i < 3; i++ {
+			token := fmt.Sprintf("/nf-tun-%s-%d", stack, i)
+			url := "http://" + net.JoinHostPort(target, fmt.Sprint(listener.Addr().(*net.TCPAddr).Port)) + token
+			response, err := client.Get(url)
+			if err != nil {
+				nfTCPDiagnostics(t)
+				t.Fatal(err)
+			}
+			body, readErr := io.ReadAll(response.Body)
+			response.Body.Close()
+			if readErr != nil || response.StatusCode != 200 || string(body) != token {
+				t.Fatalf("unexpected TCP payload: %d %q %v", response.StatusCode, body, readErr)
+			}
+		}
+		t.Log("PASS direct OS TCP via Wintun")
+
+	})
+	t.Run("UDP", func(t *testing.T) {
+		conn, err := net.DialTimeout("udp"+family, net.JoinHostPort(target, fmt.Sprint(udp.LocalAddr().(*net.UDPAddr).Port)), 5*time.Second)
 		if err != nil {
 			t.Fatal(err)
 		}
-		body, readErr := io.ReadAll(response.Body)
-		response.Body.Close()
-		if readErr != nil || response.StatusCode != 200 || string(body) != token {
-			t.Fatalf("unexpected TCP payload: %d %q %v", response.StatusCode, body, readErr)
+		defer conn.Close()
+		for i := 0; i < 3; i++ {
+			payload := []byte(fmt.Sprintf("nf-tun-udp-%s-%d", stack, i))
+			if err := conn.SetDeadline(time.Now().Add(12 * time.Second)); err != nil {
+				t.Fatal(err)
+			}
+			if i == 2 {
+				payload = bytes.Repeat([]byte{0xa5}, map[string]int{"4": 1372, "6": 1352}[family])
+			}
+			if _, err := conn.Write(payload); err != nil {
+				t.Fatal(err)
+			}
+			reply := make([]byte, 2048)
+			n, err := conn.Read(reply)
+			if err != nil || !bytes.Equal(reply[:n], payload) {
+				t.Fatalf("UDP echo failed: %q %v", reply[:n], err)
+			}
 		}
-	}
-	t.Log("PASS direct OS TCP via Wintun")
+		t.Log("PASS direct OS UDP via Wintun")
+	})
+	t.Run("HalfClose", func(t *testing.T) { nfHalfClose(t, target) })
+}
 
-	conn, err := net.DialTimeout("udp4", fmt.Sprintf("%s:%d", nfTunTarget, udp.LocalAddr().(*net.UDPAddr).Port), 5*time.Second)
+func nfCheckRoute(t *testing.T, index int, prefix, include string) {
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	script := fmt.Sprintf(`$ErrorActionPreference='Stop'
+ $routes=Get-NetRoute -InterfaceIndex %d
+ $r=@($routes | Where-Object DestinationPrefix -eq '%s')
+ if ($r.Count -ne 1 -or $r[0].RouteMetric -ne 0 -or ($routes | Where-Object DestinationPrefix -in @('%s','0.0.0.0/0','::/0'))) {throw ($routes | Out-String)}`, index, prefix, include)
+	if out, err := exec.CommandContext(ctx, "powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script).CombinedOutput(); err != nil {
+		t.Fatalf("route metric/scope: %v %s", err, out)
+	}
+}
+
+func nfTCPDiagnostics(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "powershell.exe", "-NoProfile", "-NonInteractive", "-Command", fmt.Sprintf(`Get-NetTCPConnection -OwningProcess %d | Format-Table LocalAddress,LocalPort,RemoteAddress,RemotePort,State
+ Get-NetFirewallRule -DisplayName 'sing-tun*' | Format-Table Enabled,Action,Direction,Profile`, os.Getpid())).CombinedOutput()
+	t.Logf("TCP diagnostics: %v %s", err, out)
+}
+
+func nfHalfClose(t *testing.T, target string) {
+	l, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer conn.Close()
+	defer l.Close()
+	deadline := time.Now().Add(12 * time.Second)
+	if err := l.SetDeadline(deadline); err != nil {
+		t.Fatal(err)
+	}
+	var clients []*net.TCPConn
 	for i := 0; i < 3; i++ {
-		payload := []byte(fmt.Sprintf("nf-tun-udp-%s-%d", stack, i))
-		if err := conn.SetDeadline(time.Now().Add(12*time.Second)); err != nil {
+		c, err := net.DialTimeout("tcp", net.JoinHostPort(target, fmt.Sprint(l.Addr().(*net.TCPAddr).Port)), 4*time.Second)
+		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := conn.Write(payload); err != nil {
+		defer c.Close()
+		client := c.(*net.TCPConn)
+		clients = append(clients, client)
+		if err := client.SetDeadline(deadline); err != nil {
 			t.Fatal(err)
 		}
-		reply := make([]byte, 2048)
-		n, err := conn.Read(reply)
-		if err != nil || !bytes.Equal(reply[:n], payload) {
-			t.Fatalf("UDP echo failed: %q %v", reply[:n], err)
+		if _, err := client.Write([]byte{byte(i)}); err != nil {
+			t.Fatal(err)
 		}
 	}
-	t.Log("PASS direct OS UDP via Wintun")
+	for _, c := range clients {
+		if err := c.CloseWrite(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for range clients {
+		peer, err := l.AcceptTCP()
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer peer.Close()
+		if err := peer.SetDeadline(deadline); err != nil {
+			t.Fatal(err)
+		}
+		b, err := io.ReadAll(io.LimitReader(peer, 2))
+		if err != nil || len(b) != 1 {
+			t.Fatalf("backend EOF %x %v", b, err)
+		}
+		if _, err = peer.Write(b); err != nil {
+			t.Fatal(err)
+		}
+		if err = peer.CloseWrite(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i, c := range clients {
+		b, err := io.ReadAll(io.LimitReader(c, 2))
+		if err != nil || !bytes.Equal(b, []byte{byte(i)}) {
+			t.Fatalf("reply after FIN %x %v", b, err)
+		}
+	}
+}
+
+// Compare stable fields only. Route age and lifetimes change during the test.
+func nfWindowsNetworkState(t *testing.T) string {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	script := `$ErrorActionPreference='Stop'
+ Get-NetIPInterface | Sort-Object InterfaceIndex,AddressFamily | ForEach-Object {
+ "$($_.InterfaceIndex) $($_.AddressFamily) $($_.WeakHostSend) $($_.InterfaceMetric) $($_.AutomaticMetric)"
+ }
+ Get-NetRoute | Where-Object DestinationPrefix -in @('0.0.0.0/0','::/0') | Sort-Object InterfaceIndex,DestinationPrefix,NextHop | ForEach-Object {
+ "$($_.InterfaceIndex) $($_.DestinationPrefix) $($_.NextHop) $($_.RouteMetric)"
+ }`
+	out, err := exec.CommandContext(ctx, "powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script).CombinedOutput()
+	if err != nil {
+		t.Fatalf("snapshot: %v %s", err, out)
+	}
+	return string(out)
 }

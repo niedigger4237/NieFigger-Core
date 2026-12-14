@@ -103,6 +103,6 @@ jobs:
           $ldflags = (Get-Content release/LDFLAGS -Raw).Trim()
           go -C ../sing-tun-nf test -mod=readonly -count=1 -timeout=1m -tags=nf_windows_tun_integration -run "^TestNFSessionRollback$" -v .
           $rollback = $LASTEXITCODE
-          go test -mod=readonly -count=1 -timeout=6m "-tags=$env:NF_TAGS,nf_windows_tun_integration" "-ldflags=$ldflags" -run '^TestNFWindowsTunLifecycle$' -v ./include
+          go test -mod=readonly -count=1 -timeout=12m "-tags=$env:NF_TAGS,nf_windows_tun_integration" "-ldflags=$ldflags" -run '^TestNFWindowsTunLifecycle$' -v ./include
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           if ($rollback -ne 0) { exit $rollback }
