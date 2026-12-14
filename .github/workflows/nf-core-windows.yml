@@ -70,6 +70,13 @@ jobs:
           $ldflags = (Get-Content release/LDFLAGS -Raw).Trim()
           go test -mod=readonly -count=1 -timeout=5m "-tags=$env:NF_TAGS" "-ldflags=$ldflags" -run '^Test(NF|NieFigger|PublicServer)' -v ./common/dialer ./transport/wireguard
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Native Windows RIO datagram and reserved-byte regressions
+        if: ${{ !cancelled() && steps.core_build.outcome == 'success' }}
+        working-directory: source/wireguard-nf
+        shell: pwsh
+        run: |
+          go test -mod=readonly -count=1 -timeout=2m -v ./conn ./internal/nfreserved
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Native Windows WireGuard device regressions
         if: ${{ !cancelled() && steps.core_build.outcome == 'success' }}
         working-directory: source/wireguard-nf

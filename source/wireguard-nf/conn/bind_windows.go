@@ -15,7 +15,6 @@ import (
 	"sync/atomic"
 	"unsafe"
 
-	"github.com/sagernet/sing/common"
 	"github.com/sagernet/sing/common/control"
 	M "github.com/sagernet/sing/common/metadata"
 	"github.com/sagernet/wireguard-go/conn/winrio"
@@ -458,9 +457,8 @@ func (bind *WinRingBind) receiveIPv4(bufs [][]byte, sizes []int, eps []Endpoint)
 	bind.mu.RLock()
 	defer bind.mu.RUnlock()
 	n, ep, err := bind.v4.Receive(bufs[0], &bind.isOpen)
-	if n > 3 {
-		common.ClearArray(bufs[0][1:4])
-	}
+	// Preserve the full datagram. The device layer alone normalizes
+	// explicitly configured plain-WireGuard reserved bytes.
 	sizes[0] = n
 	eps[0] = ep
 	return 1, err
@@ -470,9 +468,8 @@ func (bind *WinRingBind) receiveIPv6(bufs [][]byte, sizes []int, eps []Endpoint)
 	bind.mu.RLock()
 	defer bind.mu.RUnlock()
 	n, ep, err := bind.v6.Receive(bufs[0], &bind.isOpen)
-	if n > 3 {
-		common.ClearArray(bufs[0][1:4])
-	}
+	// Preserve the full datagram. The device layer alone normalizes
+	// explicitly configured plain-WireGuard reserved bytes.
 	sizes[0] = n
 	eps[0] = ep
 	return 1, err
