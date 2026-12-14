@@ -291,6 +291,20 @@ func TestNFWindowsWFPScopedFilter(t *testing.T) {
 	if os.Getenv("NF_WINDOWS_TUN_TEST") != "1" {
 		t.Skip("requires disposable elevated Windows runner")
 	}
+	// Use a separate process with the same executable identity, so the
+	// client is independent of the listener's process and socket state.
+	if address := os.Getenv("NF_WFP_PROBE_ADDRESS"); address != "" {
+		conn, err := net.DialTimeout(os.Getenv("NF_WFP_PROBE_NETWORK"), address, 3*time.Second)
+		if err == nil {
+			conn.Close()
+			os.Exit(0)
+		}
+		if errors.Is(err, windows.WSAEACCES) {
+			os.Exit(37)
+		}
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(38)
+	}
 	for _, family := range []string{"4", "6"} {
 		t.Run("IPv"+family, func(t *testing.T) {
 			network, host, layerKey := "tcp4", "127.0.0.1", winsys.FWPM_LAYER_ALE_AUTH_CONNECT_V4
@@ -317,11 +331,18 @@ func TestNFWindowsWFPScopedFilter(t *testing.T) {
 			}
 			target, control := listen(), listen()
 			dial := func(l net.Listener) error {
-				c, err := net.DialTimeout(network, l.Addr().String(), 3*time.Second)
+				ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+				defer cancel()
+				cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestNFWindowsWFPScopedFilter$")
+				cmd.Env = append(os.Environ(), "NF_WFP_PROBE_ADDRESS="+l.Addr().String(), "NF_WFP_PROBE_NETWORK="+network)
+				out, err := cmd.CombinedOutput()
 				if err == nil {
-					c.Close()
+					return nil
 				}
-				return err
+				if cmd.ProcessState != nil && cmd.ProcessState.ExitCode() == 37 {
+					return windows.WSAEACCES
+				}
+				return fmt.Errorf("probe %s: %w: %s", l.Addr(), err, out)
 			}
 			for _, l := range []net.Listener{target, control} {
 				if err := dial(l); err != nil {
@@ -379,6 +400,24 @@ func TestNFWindowsWFPScopedFilter(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
+				// Read back the actual filter registered with the Windows engine.
+				// Use the documented API in the test only; do not change the
+				// production binding or the filter's scope.
+				getFilter := windows.NewLazySystemDLL("fwpuclnt.dll").NewProc("FwpmFilterGetById0")
+				if err := getFilter.Find(); err != nil {
+					t.Fatal(err)
+				}
+				var installed *winsys.FWPM_FILTER0
+				status, _, _ := getFilter.Call(engine, uintptr(id), uintptr(unsafe.Pointer(&installed)))
+				if status != 0 || installed == nil {
+					t.Fatalf("read back WFP filter %d: status=%#x", id, status)
+				}
+				defer winsys.FwpmFreeMemory0(unsafe.Pointer(&installed))
+				if installed.FilterId != id || installed.LayerKey != layerKey || installed.SubLayerKey != key ||
+					installed.Action.Type != winsys.FWP_ACTION_BLOCK || installed.NumFilterConditions != uint32(len(conditions)) {
+					t.Fatalf("installed filter mismatch: id=%d action=%#x conditions=%d", installed.FilterId, installed.Action.Type, installed.NumFilterConditions)
+				}
+				t.Logf("WFP readback: id=%d layer=%v action=%#x conditions=%d flags=%#x", installed.FilterId, installed.LayerKey, installed.Action.Type, installed.NumFilterConditions, installed.Flags)
 				if err := dial(target); !errors.Is(err, windows.WSAEACCES) {
 					t.Errorf("target must be denied with WSAEACCES, got %v", err)
 				} else {
