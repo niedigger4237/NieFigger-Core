@@ -42,6 +42,10 @@ def main():
         ("wireguard", None),
         ("awg-1-fixed", {"jc": 2, "jmin": 10, "jmax": 30, "s1": 7, "s2": 13,
                          "h1": 1000, "h2": 2000, "h3": 3000, "h4": 4000}),
+        ("awg-fixed-s4", {"jc": 2, "jmin": 10, "jmax": 30, "s1": 7, "s2": 13,
+                          "s4": 21, "h1": 1000, "h2": 2000, "h3": 3000, "h4": 4000}),
+        ("awg-ranged-no-s4", {"jc": 2, "jmin": 10, "jmax": 30, "s1": 7, "s2": 13,
+                              "h1": "1000-1010", "h2": "2000-2010", "h3": "3000-3010", "h4": "4000-4010"}),
         ("awg-2-ranged", {"jc": 2, "jmin": 10, "jmax": 30, "s1": 7, "s2": 13,
                           "s3": 5, "s4": 21, "h1": "1000-1010", "h2": "2000-2010",
                           "h3": "3000-3010", "h4": "4000-4010"}),
@@ -60,10 +64,10 @@ def main():
                     a_port, b_port, local = ports()
                     a = endpoint("wg-server", SERVER_IP, a_priv, a_port, CLIENT_IP, b_pub, b_port, awg)
                     b = endpoint("wg-client", CLIENT_IP, b_priv, b_port, SERVER_IP, a_pub, a_port, awg)
-                    server = {"log": {"level": "info"}, "endpoints": [a],
+                    server = {"log": {"level": "debug" if awg is not None else "info"}, "endpoints": [a],
                               "outbounds": [{"type": "direct", "tag": "direct"}],
                               "route": {"final": "direct"}}
-                    client = {"log": {"level": "info"}, "endpoints": [b],
+                    client = {"log": {"level": "debug" if awg is not None else "info"}, "endpoints": [b],
                               "inbounds": [{"type": "mixed", "tag": "local", "listen": HOST, "listen_port": local}],
                               "route": {"final": "wg-client"}}
                     # The peer's local tunnel IP is translated to loopback by the
@@ -85,7 +89,7 @@ def main():
             udp_backend.shutdown()
     if failures:
         raise SystemExit("Failed WireGuard loopbacks: " + ", ".join(failures))
-    print("PASS all 3 WireGuard endpoint loopbacks", flush=True)
+    print(f"PASS all {len(cases)} WireGuard endpoint loopbacks", flush=True)
 
 if __name__ == "__main__":
     main()

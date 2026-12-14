@@ -34,6 +34,7 @@ jobs:
         with:
           python-version: '3.13'
       - name: Build release-pinned Windows CLI
+        id: core_build
         shell: pwsh
         run: ./buildScript/windows/build.ps1
       - name: Local HTTP proxy runtime smoke
@@ -70,6 +71,7 @@ jobs:
           go test -mod=readonly -count=1 -timeout=5m "-tags=$env:NF_TAGS" "-ldflags=$ldflags" -run '^Test(NF|NieFigger|PublicServer)' -v ./common/dialer ./transport/wireguard
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Native Windows WireGuard device regressions
+        if: ${{ !cancelled() && steps.core_build.outcome == 'success' }}
         working-directory: source/wireguard-nf
         shell: pwsh
         run: |

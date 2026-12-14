@@ -234,6 +234,10 @@ func obfuscationConfigs(t *testing.T) map[string]string {
 	return map[string]string{
 		"baseline_no_obfuscation": "",
 
+		"nf_awg_fixed_no_s4": "jc=2\njmin=10\njmax=30\ns1=7\ns2=13\nh1=1000\nh2=2000\nh3=3000\nh4=4000\n",
+		"nf_awg_fixed_s4": "jc=2\njmin=10\njmax=30\ns1=7\ns2=13\ns4=21\nh1=1000\nh2=2000\nh3=3000\nh4=4000\n",
+		"nf_awg_ranged_no_s4": "jc=2\njmin=10\njmax=30\ns1=7\ns2=13\nh1=1000-1010\nh2=2000-2010\nh3=3000-3010\nh4=4000-4010\n",
+
 		"s1s4_padding_only": "s1=7\ns2=13\ns3=5\ns4=21\n",
 
 		"s1s4_large_padding": "s1=64\ns2=64\ns3=64\ns4=64\n",
