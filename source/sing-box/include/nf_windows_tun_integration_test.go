@@ -132,9 +132,34 @@ func nfTestWindowsTunStack(t *testing.T, stack string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if iface.MTU != 1400 {
-		t.Fatalf("unexpected interface MTU %d", iface.MTU)
+	// net.Interface.MTU on Windows reports the link/adapter MTU, not
+	// the per-address-family network-layer MTU configured by sing-tun.
+	// Query the IPv4 IP interface, and keep the 1400 assertion.
+	t.Logf("adapter MTU=%d; checking IPv4 network-layer MTU", iface.MTU)
+	queryCtx, cancelQuery := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancelQuery()
+	query := fmt.Sprintf("$ErrorActionPreference = 'Stop'; (Get-NetIPInterface -InterfaceIndex %d -AddressFamily IPv4).NlMtu", iface.Index)
+	out, err := exec.CommandContext(queryCtx, "powershell.exe", "-NoProfile", "-NonInteractive", "-Command", query).CombinedOutput()
+	if err != nil {
+		t.Fatalf("query IPv4 MTU: %v: %s", err, out)
 	}
+	if mtu := strings.TrimSpace(string(out)); mtu != "1400" {
+		t.Fatalf("unexpected IPv4 network-layer MTU %q; adapter MTU=%d", mtu, iface.MTU)
+	}
+	addrs, err := iface.Addrs()
+	if err != nil {
+		t.Fatal(err)
+	}
+	foundAddress := false
+	for _, addr := range addrs {
+		if addr.String() == "172.29.254.1/30" {
+			foundAddress = true
+		}
+	}
+	if !foundAddress {
+		t.Fatalf("configured TUN IPv4 address missing: %v", addrs)
+	}
+	t.Log("PASS IPv4 network-layer MTU 1400 and configured address")
 	if aliases := nfTunRouteAliases(t); !strings.EqualFold(aliases, name) {
 		t.Fatalf("test route not exclusively on Wintun: %q", aliases)
 	}
