@@ -49,6 +49,10 @@ type NativeTun struct {
 }
 
 func New(options Options) (WinTun, error) {
+	return newWindowsTun(options, (*wintun.Adapter).StartSession)
+}
+
+func newWindowsTun(options Options, start func(*wintun.Adapter, uint32) (wintun.Session, error)) (WinTun, error) {
 	if options.FileDescriptor != 0 {
 		return nil, os.ErrInvalid
 	}
@@ -67,7 +71,7 @@ func New(options Options) (WinTun, error) {
 		adapter: adapter,
 		options: options,
 	}
-	session, err := adapter.StartSession(0x800000)
+	session, err := start(adapter, 0x800000)
 	if err != nil {
 		return nil, err
 	}
