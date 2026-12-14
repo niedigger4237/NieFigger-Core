@@ -53,7 +53,7 @@ func (c *DefaultDialerClient) Close() {
 		return
 	}
 	c.closed = true
-	c.client.Transport = force_close.ResetTransport(c.client.Transport)
+	force_close.ResetTransport(c.client.Transport)
 }
 
 func (c *DefaultDialerClient) IsClosed() bool {
@@ -62,16 +62,20 @@ func (c *DefaultDialerClient) IsClosed() bool {
 	return c.closed
 }
 
-func (c *DefaultDialerClient) OpenStream(ctx context.Context, url string, sessionId string, body io.Reader, uploadOnly bool) (wrc io.ReadCloser, remoteAddr, localAddr net.Addr, err error) {
+func (c *DefaultDialerClient) OpenStream(ctx context.Context, url string, sessionId string, body io.Reader, uploadOnly bool) (io.ReadCloser, net.Addr, net.Addr, error) {
 	// this is done when the TCP/UDP connection to the server was established,
 	// and we can unblock the Dial function and print correct net addresses in
 	// logs
-	gotConn := done.New()
+	type result struct {
+		remote, local net.Addr
+		err           error
+	}
+	ready := make(chan result, 1)
+	var first sync.Once
+	signal := func(r result) { first.Do(func() { ready <- r }) }
 	ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
 		GotConn: func(connInfo httptrace.GotConnInfo) {
-			remoteAddr = connInfo.Conn.RemoteAddr()
-			localAddr = connInfo.Conn.LocalAddr()
-			gotConn.Close()
+			signal(result{connInfo.Conn.RemoteAddr(), connInfo.Conn.LocalAddr(), nil})
 		},
 	})
 	method := "GET" // stream-down
@@ -85,16 +89,15 @@ func (c *DefaultDialerClient) OpenStream(ctx context.Context, url string, sessio
 		return nil, nil, nil, err
 	}
 	FillStreamRequest(req, sessionId, "", c.options)
-	wrc = &WaitReadCloser{wait: done.New(), Cancel: cancel}
+	wrc := &WaitReadCloser{wait: done.New(), Cancel: cancel}
 	go func() {
-		var resp *http.Response
-		resp, err = c.client.Do(req)
+		resp, err := c.client.Do(req)
 		if err != nil {
 			if !uploadOnly && !errors.Is(err, context.Canceled) { // stream-down is enough
 				c.Close()
 			}
 			cancel()
-			gotConn.Close()
+			signal(result{err: err})
 			common.Close(body)
 			wrc.Close()
 			return
@@ -107,10 +110,21 @@ func (c *DefaultDialerClient) OpenStream(ctx context.Context, url string, sessio
 			wrc.Close()
 			return
 		}
-		wrc.(*WaitReadCloser).Set(resp.Body)
+		wrc.Set(resp.Body)
 	}()
-	<-gotConn.Wait()
-	return
+	// Cancellation belongs to the dial only. A returned stream owns its context.
+	select {
+	case r := <-ready:
+		if r.err != nil {
+			cancel()
+			return nil, nil, nil, r.err
+		}
+		return wrc, r.remote, r.local, nil
+	case <-ctx.Done():
+		cancel()
+		common.Close(body)
+		return nil, nil, nil, ctx.Err()
+	}
 }
 
 func (c *DefaultDialerClient) PostPacket(ctx context.Context, url string, sessionId string, seqStr string, payload buf.MultiBuffer) error {

@@ -1,7 +1,7 @@
 name: NF Core Auto Select regression
 on:
   push:
-    branches: [experiment/nf-core-auto-select, experiment/nf-core-weighted-auto-select]
+    branches: [experiment/nf-core-auto-select, experiment/nf-core-weighted-auto-select, experiment/nf-core-xhttp-auto-select]
     paths:
       - 'source/**'
       - 'buildScript/december/**'
@@ -18,7 +18,7 @@ env:
   NF_TAGS: 'with_gvisor,with_quic,with_dhcp,with_wireguard,with_utls,with_clash_api,badlinkname,tfogo_checklinkname0'
 jobs:
   regression:
-    if: github.ref == 'refs/heads/experiment/nf-core-auto-select' || github.ref == 'refs/heads/experiment/nf-core-weighted-auto-select'
+    if: github.ref == 'refs/heads/experiment/nf-core-auto-select' || github.ref == 'refs/heads/experiment/nf-core-weighted-auto-select' || github.ref == 'refs/heads/experiment/nf-core-xhttp-auto-select'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
@@ -37,7 +37,7 @@ jobs:
         working-directory: source/sing-box
         run: |
           go test -race -count=3 -timeout=3m -ldflags=-checklinkname=0 -tags "$NF_TAGS" \
-            -v ./transport/v2raygrpclite ./include ./route ./option ./adapter ./adapter/outbound ./parser/singbox
+            -v ./transport/v2rayxhttp ./transport/v2raygrpclite ./include ./route ./option ./adapter ./adapter/outbound ./parser/singbox
       - name: Clash API, accounting, recovery and existing NF regressions
         working-directory: source/sing-box
         run: |
@@ -46,7 +46,7 @@ jobs:
             ./common/chainstats ./common/trafficcontrol ./common/dialer ./common/urltest
 
   verification:
-    if: github.ref == 'refs/heads/experiment/nf-core-auto-select' || github.ref == 'refs/heads/experiment/nf-core-weighted-auto-select'
+    if: github.ref == 'refs/heads/experiment/nf-core-auto-select' || github.ref == 'refs/heads/experiment/nf-core-weighted-auto-select' || github.ref == 'refs/heads/experiment/nf-core-xhttp-auto-select'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -64,7 +64,7 @@ jobs:
         if: matrix.check == 'vet'
         working-directory: source/sing-box
         run: |
-          go vet -tags "$NF_TAGS" ./protocol/group/... ./include ./route ./experimental/clashapi \
+          go vet -tags "$NF_TAGS" ./transport/v2rayxhttp ./protocol/group/... ./include ./route ./experimental/clashapi \
             ./option ./boxapi ./adapter ./common/trafficcontrol ./common/chainstats ./parser/singbox \
             ./experimental/v2rayapi ./common/dialer ./adapter/outbound ./common/urltest
       - name: Compile Android ARM64 Go packages
