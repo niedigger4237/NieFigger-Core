@@ -12,9 +12,11 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	mDNS "github.com/miekg/dns"
 	box "github.com/sagernet/sing-box"
 	"github.com/sagernet/sing-box/option"
 	"github.com/sagernet/sing/common/json"
@@ -99,17 +101,69 @@ func nfTestWindowsTunStack(t *testing.T, stack, family string) {
 		}
 	}()
 
+	// Use a private loopback DNS upstream; no external resolver or changes
+	// to the runner's native DNS settings are needed.
+	dnsListener, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dnsListener.Close()
+	var dnsQueries atomic.Int32
+	dnsReady := make(chan struct{})
+	dnsDone := make(chan error, 1)
+	dnsServer := &mDNS.Server{
+		PacketConn: dnsListener,
+		NotifyStartedFunc: func() { close(dnsReady) },
+		Handler: mDNS.HandlerFunc(func(w mDNS.ResponseWriter, req *mDNS.Msg) {
+			reply := new(mDNS.Msg)
+			reply.SetReply(req)
+			if len(req.Question) != 1 || !strings.HasSuffix(strings.ToLower(req.Question[0].Name), ".nf-wintun.invalid.") {
+				reply.Rcode = mDNS.RcodeRefused
+			} else {
+				q := req.Question[0]
+				hdr := mDNS.RR_Header{Name: q.Name, Rrtype: q.Qtype, Class: mDNS.ClassINET, Ttl: 60}
+				switch q.Qtype {
+				case mDNS.TypeA:
+					reply.Answer = []mDNS.RR{&mDNS.A{Hdr: hdr, A: net.IPv4(192, 0, 2, 42)}}
+					dnsQueries.Add(1)
+				case mDNS.TypeAAAA:
+					reply.Answer = []mDNS.RR{&mDNS.AAAA{Hdr: hdr, AAAA: net.ParseIP("2001:db8::42")}}
+					dnsQueries.Add(1)
+				default:
+					reply.Rcode = mDNS.RcodeNotImplemented
+				}
+			}
+			_ = w.WriteMsg(reply)
+		}),
+	}
+	go func() { dnsDone <- dnsServer.ActivateAndServe() }()
+	select {
+	case <-dnsReady:
+	case err := <-dnsDone:
+		t.Fatalf("start DNS fixture: %v", err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("DNS fixture did not start")
+	}
+	defer func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if err := dnsServer.ShutdownContext(ctx); err != nil {
+			t.Errorf("stop DNS fixture: %v", err)
+		}
+	}()
 	config := fmt.Sprintf(`{
 	  "log": {"level":"debug"},
 	  "inbounds": [{"type":"tun","tag":"tun","interface_name":%q,
 	    "address":[%q],"mtu":1400,"stack":%q,
 	    "auto_route":true,"strict_route":false,"dns_mode":"disabled",
 	    "route_address":[%q],"route_exclude_address":[%q]}],
+	  "dns":{"servers":[{"type":"udp","tag":"fixture","server":"127.0.0.1","server_port":%d,"detour":"local"}],"final":"fixture","disable_cache":true},
 	  "outbounds":[{"type":"direct","tag":"local","inet4_bind_address":"127.0.0.1"}],
 	  "route":{"auto_detect_interface":true,"rules":[
+	    {"inbound":["tun"],"ip_cidr":[%q],"port":[53],"action":"hijack-dns"},
 	    {"inbound":["tun"],"ip_cidr":[%q],"action":"route","outbound":"local","override_address":"127.0.0.1"}
 	  ],"final":"local"}
-	}`, name, addr, stack, include, exclude, prefix)
+	}`, name, addr, stack, include, exclude, dnsListener.LocalAddr().(*net.UDPAddr).Port, prefix, prefix)
 	ctx := Context(t.Context())
 	var opts option.Options
 	if err := json.UnmarshalContext(ctx, []byte(config), &opts); err != nil {
@@ -233,6 +287,7 @@ func nfTestWindowsTunStack(t *testing.T, stack, family string) {
 		t.Log("PASS direct OS UDP via Wintun")
 	})
 	t.Run("HalfClose", func(t *testing.T) { nfHalfClose(t, target) })
+	t.Run("DNS", func(t *testing.T) { nfTestWindowsTunDNS(t, target, &dnsQueries) })
 }
 
 func nfCheckRoute(t *testing.T, index int, prefix, include string) {
@@ -373,4 +428,46 @@ func nfScopedTunFirewall(t *testing.T, name, cidr, family string) {
 		t.Fatalf("scoped firewall diagnostic rule (program=%q local=%s remote=%s): %v %s", executable, local, remote, err, out)
 	}
 	t.Logf("scoped firewall diagnostic: %s", out)
+}
+
+
+// Query the documentation-only address routed through Wintun, not the
+// loopback fixture. The upstream count proves DNS went through the router.
+func nfTestWindowsTunDNS(t *testing.T, target string, count *atomic.Int32) {
+	t.Helper()
+	before := count.Load()
+	for _, network := range []string{"udp", "tcp"} {
+		t.Run(network, func(t *testing.T) {
+			for _, qtype := range []uint16{mDNS.TypeA, mDNS.TypeAAAA} {
+				name := fmt.Sprintf("%s-%d.nf-wintun.invalid.", network, qtype)
+				req := new(mDNS.Msg)
+				req.SetQuestion(name, qtype)
+				client := &mDNS.Client{Net: network, Timeout: 8 * time.Second}
+				reply, _, err := client.Exchange(req, net.JoinHostPort(target, "53"))
+				if err != nil {
+					t.Fatalf("DNS %s type %d: %v", network, qtype, err)
+				}
+				if reply == nil || !reply.Response || reply.Id != req.Id || reply.Rcode != mDNS.RcodeSuccess ||
+					len(reply.Question) != 1 || reply.Question[0] != req.Question[0] || len(reply.Answer) != 1 {
+					t.Fatalf("unexpected DNS reply: %v", reply)
+				}
+				switch rr := reply.Answer[0].(type) {
+				case *mDNS.A:
+					if qtype != mDNS.TypeA || rr.Hdr.Name != name || !rr.A.Equal(net.IPv4(192, 0, 2, 42)) {
+						t.Fatalf("unexpected A response: %v", rr)
+					}
+				case *mDNS.AAAA:
+					if qtype != mDNS.TypeAAAA || rr.Hdr.Name != name || !rr.AAAA.Equal(net.ParseIP("2001:db8::42")) {
+						t.Fatalf("unexpected AAAA response: %v", rr)
+					}
+				default:
+					t.Fatalf("unexpected DNS answer: %v", rr)
+				}
+			}
+			t.Logf("PASS DNS %s A/AAAA via Wintun %s", network, target)
+		})
+	}
+	if got := count.Load() - before; got < 4 {
+		t.Errorf("expected at least four loopback upstream DNS requests, got %d", got)
+	}
 }
