@@ -1,7 +1,7 @@
 name: NF Core Auto Select regression
 on:
   push:
-    branches: [experiment/nf-core-auto-select]
+    branches: [experiment/nf-core-auto-select, experiment/nf-core-weighted-auto-select]
     paths:
       - 'source/**'
       - 'buildScript/december/**'
@@ -18,7 +18,7 @@ env:
   NF_TAGS: 'with_gvisor,with_quic,with_dhcp,with_wireguard,with_utls,with_clash_api,badlinkname,tfogo_checklinkname0'
 jobs:
   regression:
-    if: github.ref == 'refs/heads/experiment/nf-core-auto-select'
+    if: github.ref == 'refs/heads/experiment/nf-core-auto-select' || github.ref == 'refs/heads/experiment/nf-core-weighted-auto-select'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
@@ -46,7 +46,7 @@ jobs:
             ./common/chainstats ./common/trafficcontrol ./common/dialer ./common/urltest
 
   verification:
-    if: github.ref == 'refs/heads/experiment/nf-core-auto-select'
+    if: github.ref == 'refs/heads/experiment/nf-core-auto-select' || github.ref == 'refs/heads/experiment/nf-core-weighted-auto-select'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false

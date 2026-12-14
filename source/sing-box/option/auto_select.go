@@ -5,6 +5,7 @@ import "github.com/sagernet/sing/common/json/badoption"
 type AutoSelectOutboundOptions struct {
 	Members   []AutoSelectMember         `json:"members"`
 	Strategy  string                     `json:"strategy"`
+	Weights   []AutoSelectWeight         `json:"weights,omitempty"`
 	LeastLoad *AutoSelectLoadOptions     `json:"least_load,omitempty"`
 	Observer  *AutoSelectObserverOptions `json:"observer,omitempty"`
 }
@@ -39,4 +40,9 @@ type AutoSelectObserverOptions struct {
 	HTTPMethod           string             `json:"http_method,omitempty"`
 	Connectivity         string             `json:"connectivity,omitempty"`
 	ConnectivityOutbound string             `json:"connectivity_outbound,omitempty" reference:"outbound"`
+}
+
+type AutoSelectWeight struct {
+	Tag    string `json:"tag"`
+	Weight int64  `json:"weight"`
 }

@@ -183,7 +183,7 @@ func observedOptions(strategy string) option.AutoSelectOutboundOptions {
 }
 
 func TestAutoSelectStrategiesAndOutage(t *testing.T) {
-	for _, strategy := range []string{leastPing, leastLoad, random, roundRobin} {
+	for _, strategy := range []string{leastPing, leastLoad, random, roundRobin, weightedRandom, weightedRoundRobin} {
 		t.Run(strategy, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				m := autoManager()
@@ -205,6 +205,9 @@ func TestAutoSelectStrategiesAndOutage(t *testing.T) {
 					}
 				}
 				opts := observedOptions(strategy)
+				if strategy == weightedRandom || strategy == weightedRoundRobin {
+					opts.Weights = []option.AutoSelectWeight{{Tag: "edge-A", Weight: 2}}
+				}
 				if strategy == leastLoad {
 					opts.LeastLoad = &option.AutoSelectLoadOptions{Expected: 1, Costs: []option.AutoSelectCost{{Match: "edge-B", Value: 4}}}
 				}
@@ -247,10 +250,18 @@ func TestAutoSelectStrategiesAndOutage(t *testing.T) {
 }
 
 func TestAutoSelectBurstNetworkWakeAndStop(t *testing.T) {
+	for _, strategy := range []string{leastLoad, weightedRandom, weightedRoundRobin} {
+		t.Run(strategy, func(t *testing.T) { burstWake(t, strategy) })
+	}
+}
+func burstWake(t *testing.T, strategy string) {
 	synctest.Test(t, func(t *testing.T) {
 		ctx := pause.WithDefaultManager(t.Context())
 		pm := service.FromContext[pause.Manager](ctx)
-		opts := observedOptions(leastLoad)
+		opts := observedOptions(strategy)
+		if strategy != leastLoad {
+			opts.Weights = []option.AutoSelectWeight{{Tag: "edge-A", Weight: 1000000}}
+		}
 		opts.Observer.Type = "burstObservatory"
 		opts.Observer.EnableConcurrency = false
 		opts.Observer.Sampling = 1
@@ -290,7 +301,7 @@ func TestAutoSelectBurstNetworkWakeAndStop(t *testing.T) {
 		stalled.Store(true)
 		g.InterfaceUpdated(ctx)
 		synctest.Wait()
-		if _, err := g.SelectForConnection(ctx, "tcp"); err == nil || active.Load() != 1 {
+		if _, err := g.SelectForConnection(ctx, "tcp"); (err == nil) == (strategy == leastLoad) || active.Load() != 1 {
 			t.Fatal("old network result reused")
 		}
 		g.InterfaceUpdated(ctx)

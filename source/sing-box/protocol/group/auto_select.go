@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math/rand/v2"
 	"net"
 	"slices"
 	"sync"
@@ -45,8 +46,9 @@ type AutoSelect struct {
 	observer *autoselect.Observer
 	closed   bool
 
-	rotation         sync.Mutex
-	nextTCP, nextUDP int
+	rotation             sync.Mutex
+	nextTCP, nextUDP     int
+	smoothTCP, smoothUDP smoothRotation
 }
 
 func NewAutoSelect(ctx context.Context, _ adapter.Router, _ log.ContextLogger, tag string, opts option.AutoSelectOutboundOptions) (adapter.Outbound, error) {
@@ -110,8 +112,11 @@ func (s *AutoSelect) Close() error {
 }
 
 func (s *AutoSelect) InterfaceUpdated(ctx context.Context) {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if ctx.Err() == nil && !s.closed {
+		s.smoothTCP, s.smoothUDP = smoothRotation{}, smoothRotation{}
+	}
 	if ctx.Err() == nil && !s.closed && s.observer != nil {
 		s.observer.Refresh()
 	}
@@ -203,16 +208,31 @@ func (s *AutoSelect) SelectForConnection(ctx context.Context, network string) (a
 	if !s.ready() {
 		return nil, fmt.Errorf("%w: group %q inactive", ErrNoEligibleMember, s.Tag())
 	}
+	network = N.NetworkName(network)
+	var rotation *smoothRotation
+	if s.plan.weights != nil {
+		s.rotation.Lock()
+		defer s.rotation.Unlock()
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		rotation = &s.smoothTCP
+		if network == N.NetworkUDP {
+			rotation = &s.smoothUDP
+		}
+	}
 	var reports []autoselect.Observation
 	if s.observer != nil {
 		reports = s.observer.Snapshot()
 	}
-	network = N.NetworkName(network)
 	pool, err := s.pool(network, reports)
 	if err != nil {
 		return nil, err
 	}
 	if len(pool) == 0 {
+		if rotation != nil {
+			*rotation = smoothRotation{}
+		}
 		if s.observer != nil {
 			s.observer.RetryUnavailable()
 		}
@@ -220,6 +240,10 @@ func (s *AutoSelect) SelectForConnection(ctx context.Context, network string) (a
 	}
 	var index int
 	switch s.plan.strategy {
+	case weightedRoundRobin:
+		index = rotation.pick(pool, s.plan.weights)
+	case weightedRandom:
+		index = pickWeighted(pool, s.plan.weights, rand.Int64N)
 	case roundRobin:
 		next := &s.nextTCP
 		if network == N.NetworkUDP {

@@ -13,14 +13,17 @@ import (
 )
 
 const (
-	leastPing  = "leastPing"
-	leastLoad  = "leastLoad"
-	random     = "random"
-	roundRobin = "roundRobin"
+	leastPing          = "leastPing"
+	leastLoad          = "leastLoad"
+	random             = "random"
+	roundRobin         = "roundRobin"
+	weightedRoundRobin = "weightedRoundRobin"
+	weightedRandom     = "weightedRandom"
 )
 
 type autoSelectPlan struct {
 	strategy     string
+	weights      map[string]int64
 	members      []option.AutoSelectMember
 	dependencies []string
 	policy       autoselect.Policy
@@ -38,7 +41,7 @@ func newAutoSelectPlan(tag string, opts option.AutoSelectOutboundOptions) (*auto
 		if opts.Observer == nil {
 			return nil, errors.New("auto_select delay strategies require an observer")
 		}
-	case random, roundRobin:
+	case random, roundRobin, weightedRoundRobin, weightedRandom:
 	default:
 		return nil, errors.New("unknown auto_select strategy")
 	}
@@ -54,6 +57,11 @@ func newAutoSelectPlan(tag string, opts option.AutoSelectOutboundOptions) (*auto
 		tags[m.Tag], runtimeTags[m.Outbound] = true, true
 		originals = append(originals, m.Tag)
 		p.dependencies = append(p.dependencies, m.Outbound)
+	}
+	var err error
+	p.weights, err = validateWeights(opts, tags)
+	if err != nil {
+		return nil, err
 	}
 	if load := opts.LeastLoad; load != nil {
 		if opts.Strategy != leastLoad {
