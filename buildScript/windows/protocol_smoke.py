@@ -122,7 +122,7 @@ def main():
         cases = [
             ("vless-tcp", "vless", None, None, None),
             ("vless-ws", "vless", {"type": "ws", "path": "/nf-ws"}, None, None),
-            ("vless-xhttp", "vless", {"type": "xhttp", "path": "/nf-xhttp", "mode": "packet-up"}, None, None),
+            ("vless-xhttp", "vless", {"type": "xhttp", "path": "/nf-xhttp", "mode": "packet-up", "x_padding_bytes": "100-1000"}, None, None),
             ("vmess-tcp", "vmess", None, None, None),
             ("shadowsocks-aes-gcm", "shadowsocks", None, None, None),
             ("trojan-tls", "trojan", None, server_tls, client_tls),
