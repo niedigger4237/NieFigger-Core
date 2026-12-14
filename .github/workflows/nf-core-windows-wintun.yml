@@ -47,11 +47,11 @@ jobs:
           if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
             throw 'Wintun integration requires elevated Windows runner'
           }
-      - name: Native session failure, route plan and rollback
+      - name: Native session rollback, route plan, DNS configuration and WFP lifecycle
         working-directory: source/sing-tun-nf
         shell: pwsh
         run: |
-          go test -mod=readonly -count=1 -timeout=3m -tags=nf_windows_tun_integration -run '^TestNF(SessionRollback|WindowsRollback|WindowsRoutePlan)$' -v .
+          go test -mod=readonly -count=1 -timeout=3m -tags=nf_windows_tun_integration -run '^TestNF(SessionRollback|WindowsRollback|WindowsRoutePlan|WindowsDNSConfiguration|WindowsWFPDynamicSession)$' -v .
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
   stacks:
     name: Wintun / ${{ matrix.stack }}

@@ -15,9 +15,11 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unsafe"
 
 	"github.com/sagernet/sing-tun/internal/winipcfg"
 	"github.com/sagernet/sing-tun/internal/wintun"
+	"github.com/sagernet/sing-tun/internal/winsys"
 
 	"golang.org/x/sys/windows"
 )
@@ -161,4 +163,109 @@ func TestNFWindowsRollback(t *testing.T) {
 			}
 		}
 	})
+}
+
+// Validate the actual Windows per-interface DNS configuration without changing
+// the default route or enabling globally blocking Strict Route filters.
+func TestNFWindowsDNSConfiguration(t *testing.T) {
+	if os.Getenv("NF_WINDOWS_TUN_TEST") != "1" {
+		t.Skip("requires disposable elevated Windows runner")
+	}
+	query := func(script string) string {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		out, err := exec.CommandContext(ctx, "powershell.exe", "-NoProfile", "-NonInteractive", "-Command", "$ErrorActionPreference='Stop'; "+script).CombinedOutput()
+		if err != nil {
+			t.Fatalf("query Windows DNS: %v %s", err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	snapshot := func() string {
+		return query(`Get-DnsClientServerAddress | Sort-Object InterfaceIndex,AddressFamily | ForEach-Object { "$($_.InterfaceIndex) $($_.AddressFamily) $($_.ServerAddresses -join ',')" }`)
+	}
+	before := snapshot()
+	for _, mode := range []string{DNSModeDisabled, DNSModeNative, DNSModeHijack} {
+		t.Run(mode, func(t *testing.T) {
+			name := fmt.Sprintf("NF-DNSMode-%d-%s", os.Getpid(), mode)
+			if _, err := net.InterfaceByName(name); err == nil {
+				t.Fatal("test adapter already exists")
+			}
+			dev, err := New(Options{
+				Name: name, MTU: 1400, DNSMode: mode,
+				Inet4Address: []netip.Prefix{netip.MustParsePrefix("172.29.254.1/30")},
+				Inet6Address: []netip.Prefix{netip.MustParsePrefix("fd42:29:254::1/126")},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() {
+				if err := dev.Close(); err != nil {
+					t.Errorf("close DNS test adapter: %v", err)
+				}
+				nfAwaitRemoval(t, name)
+				if after := snapshot(); after != before {
+					t.Errorf("DNS configuration changed on existing interfaces: before=%q after=%q", before, after)
+				}
+			}()
+			iface, err := net.InterfaceByName(name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, family := range []string{"IPv4", "IPv6"} {
+				got := query(fmt.Sprintf("(Get-DnsClientServerAddress -InterfaceIndex %d -AddressFamily %s).ServerAddresses", iface.Index, family))
+				want := ""
+				if mode != DNSModeDisabled {
+					if family == "IPv4" {
+						want = "172.29.254.2"
+					} else {
+						want = "fd42:29:254::2"
+					}
+				}
+				if got != want {
+					t.Errorf("%s %s DNS servers: got %q want %q", mode, family, got, want)
+				} else {
+					t.Logf("PASS %s %s interface DNS=%q", mode, family, got)
+				}
+			}
+			registration := query(fmt.Sprintf("(Get-DnsClient -InterfaceIndex %d).RegisterThisConnectionsAddress", iface.Index))
+			if !strings.EqualFold(registration, "False") {
+				t.Errorf("unexpected DNS registration setting: %q", registration)
+			}
+		})
+	}
+}
+
+// Exercise the documented dynamic-session ownership contract with a unique,
+// empty sublayer. No filter is installed: this cannot block runner traffic.
+// Re-adding the same key in a new session proves removal on explicit close.
+func TestNFWindowsWFPDynamicSession(t *testing.T) {
+	if os.Getenv("NF_WINDOWS_TUN_TEST") != "1" {
+		t.Skip("requires disposable elevated Windows runner")
+	}
+	key, err := windows.GenerateGUID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for cycle := 0; cycle < 2; cycle++ {
+		func() {
+			var engine uintptr
+			session := &winsys.FWPM_SESSION0{Flags: winsys.FWPM_SESSION_FLAG_DYNAMIC}
+			if err := winsys.FwpmEngineOpen0(nil, winsys.RPC_C_AUTHN_DEFAULT, nil, session, unsafe.Pointer(&engine)); err != nil {
+				t.Fatal(err)
+			}
+			defer func() {
+				if err := winsys.FwpmEngineClose0(engine); err != nil {
+					t.Errorf("close WFP dynamic session: %v", err)
+				}
+			}()
+			layer := winsys.FWPM_SUBLAYER0{}
+			layer.SubLayerKey = key
+			layer.DisplayData = winsys.CreateDisplayData("NF CI dynamic session", "empty non-filtering test sublayer")
+			if err := winsys.FwpmSubLayerAdd0(engine, &layer, 0); err != nil {
+				t.Fatalf("cycle %d add dynamic sublayer: %v", cycle, err)
+			}
+		}()
+	}
+	t.Log("PASS dynamic WFP sublayer removed on session close and key reusable")
 }
