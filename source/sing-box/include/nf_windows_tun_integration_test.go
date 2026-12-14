@@ -358,19 +358,19 @@ func nfScopedTunFirewall(t *testing.T, name, cidr, family string) {
 	}
 	// Register cleanup before creating the rule, including partial failure.
 	t.Cleanup(func() {
-		out, err := run("Get-NetFirewallRule -Name "+quote(ruleName)+" -ErrorAction SilentlyContinue | Remove-NetFirewallRule")
+		out, err := run("$rule = Get-NetFirewallRule -PolicyStore PersistentStore -ErrorAction Stop | Where-Object Name -eq "+quote(ruleName)+"; if ($rule) { $rule | Remove-NetFirewallRule -ErrorAction Stop }")
 		if err != nil {
 			t.Errorf("remove diagnostic firewall rule: %v %s", err, out)
 		}
 	})
 	script := "New-NetFirewallRule -Name "+quote(ruleName)+" -DisplayName "+quote(ruleName)+
 		" -Direction Inbound -Action Allow -Enabled True -Profile Any -Protocol TCP -Program "+quote(executable)+
-		" -InterfaceAlias "+quote(name)+" -LocalAddress "+quote(local.String())+" -RemoteAddress "+quote(remote)+
+		" -LocalAddress "+quote(local.String())+" -RemoteAddress "+quote(remote)+
 		" | Out-Null; Get-NetFirewallRule -PolicyStore ActiveStore -Name "+quote(ruleName)+
 		" | Format-List Name,Enabled,Action,Direction,Profile,PrimaryStatus"
 	out, err := run(script)
 	if err != nil {
-		t.Fatalf("scoped firewall diagnostic rule: %v %s", err, out)
+		t.Fatalf("scoped firewall diagnostic rule (program=%q local=%s remote=%s): %v %s", executable, local, remote, err, out)
 	}
 	t.Logf("scoped firewall diagnostic: %s", out)
 }
