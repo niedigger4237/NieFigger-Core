@@ -282,3 +282,118 @@ func TestNFWindowsWFPDynamicSession(t *testing.T) {
 	}
 	t.Log("PASS dynamic WFP sublayer removed on session close and key reusable")
 }
+
+
+// Test WFP enforcement without installing the product's global Strict Route
+// policy. The block can match only this test executable, TCP, loopback and
+// one ephemeral destination port. A second listener is a negative control.
+func TestNFWindowsWFPScopedFilter(t *testing.T) {
+	if os.Getenv("NF_WINDOWS_TUN_TEST") != "1" {
+		t.Skip("requires disposable elevated Windows runner")
+	}
+	for _, family := range []string{"4", "6"} {
+		t.Run("IPv"+family, func(t *testing.T) {
+			network, host, layerKey := "tcp4", "127.0.0.1", winsys.FWPM_LAYER_ALE_AUTH_CONNECT_V4
+			if family == "6" {
+				network, host, layerKey = "tcp6", "::1", winsys.FWPM_LAYER_ALE_AUTH_CONNECT_V6
+			}
+			listen := func() net.Listener {
+				t.Helper()
+				l, err := net.Listen(network, net.JoinHostPort(host, "0"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { l.Close() })
+				go func() {
+					for {
+						c, err := l.Accept()
+						if err != nil {
+							return
+						}
+						c.Close()
+					}
+				}()
+				return l
+			}
+			target, control := listen(), listen()
+			dial := func(l net.Listener) error {
+				c, err := net.DialTimeout(network, l.Addr().String(), 3*time.Second)
+				if err == nil {
+					c.Close()
+				}
+				return err
+			}
+			for _, l := range []net.Listener{target, control} {
+				if err := dial(l); err != nil {
+					t.Fatalf("baseline loopback TCP: %v", err)
+				}
+			}
+			func() {
+				var engine uintptr
+				session := &winsys.FWPM_SESSION0{Flags: winsys.FWPM_SESSION_FLAG_DYNAMIC}
+				if err := winsys.FwpmEngineOpen0(nil, winsys.RPC_C_AUTHN_DEFAULT, nil, session, unsafe.Pointer(&engine)); err != nil {
+					t.Fatal(err)
+				}
+				defer func() {
+					if err := winsys.FwpmEngineClose0(engine); err != nil {
+						t.Errorf("close scoped WFP session: %v", err)
+					}
+				}()
+				key, err := windows.GenerateGUID()
+				if err != nil {
+					t.Fatal(err)
+				}
+				layer := winsys.FWPM_SUBLAYER0{SubLayerKey: key, Weight: 65535}
+				layer.DisplayData = winsys.CreateDisplayData("NF CI scoped filter", "test-only loopback TCP")
+				if err := winsys.FwpmSubLayerAdd0(engine, &layer, 0); err != nil {
+					t.Fatal(err)
+				}
+				appID, err := winsys.GetCurrentProcessAppID()
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer winsys.FwpmFreeMemory0(unsafe.Pointer(&appID))
+				ip6 := winsys.FWP_BYTE_ARRAY16{ByteArray16: netip.MustParseAddr("::1").As16()}
+				remote := winsys.FWP_CONDITION_VALUE0{Type: winsys.FWP_UINT32, Value: 0x7f000001}
+				if family == "6" {
+					remote = winsys.FWP_CONDITION_VALUE0{Type: winsys.FWP_BYTE_ARRAY16_TYPE, Value: uintptr(unsafe.Pointer(&ip6))}
+				}
+				conditions := []winsys.FWPM_FILTER_CONDITION0{
+					{FieldKey: winsys.FWPM_CONDITION_ALE_APP_ID, MatchType: winsys.FWP_MATCH_EQUAL, ConditionValue: winsys.FWP_CONDITION_VALUE0{Type: winsys.FWP_BYTE_BLOB_TYPE, Value: uintptr(unsafe.Pointer(appID))}},
+					{FieldKey: winsys.FWPM_CONDITION_IP_PROTOCOL, MatchType: winsys.FWP_MATCH_EQUAL, ConditionValue: winsys.FWP_CONDITION_VALUE0{Type: winsys.FWP_UINT8, Value: 6}},
+					{FieldKey: winsys.FWPM_CONDITION_IP_REMOTE_ADDRESS, MatchType: winsys.FWP_MATCH_EQUAL, ConditionValue: remote},
+					{FieldKey: winsys.FWPM_CONDITION_IP_REMOTE_PORT, MatchType: winsys.FWP_MATCH_EQUAL, ConditionValue: winsys.FWP_CONDITION_VALUE0{Type: winsys.FWP_UINT16, Value: uintptr(target.Addr().(*net.TCPAddr).Port)}},
+				}
+				filter := winsys.FWPM_FILTER0{
+					SubLayerKey: key, LayerKey: layerKey,
+					NumFilterConditions: uint32(len(conditions)), FilterCondition: &conditions[0],
+					Weight: winsys.FWP_VALUE0{Type: winsys.FWP_UINT8, Value: 15},
+				}
+				filter.DisplayData = winsys.CreateDisplayData("NF CI block test tuple", "test application and one loopback port")
+				filter.Action.Type = winsys.FWP_ACTION_BLOCK
+				var id uint64
+				err = winsys.FwpmFilterAdd0(engine, &filter, 0, &id)
+				runtime.KeepAlive(ip6)
+				runtime.KeepAlive(appID)
+				runtime.KeepAlive(conditions)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := dial(target); !errors.Is(err, windows.WSAEACCES) {
+					t.Errorf("target must be denied with WSAEACCES, got %v", err)
+				} else {
+					t.Log("PASS WFP blocked only the selected test connection")
+				}
+				if err := dial(control); err != nil {
+					t.Errorf("unmatched loopback control blocked: %v", err)
+				}
+			}()
+			for _, l := range []net.Listener{target, control} {
+				if err := dial(l); err != nil {
+					t.Fatalf("TCP not restored after WFP session close: %v", err)
+				}
+			}
+			t.Log("PASS loopback connectivity restored after dynamic filter cleanup")
+		})
+	}
+}

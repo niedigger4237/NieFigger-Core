@@ -51,7 +51,7 @@ jobs:
         working-directory: source/sing-tun-nf
         shell: pwsh
         run: |
-          go test -mod=readonly -count=1 -timeout=3m -tags=nf_windows_tun_integration -run '^TestNF(SessionRollback|WindowsRollback|WindowsRoutePlan|WindowsDNSConfiguration|WindowsWFPDynamicSession)$' -v .
+          go test -mod=readonly -count=1 -timeout=3m -tags=nf_windows_tun_integration -run '^TestNF(SessionRollback|WindowsRollback|WindowsRoutePlan|WindowsDNSConfiguration|WindowsWFPDynamicSession|WindowsWFPScopedFilter)$' -v .
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
   stacks:
     name: Wintun / ${{ matrix.stack }}
