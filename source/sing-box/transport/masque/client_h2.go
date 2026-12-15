@@ -23,6 +23,7 @@ import (
 )
 
 const h2DatagramCapsuleType uint64 = 0
+const maxH2CapsulePayload = 65535 + 40
 
 const (
 	ipv4HeaderLen = 20
@@ -34,6 +35,7 @@ func ConnectTunnelH2(ctx context.Context, dialer N.Dialer, tlsConfig aTLS.Config
 		return nil, nil, nil, errors.New("missing HTTP/2 TCP endpoint")
 	}
 
+	tlsConfig = tlsConfig.Clone()
 	tlsConfig.SetNextProtos([]string{"h2"})
 
 	conn, err := dialer.DialContext(ctx, N.NetworkTCP, M.SocksaddrFromNetIP(endpoint.AddrPort()))
@@ -50,6 +52,10 @@ func ConnectTunnelH2(ctx context.Context, dialer N.Dialer, tlsConfig aTLS.Config
 		return nil, nil, nil, err
 	}
 
+	if tlsConn.ConnectionState().NegotiatedProtocol != "h2" {
+		_ = tlsConn.Close()
+		return nil, nil, nil, errors.New("MASQUE HTTP/2 ALPN not negotiated")
+	}
 	tr := &http2.Transport{
 		ReadIdleTimeout: 30 * time.Second,
 	}
@@ -62,7 +68,8 @@ func ConnectTunnelH2(ctx context.Context, dialer N.Dialer, tlsConfig aTLS.Config
 	additionalHeaders := http.Header{
 		"User-Agent": []string{""},
 	}
-	template := uritemplate.MustNew(connectUri)
+	template, err := uritemplate.New(connectUri)
+	if err != nil { _ = cc.Close(); return nil, nil, nil, err }
 
 	h2Headers := additionalHeaders.Clone()
 	h2Headers.Set("cf-connect-proto", "cf-connect-ip")
@@ -115,8 +122,13 @@ func dialH2(ctx context.Context, rt http.RoundTripper, template *uritemplate.Tem
 
 	stop := context.AfterFunc(ctx, cancel)
 	rsp, err := rt.RoundTrip(req)
-	stop()
+	stopped := stop()
+	if err == nil && (!stopped || ctx.Err() != nil) {
+		err = ctx.Err()
+		if err == nil { err = context.Canceled }
+	}
 	if err != nil {
+		if rsp != nil && rsp.Body != nil { _ = rsp.Body.Close() }
 		cancel()
 		_ = pr.Close()
 		_ = pw.Close()
@@ -149,7 +161,7 @@ func authorityFromURL(u *url.URL) string {
 	if host == "" {
 		return u.Host
 	}
-	return host + ":443"
+	return net.JoinHostPort(host, "443")
 }
 
 type h2IpConn struct {
@@ -159,6 +171,8 @@ type h2IpConn struct {
 
 	closeChan chan struct{}
 	closeErr  error
+	closeOnce sync.Once
+	streamCloseErr error
 }
 
 func (c *h2IpConn) ReadPacket() (b []byte, err error) {
@@ -182,22 +196,7 @@ start:
 }
 
 func (c *h2IpConn) handleIncomingProxiedPacket(data []byte) error {
-	if len(data) == 0 {
-		return errors.New("connect-ip: empty packet")
-	}
-	switch v := ipVersion(data); v {
-	default:
-		return fmt.Errorf("connect-ip: unknown IP versions: %d", v)
-	case 4:
-		if len(data) < ipv4HeaderLen {
-			return fmt.Errorf("connect-ip: malformed datagram: too short")
-		}
-	case 6:
-		if len(data) < ipv6HeaderLen {
-			return fmt.Errorf("connect-ip: malformed datagram: too short")
-		}
-	}
-	return nil
+	return validateIPPacket(data)
 }
 
 func (c *h2IpConn) WritePacket(b []byte) (icmp []byte, err error) {
@@ -217,49 +216,36 @@ func (c *h2IpConn) WritePacket(b []byte) (icmp []byte, err error) {
 }
 
 func (c *h2IpConn) composeDatagram(b []byte) ([]byte, error) {
-	if len(b) == 0 {
-		return nil, nil
-	}
-	switch v := ipVersion(b); v {
-	default:
-		return nil, fmt.Errorf("connect-ip: unknown IP versions: %d", v)
+	if err := validateIPPacket(b); err != nil { return nil, err }
+	// Do not mutate the caller's packet when a write fails.
+	b = append([]byte(nil), b...)
+	switch ipVersion(b) {
 	case 4:
-		if len(b) < ipv4HeaderLen {
-			return nil, fmt.Errorf("connect-ip: IPv4 packet too short")
-		}
-		ttl := b[8]
-		if ttl <= 1 {
-			return nil, fmt.Errorf("connect-ip: datagram TTL too small: %d", ttl)
-		}
+		if b[8] <= 1 { return nil, errors.New("connect-ip: datagram TTL too small") }
 		b[8]--
-		binary.BigEndian.PutUint16(b[10:12], calculateIPv4Checksum(([ipv4HeaderLen]byte)(b[:ipv4HeaderLen])))
+		headerLen := int(b[0]&15)*4
+		binary.BigEndian.PutUint16(b[10:12], ipv4HeaderChecksum(b[:headerLen]))
 	case 6:
-		if len(b) < ipv6HeaderLen {
-			return nil, fmt.Errorf("connect-ip: IPv6 packet too short")
-		}
-		hopLimit := b[7]
-		if hopLimit <= 1 {
-			return nil, fmt.Errorf("connect-ip: datagram Hop Limit too small: %d", hopLimit)
-		}
+		if b[7] <= 1 { return nil, errors.New("connect-ip: datagram Hop Limit too small") }
 		b[7]--
 	}
 	return b, nil
 }
 
 func (c *h2IpConn) Close() error {
-	c.mu.Lock()
-	if c.closeErr == nil {
+	c.closeOnce.Do(func() {
+		c.mu.Lock()
 		c.closeErr = net.ErrClosed
 		close(c.closeChan)
-	}
-	c.mu.Unlock()
-	err := c.str.Close()
-	return err
+		c.mu.Unlock()
+		c.streamCloseErr = c.str.Close()
+	})
+	return c.streamCloseErr
 }
 
 func ipVersion(b []byte) uint8 { return b[0] >> 4 }
 
-func calculateIPv4Checksum(header [ipv4HeaderLen]byte) uint16 {
+func ipv4HeaderChecksum(header []byte) uint16 {
 	var sum uint32
 	for i := 0; i < len(header); i += 2 {
 		if i == 10 {
@@ -296,19 +282,24 @@ func (s *h2DatagramStream) ReceiveDatagram(_ context.Context) ([]byte, error) {
 		if err != nil {
 			return nil, err
 		}
-		payload := make([]byte, payloadLen)
+		if payloadLen > maxH2CapsulePayload {
+			return nil, errors.New("connect-ip: oversized HTTP/2 capsule")
+		}
+		if capsuleType != h2DatagramCapsuleType {
+			if _, err := io.CopyN(io.Discard, reader, int64(payloadLen)); err != nil { return nil, err }
+			continue
+		}
+		payload := make([]byte, int(payloadLen))
 		_, err = io.ReadFull(reader, payload)
 		if err != nil {
 			return nil, err
-		}
-		if capsuleType != h2DatagramCapsuleType {
-			continue
 		}
 		return payload, nil
 	}
 }
 
 func (s *h2DatagramStream) SendDatagram(data []byte) error {
+	if len(data) > maxH2CapsulePayload { return errors.New("connect-ip: oversized HTTP/2 datagram") }
 	frame := make([]byte, 0, quicvarint.Len(h2DatagramCapsuleType)+quicvarint.Len(uint64(len(data)))+len(data))
 	frame = quicvarint.Append(frame, h2DatagramCapsuleType)
 	frame = quicvarint.Append(frame, uint64(len(data)))
@@ -324,8 +315,7 @@ func (s *h2DatagramStream) SendDatagram(data []byte) error {
 }
 
 func (s *h2DatagramStream) Close() error {
-	_ = s.requestBody.Close()
-	err := s.responseBody.Close()
 	s.cancel()
-	return err
+	_ = s.requestBody.Close()
+	return s.responseBody.Close()
 }

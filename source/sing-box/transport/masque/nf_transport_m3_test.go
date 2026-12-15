@@ -1,0 +1,184 @@
+package masque
+
+import (
+	"bytes"
+	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/binary"
+	"errors"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+	"time"
+
+	connectip "github.com/Diniboy1123/connect-ip-go"
+	"github.com/sagernet/quic-go/http3"
+	"github.com/sagernet/quic-go/quicvarint"
+	boxTLS "github.com/sagernet/sing-box/common/tls"
+	"github.com/sagernet/sing-box/option"
+	M "github.com/sagernet/sing/common/metadata"
+)
+
+type nfLoopDialer struct{}
+func (nfLoopDialer) DialContext(ctx context.Context, network string, dest M.Socksaddr) (net.Conn, error) {
+	return (&net.Dialer{}).DialContext(ctx, network, dest.String())
+}
+func (nfLoopDialer) ListenPacket(ctx context.Context, _ M.Socksaddr) (net.PacketConn, error) {
+	return (&net.ListenConfig{}).ListenPacket(ctx, "udp4", "127.0.0.1:0")
+}
+
+func nfTLS(t *testing.T) (boxTLS.Config, tls.Certificate) {
+	t.Helper()
+	client, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil { t.Fatal(err) }
+	server, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil { t.Fatal(err) }
+	clientCert, err := GenerateCert(client, &client.PublicKey)
+	if err != nil { t.Fatal(err) }
+	serverCert, err := GenerateCert(server, &server.PublicKey)
+	if err != nil { t.Fatal(err) }
+	config, err := boxTLS.NewMASQUEClient(t.Context(), nil, "localhost", clientCert, client, &server.PublicKey, option.MASQUEOutboundTLSOptions{})
+	if err != nil { t.Fatal(err) }
+	std, err := config.STDConfig()
+	if err != nil { t.Fatal(err) }
+	if std.VerifyPeerCertificate(nil,nil) == nil { t.Fatal("empty peer certificate accepted") }
+	if err := std.VerifyPeerCertificate(serverCert,nil); err != nil { t.Fatal(err) }
+	if std.VerifyPeerCertificate(clientCert,nil) == nil { t.Fatal("wrong peer key accepted") }
+	return config,tls.Certificate{Certificate:serverCert,PrivateKey:server}
+}
+
+func nfPacket(v6 bool) []byte {
+	if v6 {
+		b:=make([]byte,48)
+		b[0]=0x60; b[6]=17; b[7]=64
+		binary.BigEndian.PutUint16(b[4:6],8)
+		copy(b[8:24],net.ParseIP("2001:db8::2").To16())
+		copy(b[24:40],net.ParseIP("2001:db8::3").To16())
+		binary.BigEndian.PutUint16(b[44:46],8)
+		return b
+	}
+	b:=make([]byte,28)
+	b[0]=0x45;b[8]=64;b[9]=17
+	binary.BigEndian.PutUint16(b[2:4],uint16(len(b)))
+	copy(b[12:16],[]byte{192,0,2,2})
+	copy(b[16:20],[]byte{192,0,2,3})
+	binary.BigEndian.PutUint16(b[24:26],8)
+	binary.BigEndian.PutUint16(b[10:12],ipv4HeaderChecksum(b[:20]))
+	return b
+}
+
+func nfCapsule(typ uint64,b []byte) []byte {
+	frame:=quicvarint.Append(nil,typ)
+	frame=quicvarint.Append(frame,uint64(len(b)))
+	return append(frame,b...)
+}
+
+func TestNFMasqueH2CapsuleBounds(t *testing.T) {
+	p:=nfPacket(false)
+	frame:=append(nfCapsule(99,[]byte("ignore")),nfCapsule(0,p)...)
+	stream:=h2DatagramStream{responseBody:io.NopCloser(bytes.NewReader(frame))}
+	got,err:=stream.ReceiveDatagram(t.Context())
+	if err!=nil||!bytes.Equal(got,p){t.Fatal("capsule roundtrip failed",err)}
+	oversized:=quicvarint.Append(quicvarint.Append(nil,0),1<<32)
+	stream2:=h2DatagramStream{responseBody:io.NopCloser(bytes.NewReader(oversized))}
+	if _,err:=stream2.ReceiveDatagram(t.Context());err==nil{t.Fatal("oversized capsule accepted")}
+	for _,b:=range [][]byte{nil,{0x45},p[:20],append(append([]byte(nil),p...),0)}{
+		if validateIPPacket(b)==nil{t.Fatal("invalid packet accepted")}
+	}
+	c:=h2IpConn{}
+	for _,v6:=range []bool{false,true}{
+		p:=nfPacket(v6); before:=bytes.Clone(p)
+		got,err:=c.composeDatagram(p)
+		if err!=nil||!bytes.Equal(p,before){t.Fatal("packet mutated or rejected",err)}
+		pos:=8;if v6{pos=7}
+		if got[pos]!=63{t.Fatal("TTL/hop limit not decremented")}
+	}
+}
+
+func TestNFMasqueH2LocalConnectIP(t *testing.T) {
+	conf,cert:=nfTLS(t)
+	server:=httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){
+		if r.Method!=http.MethodConnect||r.Header.Get("cf-connect-proto")!="cf-connect-ip"||r.ProtoMajor!=2||len(r.TLS.PeerCertificates)!=1{
+			w.WriteHeader(http.StatusBadRequest);return
+		}
+		w.WriteHeader(http.StatusOK);w.(http.Flusher).Flush()
+		reader:=h2DatagramStream{responseBody:r.Body}
+		for i:=0;i<2;i++ {
+			p,err:=reader.ReceiveDatagram(r.Context());if err!=nil{return}
+			if _,err=w.Write(nfCapsule(0,p));err!=nil{return};w.(http.Flusher).Flush()
+		}
+	}))
+	server.EnableHTTP2=true
+	server.TLS=&tls.Config{Certificates:[]tls.Certificate{cert},ClientAuth:tls.RequireAnyClientCert}
+	server.StartTLS();defer server.Close()
+	ctx,cancel:=context.WithTimeout(t.Context(),5*time.Second);defer cancel()
+	closer,conn,rsp,err:=ConnectTunnel(ctx,nfLoopDialer{},conf,nil,"https://localhost",server.Listener.Addr(),true,nil)
+	if err!=nil||rsp.StatusCode!=200{t.Fatal("H2 connect failed",err)}
+	defer closer.Close();defer conn.Close()
+	cancel() // successful CONNECT must outlive its handshake context
+	timer:=time.AfterFunc(5*time.Second,func(){_ = closer.Close()});defer timer.Stop()
+	for _,v6:=range []bool{false,true}{
+		p:=nfPacket(v6)
+		if _,err:=conn.WritePacket(p);err!=nil{t.Fatal(err)}
+		got,err:=conn.ReadPacket();if err!=nil{t.Fatal(err)}
+		pos:=8;if v6{pos=7}
+		if len(got)!=len(p)||got[pos]!=63{t.Fatal("H2 packet mismatch")}
+	}
+	if conf.NextProtos()[0]!="h3"{t.Fatal("shared ALPN changed")}
+}
+
+func TestNFMasqueH3LocalConnectIP(t *testing.T) {
+	conf,cert:=nfTLS(t)
+	udp,err:=net.ListenUDP("udp4",&net.UDPAddr{IP:net.IPv4(127,0,0,1)})
+	if err!=nil{t.Fatal(err)}
+	defer udp.Close()
+	server:=http3.Server{TLSConfig:&tls.Config{Certificates:[]tls.Certificate{cert},ClientAuth:tls.RequireAnyClientCert},EnableDatagrams:true,
+		Handler:http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){
+			if r.Method!=http.MethodConnect||r.Proto!="cf-connect-ip"||r.TLS==nil||len(r.TLS.PeerCertificates)!=1{w.WriteHeader(400);return}
+			proxy:=connectip.Proxy{}
+			conn,err:=proxy.Proxy(w,&connectip.Request{});if err!=nil{return}
+			defer conn.Close()
+			b:=make([]byte,65535)
+			for i:=0;i<2;i++ {
+				n,err:=conn.ReadPacket(b,true);if err!=nil{return}
+				if _,err=conn.WritePacket(b[:n]);err!=nil{return}
+			}
+			<-r.Context().Done()
+		})}
+	defer server.Close()
+	go func(){_ = server.Serve(udp)}()
+	ctx,cancel:=context.WithTimeout(t.Context(),8*time.Second);defer cancel()
+	closer,conn,rsp,err:=ConnectTunnel(ctx,nfLoopDialer{},conf,DefaultQuicConfig(0,0),"https://localhost",udp.LocalAddr(),false,nil)
+	if err!=nil||rsp.StatusCode!=200{t.Fatal("H3 connect failed",err)}
+	defer closer.Close();defer conn.Close()
+	cancel()
+	timer:=time.AfterFunc(8*time.Second,func(){_ = closer.Close()});defer timer.Stop()
+	for _,v6:=range []bool{false,true}{
+		p:=nfPacket(v6)
+		if _,err:=conn.WritePacket(p);err!=nil{t.Fatal(err)}
+		got,err:=conn.ReadPacket();if err!=nil{t.Fatal(err)}
+		pos:=8;if v6{pos=7}
+		if len(got)!=len(p)||got[pos]!=62{t.Fatal("H3 packet mismatch")}
+	}
+}
+
+func TestNFMasqueTransportMismatch(t *testing.T) {
+	conf,_:=nfTLS(t)
+	for _,h2:=range []bool{false,true}{
+		var addr net.Addr=&net.TCPAddr{}
+		if h2{addr=&net.UDPAddr{}}
+		if _,_,_,err:=ConnectTunnel(t.Context(),nfLoopDialer{},conf,nil,"https://localhost",addr,h2,nil);err==nil{t.Fatal("wrong transport endpoint accepted")}
+	}
+	_,err:=boxTLS.NewMASQUEClient(t.Context(),nil,"localhost",nil,nil,nil,option.MASQUEOutboundTLSOptions{})
+	if err==nil{t.Fatal("missing peer pin accepted")}
+}
+
+// Keep the imports used by the peer verification and cancellation contracts.
+var _ = x509.ErrUnsupportedAlgorithm
+var _ = errors.Is

@@ -12,9 +12,13 @@ type MASQUEOutboundOptions struct {
 	Name                 string                           `json:"name,omitempty"`
 	AllowedIPs           badoption.Listable[netip.Prefix] `json:"allowed_ips,omitempty"`
 	UseHTTP2             bool                             `json:"use_http2,omitempty"`
+	AutoHTTP2            bool                             `json:"auto_http2,omitempty"`
+	HTTP2Address         string                           `json:"http2_address,omitempty"`
+	HTTP2Port            uint16                           `json:"http2_port,omitempty"`
 	UseL4Proxy           bool                             `json:"use_l4_proxy,omitempty"`
 	UseIPv6              bool                             `json:"use_ipv6,omitempty"`
 	Profile              CloudflareProfile                `json:"profile,omitempty"`
+	Credentials          *MASQUEStaticCredentials          `json:"credentials,omitempty"`
 	Address              string                           `json:"address,omitempty"`
 	Port                 uint16                           `json:"port,omitempty"`
 	UDPTimeout           badoption.Duration               `json:"udp_timeout,omitempty"`
@@ -25,6 +29,14 @@ type MASQUEOutboundOptions struct {
 	CongestionController string                           `json:"congestion_controller,omitempty"`
 	CWND                 int                              `json:"cwnd,omitempty"`
 	MASQUEOutboundTLSOptionsContainer
+}
+
+// MASQUEStaticCredentials contains already-enrolled keys, not API credentials.
+type MASQUEStaticCredentials struct {
+	PrivateKey string `json:"private_key"` // SEC1 DER, standard Base64
+	PublicKey  string `json:"public_key"`  // SPKI DER, standard Base64
+	IPv4       string `json:"ipv4,omitempty"`
+	IPv6       string `json:"ipv6,omitempty"`
 }
 
 type MASQUEOutboundTLSOptions struct {

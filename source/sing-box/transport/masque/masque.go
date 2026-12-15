@@ -9,6 +9,9 @@ import (
 	"net/http"
 	"net/netip"
 	"strings"
+	"sync"
+
+	"encoding/binary"
 
 	connectip "github.com/Diniboy1123/connect-ip-go"
 	"github.com/sagernet/quic-go"
@@ -40,6 +43,8 @@ func (f closerFunc) Close() error { return f() }
 type quicIpConn struct {
 	conn *connectip.Conn
 	buf  []byte
+	closeOnce sync.Once
+	closeErr error
 }
 
 func newQuicIpConn(conn *connectip.Conn) *quicIpConn {
@@ -50,19 +55,21 @@ func newQuicIpConn(conn *connectip.Conn) *quicIpConn {
 }
 
 func (c *quicIpConn) ReadPacket() ([]byte, error) {
-	n, err := c.conn.ReadPacket(c.buf, true)
-	if err != nil {
-		return nil, err
+	for {
+		n, err := c.conn.ReadPacket(c.buf, true)
+		if err != nil { return nil, err }
+		if err := validateIPPacket(c.buf[:n]); err == nil { return c.buf[:n], nil }
 	}
-	return c.buf[:n], nil
 }
 
 func (c *quicIpConn) WritePacket(b []byte) (icmp []byte, err error) {
-	return c.conn.WritePacket(b)
+	if err := validateIPPacket(b); err != nil { return nil, nil }
+	return c.conn.WritePacket(append([]byte(nil), b...))
 }
 
 func (c *quicIpConn) Close() error {
-	return c.conn.Close()
+	c.closeOnce.Do(func(){c.closeErr=c.conn.Close()})
+	return c.closeErr
 }
 
 func ConnectTunnel(ctx context.Context, dialer N.Dialer, tlsConfig aTLS.Config, quicConfig *quic.Config, connectUri string, endpoint net.Addr, useHTTP2 bool, congestionControl func(conn *quic.Conn) congestion.CongestionControl) (io.Closer, IpConn, *http.Response, error) {
@@ -90,7 +97,14 @@ func ConnectTunnel(ctx context.Context, dialer N.Dialer, tlsConfig aTLS.Config, 
 	}
 	hconn := tr.NewClientConn(conn)
 
-	template := uritemplate.MustNew(connectUri)
+	template, err := uritemplate.New(connectUri)
+	if err != nil {
+		stop()
+		_ = tr.Close()
+		_ = conn.CloseWithError(0, "invalid CONNECT URI")
+		_ = udpConn.Close()
+		return nil, nil, nil, err
+	}
 	additionalHeaders := http.Header{
 		"User-Agent": []string{""},
 	}
@@ -104,6 +118,14 @@ func ConnectTunnel(ctx context.Context, dialer N.Dialer, tlsConfig aTLS.Config, 
 			return nil, nil, nil, errors.New("login failed! Please double-check if your tls key and cert is enrolled in the Cloudflare Access service")
 		}
 		return nil, nil, rsp, fmt.Errorf("failed to dial connect-ip: %w", err)
+	}
+	if rsp == nil || rsp.StatusCode != http.StatusOK || ipConn == nil {
+		stop()
+		if ipConn != nil { _ = ipConn.Close() }
+		_ = tr.Close()
+		_ = conn.CloseWithError(0, "CONNECT rejected")
+		_ = udpConn.Close()
+		return nil, nil, rsp, errors.New("connect-ip: expected HTTP 200")
 	}
 	err = ipConn.AdvertiseRoute(ctx, []connectip.IPRoute{
 		{
@@ -122,23 +144,31 @@ func ConnectTunnel(ctx context.Context, dialer N.Dialer, tlsConfig aTLS.Config, 
 			}),
 		},
 	})
-	if err == nil && !stop() {
-		err = ctx.Err()
+	if err == nil {
+		stopped := stop()
+		if !stopped || ctx.Err() != nil { err = ctx.Err(); if err == nil { err = context.Canceled } }
 	}
 	if err != nil {
 		stop()
 		_ = ipConn.Close()
 		_ = tr.Close()
+		_ = conn.CloseWithError(0, "CONNECT setup failed")
 		_ = udpConn.Close()
-		return nil, nil, nil, err
+		return nil, nil, rsp, err
 	}
 
+	wrapped := newQuicIpConn(ipConn)
+	var closeOnce sync.Once
 	closer := closerFunc(func() error {
-		_ = tr.Close()
-		_ = udpConn.Close()
+		closeOnce.Do(func(){
+			_ = conn.CloseWithError(0, "tunnel closed")
+			_ = tr.Close()
+			_ = udpConn.Close()
+			_ = wrapped.Close()
+		})
 		return nil
 	})
-	return closer, newQuicIpConn(ipConn), rsp, nil
+	return closer, wrapped, rsp, nil
 }
 
 func dialQUIC(ctx context.Context, dialer N.Dialer, tlsConfig aTLS.Config, quicConfig *quic.Config, endpoint net.Addr, congestionControl func(conn *quic.Conn) congestion.CongestionControl) (net.PacketConn, *quic.Conn, error) {
@@ -159,6 +189,8 @@ func dialQUIC(ctx context.Context, dialer N.Dialer, tlsConfig aTLS.Config, quicC
 	if err != nil {
 		return nil, nil, err
 	}
+	tlsConfig = tlsConfig.Clone()
+	tlsConfig.SetNextProtos([]string{http3.NextProtoH3})
 	conn, err := qtls.Dial(
 		ctx,
 		bufio.NewBindPacketConn(udpConn, quicEndpoint),
@@ -169,8 +201,34 @@ func dialQUIC(ctx context.Context, dialer N.Dialer, tlsConfig aTLS.Config, quicC
 		_ = udpConn.Close()
 		return nil, nil, err
 	}
+	if conn.ConnectionState().TLS.NegotiatedProtocol != http3.NextProtoH3 {
+		_ = conn.CloseWithError(0, "invalid ALPN")
+		_ = udpConn.Close()
+		return nil, nil, errors.New("MASQUE HTTP/3 ALPN not negotiated")
+	}
 	if congestionControl != nil {
 		conn.SetCongestionControl(congestionControl(conn))
 	}
 	return udpConn, conn, nil
+}
+
+ // Reject truncated and inconsistent IP packets before they enter the stack or
+ // the CONNECT-IP codec. Jumbograms are outside the supported tunnel MTU.
+func validateIPPacket(b []byte) error {
+	if len(b) == 0 { return errors.New("connect-ip: empty IP packet") }
+	switch b[0] >> 4 {
+	case 4:
+		if len(b) < 20 { return errors.New("connect-ip: short IPv4 packet") }
+		h := int(b[0]&15)*4
+		if h < 20 || h > len(b) || int(binary.BigEndian.Uint16(b[2:4])) != len(b) {
+			return errors.New("connect-ip: invalid IPv4 length")
+		}
+	case 6:
+		if len(b) < 40 || int(binary.BigEndian.Uint16(b[4:6]))+40 != len(b) {
+			return errors.New("connect-ip: invalid IPv6 length")
+		}
+	default:
+		return errors.New("connect-ip: invalid IP version")
+	}
+	return nil
 }
