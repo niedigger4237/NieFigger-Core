@@ -154,7 +154,7 @@ func ConnectTunnel(ctx context.Context, dialer N.Dialer, tlsConfig aTLS.Config, 
 		_ = tr.Close()
 		_ = conn.CloseWithError(0, "CONNECT setup failed")
 		_ = udpConn.Close()
-		return nil, nil, nil, err
+		return nil, nil, rsp, err
 	}
 
 	wrapped := newQuicIpConn(ipConn)

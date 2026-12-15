@@ -12,6 +12,9 @@ type MASQUEOutboundOptions struct {
 	Name                 string                           `json:"name,omitempty"`
 	AllowedIPs           badoption.Listable[netip.Prefix] `json:"allowed_ips,omitempty"`
 	UseHTTP2             bool                             `json:"use_http2,omitempty"`
+	AutoHTTP2            bool                             `json:"auto_http2,omitempty"`
+	HTTP2Address         string                           `json:"http2_address,omitempty"`
+	HTTP2Port            uint16                           `json:"http2_port,omitempty"`
 	UseL4Proxy           bool                             `json:"use_l4_proxy,omitempty"`
 	UseIPv6              bool                             `json:"use_ipv6,omitempty"`
 	Profile              CloudflareProfile                `json:"profile,omitempty"`
