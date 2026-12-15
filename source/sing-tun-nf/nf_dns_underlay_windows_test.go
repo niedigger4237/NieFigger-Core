@@ -63,7 +63,7 @@ func TestNFWindowsDNSUnderlayNativeRead(t *testing.T) {
 		t.Fatal("empty successful snapshot")
 	}
 	for _, p := range []*NFWindowsDNSUnderlay{v4, v6} {
-		if p != nil && (p.Index == 0 || !p.Gateway.IsValid() || len(p.Prefixes) == 0 || len(p.DNSServers) == 0) {
+		if p != nil && (p.Index == 0 || p.LUID == 0 || !p.Gateway.IsValid() || len(p.Prefixes) == 0 || len(p.DNSServers) == 0) {
 			t.Fatal("incomplete successful native snapshot")
 		}
 	}

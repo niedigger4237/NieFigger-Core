@@ -2,15 +2,14 @@ package route
 
 import (
 	"fmt"
-	"net/netip"
 	"runtime"
 
 	"github.com/sagernet/sing-tun"
 )
 
-// nfSampleWindowsDNSFingerprint reuses the original Windows neighbor-table
-// reader. It does not trigger ARP/NDP traffic or publish live context yet.
-// The next step must add generation fences and repeat sampling.
+// nfSampleWindowsDNSFingerprint uses a DNS-specific strict neighbor
+// lookup. Ordinary sing-box network environment behavior is unchanged.
+// The sample remains passive: a cached MAC is not proof of reachability.
 func nfSampleWindowsDNSFingerprint(owned []string) (string, error) {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
@@ -23,10 +22,13 @@ func nfSampleWindowsDNSFingerprint(owned []string) (string, error) {
 		if p == nil {
 			continue
 		}
-		macs := systemNeighborHardwareAddresses(int(p.Index), []netip.Addr{p.Gateway})
+		mac, err := nfWindowsDNSGatewayHardwareAddress(p.Index, p.LUID, p.Gateway)
+		if err != nil {
+			return "", err
+		}
 		path := nfWindowsDNSPath{
 			AdapterGUID: p.AdapterGUID, NetworkGUID: p.NetworkGUID,
-			Gateway: p.Gateway, GatewayMAC: macs[p.Gateway],
+			Gateway: p.Gateway, GatewayMAC: mac,
 			Prefixes: p.Prefixes, DNSServers: p.DNSServers,
 		}
 		if p.Gateway.Is4() {

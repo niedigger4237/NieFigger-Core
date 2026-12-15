@@ -6,6 +6,7 @@ import (
 	"net/netip"
 	"runtime"
 	"slices"
+	"strconv"
 	"syscall"
 
 	"github.com/sagernet/sing-tun/internal/winipcfg"
@@ -18,6 +19,7 @@ type NFWindowsDNSUnderlay struct {
 	AdapterGUID windows.GUID
 	NetworkGUID windows.GUID
 	Index       uint32
+	LUID        uint64 // transient native cross-check, never a persistent key
 	Gateway     netip.Addr
 	Prefixes    []netip.Prefix
 	DNSServers  []netip.Addr
@@ -81,8 +83,13 @@ func nfWindowsDNSRoute(family winipcfg.AddressFamily, owned []string) (*nfWindow
 			ifrow.InterfaceAndOperStatusFlags&winipcfg.IAOSFHardwareInterface == 0 {
 			return nil, fmt.Errorf("%w: foreign non-hardware default route", ErrNFWindowsDNSUnderlayUnknown)
 		}
-		gateway := row.NextHop.Addr().Unmap().WithZone("")
-		if row.InterfaceIndex == 0 || row.InterfaceIndex != ifrow.InterfaceIndex ||
+		rawGateway := row.NextHop.Addr()
+		gateway := rawGateway.Unmap().WithZone("")
+		if row.InterfaceLUID == 0 || row.InterfaceLUID != ifrow.InterfaceLUID ||
+			row.InterfaceLUID != iprow.InterfaceLUID ||
+			row.InterfaceIndex == 0 || row.InterfaceIndex != ifrow.InterfaceIndex ||
+			row.InterfaceIndex != iprow.InterfaceIndex ||
+			(rawGateway.Zone() != "" && rawGateway.Zone() != strconv.FormatUint(uint64(row.InterfaceIndex), 10)) ||
 			!gateway.IsValid() || gateway.IsUnspecified() || gateway.IsMulticast() || gateway.IsLoopback() ||
 			gateway.Is4() != (family == windows.AF_INET) {
 			return nil, fmt.Errorf("%w: invalid default next hop", ErrNFWindowsDNSUnderlayUnknown)
@@ -151,7 +158,20 @@ func nfWindowsDNSReadPath(route *nfWindowsRouteCandidate, family winipcfg.Addres
 	if guid == nil || *guid == (windows.GUID{}) || selected.NetworkGUID == (windows.GUID{}) {
 		return nil, fmt.Errorf("%w: missing GUID", ErrNFWindowsDNSUnderlayUnknown)
 	}
-	result := &NFWindowsDNSUnderlay{AdapterGUID: *guid, NetworkGUID: selected.NetworkGUID, Index: index, Gateway: route.gateway}
+	// Re-read the interface row to detect index reuse or adapter changes
+	// between the route table and GetAdaptersAddresses snapshots.
+	ifrow, err := route.luid.Interface()
+	if err != nil {
+		return nil, err
+	}
+	if ifrow.InterfaceLUID != route.luid || ifrow.InterfaceIndex != index ||
+		ifrow.InterfaceGUID != *guid || ifrow.NetworkGUID != selected.NetworkGUID ||
+		ifrow.OperStatus != winipcfg.IfOperStatusUp ||
+		(ifrow.Type != winipcfg.IfTypeEthernetCSMACD && ifrow.Type != winipcfg.IfTypeIEEE80211) ||
+		ifrow.InterfaceAndOperStatusFlags&winipcfg.IAOSFHardwareInterface == 0 {
+		return nil, fmt.Errorf("%w: interface identity changed during sampling", ErrNFWindowsDNSUnderlayUnknown)
+	}
+	result := &NFWindowsDNSUnderlay{AdapterGUID: *guid, NetworkGUID: selected.NetworkGUID, Index: index, LUID: uint64(route.luid), Gateway: route.gateway}
 	// Validate that the route next hop is advertised on the same adapter.
 	matchedGateway := false
 	for g := selected.FirstGatewayAddress; g != nil; g = g.Next {
