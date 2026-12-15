@@ -40,7 +40,7 @@ jobs:
           GOTOOLCHAIN: local
           GOWORK: 'off'
         run: |
-          go test -mod=readonly -count=1 -timeout=3m -tags 'with_gvisor,with_quic,with_dhcp,with_wireguard,with_utls,with_clash_api,badlinkname,tfogo_checklinkname0,with_masque' -ldflags "$(cat release/LDFLAGS)" -run '^TestNFMasqueRegistryAndConfig$' -v ./include ./protocol/masque ./transport/masque
+          go test -mod=readonly -count=1 -timeout=3m -tags 'with_gvisor,with_quic,with_dhcp,with_wireguard,with_utls,with_clash_api,badlinkname,tfogo_checklinkname0,with_masque' -ldflags "$(cat release/LDFLAGS)" -run '^TestNFMasque' -v ./include ./protocol/masque ./transport/masque
       - uses: actions/setup-java@v5
         with:
           distribution: temurin

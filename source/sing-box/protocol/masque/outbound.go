@@ -44,6 +44,7 @@ type Outbound struct {
 	dnsRouter    adapter.DNSRouter
 	logger       logger.ContextLogger
 	options      option.MASQUEOutboundOptions
+	static       *Config
 	client       tunnelClient
 	startHandler func()
 
@@ -51,6 +52,10 @@ type Outbound struct {
 }
 
 func NewOutbound(ctx context.Context, router adapter.Router, logger log.ContextLogger, tag string, options option.MASQUEOutboundOptions) (adapter.Outbound, error) {
+	static, err := staticConfig(options)
+	if err != nil {
+		return nil, err
+	}
 	networks := []string{N.NetworkTCP, N.NetworkUDP}
 	if options.UseL4Proxy {
 		networks = []string{N.NetworkTCP}
@@ -61,40 +66,15 @@ func NewOutbound(ctx context.Context, router adapter.Router, logger log.ContextL
 		dnsRouter: service.FromContext[adapter.DNSRouter](ctx),
 		logger:    logger,
 		options:   options,
+		static:    static,
 		await:     make(chan struct{}),
 	}
 	outbound.startHandler = func() {
 		defer close(outbound.await)
-		cacheFile := service.FromContext[adapter.CacheFile](ctx)
-		var appConfig *Config
-		var err error
-		if !options.Profile.Recreate && cacheFile != nil && cacheFile.StoreMASQUEConfig() {
-			savedProfile := cacheFile.LoadMASQUEConfig(tag)
-			if savedProfile != nil {
-				if err = json.Unmarshal(savedProfile.Content, &appConfig); err != nil {
-					logger.ErrorContext(ctx, err)
-					return
-				}
-			}
-		}
-		if appConfig == nil {
-			appConfig, err = outbound.createConfig()
-			if err != nil {
-				logger.ErrorContext(ctx, err)
-				return
-			}
-			if cacheFile != nil && cacheFile.StoreMASQUEConfig() {
-				content, err := json.Marshal(appConfig)
-				if err != nil {
-					logger.ErrorContext(ctx, err)
-					return
-				}
-				cacheFile.SaveMASQUEConfig(tag, &adapter.SavedBinary{
-					LastUpdated: time.Now(),
-					Content:     content,
-					LastEtag:    "",
-				})
-			}
+		appConfig, err := outbound.loadConfig()
+		if err != nil {
+			logger.ErrorContext(ctx, err)
+			return
 		}
 		privKey, err := appConfig.GetEcPrivateKey()
 		if err != nil {
@@ -190,6 +170,11 @@ func NewOutbound(ctx context.Context, router adapter.Router, logger log.ContextL
 			})
 			return
 		}
+		addresses, err := appConfig.interfacePrefixes()
+		if err != nil {
+			logger.ErrorContext(ctx, err)
+			return
+		}
 		tunnel, err := masque.NewTunnel(
 			ctx,
 			logger,
@@ -204,10 +189,7 @@ func NewOutbound(ctx context.Context, router adapter.Router, logger log.ContextL
 					}))
 				},
 				Dialer: outboundDialer,
-				Address: []netip.Prefix{
-					netip.MustParsePrefix(appConfig.IPv4 + "/32"),
-					netip.MustParsePrefix(appConfig.IPv6 + "/128"),
-				},
+				Address:               addresses,
 				AllowedAddress:       options.AllowedIPs,
 				Endpoint:             endpoint,
 				TLSConfig:            tlsConfig,
@@ -318,7 +300,49 @@ func (w *Outbound) isTunnelInitialized(ctx context.Context) error {
 	return nil
 }
 
+// Static configuration is selected before consulting any profile cache or
+// registration API. A failed static import must never fall back to enrollment.
+func (w *Outbound) loadConfig() (*Config, error) {
+	if w.static != nil {
+		return w.static, nil
+	}
+	if w.options.Credentials != nil {
+		return nil, E.New("MASQUE static credentials unavailable")
+	}
+	cacheFile := service.FromContext[adapter.CacheFile](w.ctx)
+	if !w.options.Profile.Recreate && cacheFile != nil && cacheFile.StoreMASQUEConfig() {
+		if saved := cacheFile.LoadMASQUEConfig(w.Tag()); saved != nil {
+			var config *Config
+			if err := json.Unmarshal(saved.Content, &config); err != nil {
+				return nil, err
+			}
+			if config != nil {
+				return config, nil
+			}
+		}
+	}
+	config, err := w.createConfig()
+	if err != nil {
+		return nil, err
+	}
+	if cacheFile != nil && cacheFile.StoreMASQUEConfig() {
+		content, err := json.Marshal(config)
+		if err != nil {
+			return nil, err
+		}
+		cacheFile.SaveMASQUEConfig(w.Tag(), &adapter.SavedBinary{
+			LastUpdated: time.Now(),
+			Content: content,
+			LastEtag: "",
+		})
+	}
+	return config, nil
+}
+
 func (w *Outbound) createConfig() (*Config, error) {
+	if w.options.Credentials != nil || w.static != nil {
+		return nil, E.New("MASQUE static credentials cannot be re-enrolled")
+	}
 	opts := make([]cloudflare.CloudflareApiOption, 0, 1)
 	if w.options.Profile.Detour != "" {
 		detour, ok := service.FromContext[adapter.OutboundManager](w.ctx).Outbound(w.options.Profile.Detour)
