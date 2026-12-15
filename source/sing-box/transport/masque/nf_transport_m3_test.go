@@ -161,7 +161,9 @@ func TestNFMasqueH3LocalConnectIP(t *testing.T) {
 	defer server.Close()
 	go func(){_ = server.Serve(udp)}()
 	ctx,cancel:=context.WithTimeout(t.Context(),8*time.Second);defer cancel()
-	closer,conn,rsp,err:=ConnectTunnel(ctx,nfConnectedUDPDialer{},conf,DefaultQuicConfig(0,0),"https://localhost",udp.LocalAddr(),false,nil)
+	var local net.Addr
+	closer,conn,rsp,err:=connectTunnel(ctx,nfConnectedUDPDialer{},conf,DefaultQuicConfig(0,0),"https://localhost",udp.LocalAddr(),false,nil,func(addr net.Addr){local=addr})
+	if a,ok:=local.(*net.UDPAddr); !ok || a.Port==0 { t.Fatalf("missing actual H3 UDP local endpoint: %v",local) }
 	if err!=nil||rsp.StatusCode!=200{t.Fatal("H3 connect failed",err)}
 	defer closer.Close();defer conn.Close()
 	cancel()

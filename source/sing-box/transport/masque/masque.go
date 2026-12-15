@@ -73,6 +73,10 @@ func (c *quicIpConn) Close() error {
 }
 
 func ConnectTunnel(ctx context.Context, dialer N.Dialer, tlsConfig aTLS.Config, quicConfig *quic.Config, connectUri string, endpoint net.Addr, useHTTP2 bool, congestionControl func(conn *quic.Conn) congestion.CongestionControl) (io.Closer, IpConn, *http.Response, error) {
+	return connectTunnel(ctx, dialer, tlsConfig, quicConfig, connectUri, endpoint, useHTTP2, congestionControl, nil)
+}
+
+func connectTunnel(ctx context.Context, dialer N.Dialer, tlsConfig aTLS.Config, quicConfig *quic.Config, connectUri string, endpoint net.Addr, useHTTP2 bool, congestionControl func(conn *quic.Conn) congestion.CongestionControl, udpReady func(net.Addr)) (io.Closer, IpConn, *http.Response, error) {
 	if useHTTP2 {
 		h2Endpoint, ok := endpoint.(*net.TCPAddr)
 		if !ok || h2Endpoint == nil {
@@ -81,7 +85,7 @@ func ConnectTunnel(ctx context.Context, dialer N.Dialer, tlsConfig aTLS.Config, 
 		return ConnectTunnelH2(ctx, dialer, tlsConfig, h2Endpoint, connectUri)
 	}
 
-	udpConn, conn, err := dialQUIC(ctx, dialer, tlsConfig, quicConfig, endpoint, congestionControl)
+	udpConn, conn, err := dialQUIC(ctx, dialer, tlsConfig, quicConfig, endpoint, congestionControl, udpReady)
 	if err != nil {
 		return nil, nil, nil, err
 	}
@@ -171,7 +175,7 @@ func ConnectTunnel(ctx context.Context, dialer N.Dialer, tlsConfig aTLS.Config, 
 	return closer, wrapped, rsp, nil
 }
 
-func dialQUIC(ctx context.Context, dialer N.Dialer, tlsConfig aTLS.Config, quicConfig *quic.Config, endpoint net.Addr, congestionControl func(conn *quic.Conn) congestion.CongestionControl) (net.PacketConn, *quic.Conn, error) {
+func dialQUIC(ctx context.Context, dialer N.Dialer, tlsConfig aTLS.Config, quicConfig *quic.Config, endpoint net.Addr, congestionControl func(conn *quic.Conn) congestion.CongestionControl, udpReady ...func(net.Addr)) (net.PacketConn, *quic.Conn, error) {
 	quicEndpoint, ok := endpoint.(*net.UDPAddr)
 	if !ok || quicEndpoint == nil {
 		return nil, nil, errors.New("missing HTTP/3 UDP endpoint")
@@ -184,6 +188,11 @@ func dialQUIC(ctx context.Context, dialer N.Dialer, tlsConfig aTLS.Config, quicC
 		M.SocksaddrFromNetIP(netip.AddrPortFrom(endpointAddrPort.Addr().Unmap(), endpointAddrPort.Port())))
 	if err != nil {
 		return nil, nil, fmt.Errorf("MASQUE H3 UDP socket: %w", err)
+	}
+	// Observe the actual socket before the QUIC handshake, including failures.
+	// The local endpoint can be correlated with TUN ingress in Android logs.
+	for _, observe := range udpReady {
+		if observe != nil { observe(rawConn.LocalAddr()) }
 	}
 	udpConn := bufio.NewUnbindPacketConn(rawConn)
 	tlsConfig = tlsConfig.Clone()
