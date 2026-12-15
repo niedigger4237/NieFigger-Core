@@ -127,7 +127,7 @@ func nfWindowsDNSPhysicalFingerprint(s nfWindowsDNSSnapshot) string {
 		return ""
 	}
 	hash := sha256.New()
-	hash.Write([]byte("nf-windows-dns-physical-v2\x00"))
+	hash.Write([]byte("nf-windows-dns-physical-v3\x00"))
 	hash.Write(raw)
 	return hex.EncodeToString(hash.Sum(nil))
 }

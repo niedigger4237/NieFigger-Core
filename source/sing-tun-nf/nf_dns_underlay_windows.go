@@ -255,5 +255,18 @@ func NFReadWindowsDNSUnderlay(owned []string) (ipv4, ipv6 *NFWindowsDNSUnderlay,
 	if err != nil {
 		return nil, nil, err
 	}
+	// Default selection alone misses split-default and host routes.
+	// The current admission does not support owned TUN exclusions.
+	if len(owned) != 0 {
+		return nil, nil, fmt.Errorf("%w: owned route identity not yet supported", ErrNFWindowsDNSUnderlayUnknown)
+	}
+	for _, check := range []struct {
+		family winipcfg.AddressFamily
+		path *NFWindowsDNSUnderlay
+	}{{windows.AF_INET, ipv4}, {windows.AF_INET6, ipv6}} {
+		if err := nfWindowsDNSCheckRoutePolicy(check.family, check.path); err != nil {
+			return nil, nil, err
+		}
+	}
 	return ipv4, ipv6, nil
 }
