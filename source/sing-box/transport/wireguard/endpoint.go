@@ -1,6 +1,7 @@
 package wireguard
 
 import (
+ "time"
 	"context"
 	"encoding/base64"
 	"encoding/hex"
@@ -147,7 +148,8 @@ func (e *Endpoint) selectBind() (conn.Bind, bool, error) {
 		if err == nil {
 			if e.options.Logger != nil { bind.diagnostic = e.options.Logger.Debug }
 			if e.options.Transport == TransportProtonStealth {
-				bind.upgrade = newProtonStealthUpgrade(e.options.ProtonStealthServerName, e.options.ProtonStealthRecordFragment, bind.logDiagnostic)
+				bind.upgrade = newConfiguredProtonStealthUpgrade(e.options, bind.logDiagnostic)
+                bind.upgradeTimeout = time.Duration(e.options.ProtonStealthTimeout)*time.Second
 			}
 		}
 		return bind, false, err

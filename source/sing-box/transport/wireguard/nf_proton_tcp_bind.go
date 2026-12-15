@@ -36,6 +36,7 @@ type protonTCPBind struct {
 	diagnostic func(...any)
 	// Optional outer transport upgrade, immutable after construction.
 	upgrade func(context.Context, net.Conn) (net.Conn, error)
+    upgradeTimeout time.Duration
 	mu sync.Mutex
 	session *protonTCPSession
 }
@@ -160,7 +161,9 @@ func (b *protonTCPBind) connect(s *protonTCPSession) (*protonTCPStream, error) {
 	if b.upgrade != nil && raw != nil && err == nil && dialCtxErr == nil && s.ctx.Err() == nil {
 		if protonTCPDiagnosticSample(attempt) { b.logDiagnostic("tcp connected peer=", b.endpoint, " stream=", attempt, " elapsed=", time.Since(started).Round(time.Millisecond)); b.logDiagnostic("tls start stream=", attempt) }
 		failureStage = "tls setup"
-		upgradeCtx, upgradeCancel := context.WithTimeout(s.ctx, 5*time.Second)
+		timeout := b.upgradeTimeout
+        if timeout == 0 { timeout = 5*time.Second }
+        upgradeCtx, upgradeCancel := context.WithTimeout(s.ctx, timeout)
 		upgraded, upgradeErr := b.upgrade(upgradeCtx, raw)
 		if upgradeErr == nil { upgradeErr = upgradeCtx.Err() }
 		upgradeCancel()

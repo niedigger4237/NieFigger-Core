@@ -164,3 +164,30 @@ func TestNFProtonTCPStealthRecordFragmentValidation(t *testing.T) {
   if err:=validateWireGuardTransport(o);err==nil { t.Fatal("non-Stealth record fragmentation accepted") }
  }
 }
+
+func TestNFProtonTCPStealthAdvancedTLS(t *testing.T) {
+ s:=httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter,*http.Request){}))
+ defer s.Close()
+ for _,o:=range []EndpointOptions{
+  {ProtonStealthPadding:128},
+  {ProtonStealthPadding:128,ProtonStealthFingerprint:"chrome_120_pq"},
+  {ProtonStealthPadding:128,ProtonStealthFingerprint:"chrome_115_pq"},
+  {ProtonStealthPadding:128,ProtonStealthRecordFragment:true},
+  {ProtonStealthFragment:true},
+  {ProtonStealthFragment:true,ProtonStealthRecordFragment:true},
+  {ProtonStealthFingerprint:"go"},
+ } {
+  o.ProtonStealthServerName="cover.example"
+  ctx,cancel:=context.WithTimeout(t.Context(),5*time.Second)
+  raw,err:=(&net.Dialer{}).DialContext(ctx,"tcp",s.Listener.Addr().String())
+  if err!=nil { cancel();t.Fatal(err) }
+  c,err:=newConfiguredProtonStealthUpgrade(o)(ctx,raw)
+  if err!=nil {raw.Close();cancel();t.Fatalf("options %+v: %v",o,err)}
+  c.Close();cancel()
+ }
+}
+func TestNFProtonTCPStealthAdvancedValidation(t *testing.T) {
+ for _,o:=range []EndpointOptions{{ProtonStealthPadding:1025},{ProtonStealthTimeout:1},{ProtonStealthTimeout:31},{ProtonStealthFingerprint:"unknown"},{ProtonStealthFingerprint:"go",ProtonStealthPadding:1}} {
+  if validateProtonStealthTLSOptions(o)==nil {t.Fatal("invalid options accepted")}
+ }
+}

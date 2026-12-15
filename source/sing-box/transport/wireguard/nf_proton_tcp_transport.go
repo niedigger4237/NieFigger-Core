@@ -19,13 +19,14 @@ func isProtonStreamTransport(transport string) bool {
 }
 
 func validateWireGuardTransport(options EndpointOptions) error {
- if options.Transport != TransportProtonStealth && (options.ProtonStealthServerName != "" || options.ProtonStealthRecordFragment) { return errors.New("proton stealth TLS settings require proton_stealth transport") }
+ if options.Transport != TransportProtonStealth && (options.ProtonStealthServerName != "" || options.ProtonStealthRecordFragment || options.ProtonStealthPadding != 0 || options.ProtonStealthFragment || options.ProtonStealthFingerprint != "" || options.ProtonStealthTimeout != 0) { return errors.New("proton stealth TLS settings require proton_stealth transport") }
 	switch options.Transport {
 	case "", TransportUDP:
 		return nil
 	case TransportProtonTCP, TransportProtonStealth:
 		if options.Transport == TransportProtonStealth {
 			if !protonStealthAvailable { return errors.New("proton stealth requires with_utls") }
+            if err := validateProtonStealthTLSOptions(options); err != nil { return err }
 			if options.ProtonStealthServerName != "auto" && !validProtonStealthServerName(options.ProtonStealthServerName) { return errors.New("proton stealth: a valid DNS server name or auto is required") }
 		}
 		if options.Amnezia != nil {
@@ -65,4 +66,16 @@ func validProtonStealthServerName(name string) bool {
   }
  }
  return true
+}
+
+func validateProtonStealthTLSOptions(o EndpointOptions) error {
+ if o.ProtonStealthPadding > 1024 { return errors.New("proton stealth: padding must be 0..1024 bytes") }
+ if o.ProtonStealthTimeout != 0 && (o.ProtonStealthTimeout < 2 || o.ProtonStealthTimeout > 30) { return errors.New("proton stealth: TLS timeout must be 2..30 seconds or zero") }
+ switch o.ProtonStealthFingerprint {
+ case "", "auto", "chrome_133", "chrome_120_pq", "chrome_115_pq":
+ case "go":
+  if o.ProtonStealthPadding != 0 { return errors.New("proton stealth: explicit padding requires uTLS") }
+ default: return errors.New("proton stealth: unsupported TLS fingerprint")
+ }
+ return nil
 }

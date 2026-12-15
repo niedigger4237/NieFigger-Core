@@ -18,6 +18,10 @@ type EndpointOptions struct {
 	Transport string
 	ProtonStealthServerName string
 	ProtonStealthRecordFragment bool
+	ProtonStealthPadding uint16
+	ProtonStealthFragment bool
+	ProtonStealthFingerprint string
+	ProtonStealthTimeout uint16
 	NFChainPeerCounter string
 	Context      context.Context
 	Logger       logger.ContextLogger
