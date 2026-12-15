@@ -46,7 +46,7 @@ jobs:
         shell: pwsh
         run: |
           $ldflags = (Get-Content release/LDFLAGS -Raw).Trim()
-          go test -mod=readonly -count=1 -timeout=3m "-tags=$env:NF_TAGS" "-ldflags=$ldflags" -run '^TestNFMasqueRegistryAndConfig$' -v ./include ./protocol/masque ./transport/masque
+          go test -mod=readonly -count=1 -timeout=3m "-tags=$env:NF_TAGS" "-ldflags=$ldflags" -run '^TestNFMasque' -v ./include ./protocol/masque ./transport/masque
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Local HTTP proxy runtime smoke
         run: python buildScript/windows/smoke.py dist/nf-core-windows/nf-core.exe
