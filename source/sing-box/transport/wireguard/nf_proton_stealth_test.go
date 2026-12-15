@@ -5,6 +5,9 @@ package wireguard
 import (
  "context"
  "crypto/tls"
+ "fmt"
+ "io"
+ "strings"
  "net"
  "net/http"
  "net/http/httptest"
@@ -76,4 +79,38 @@ func TestNFProtonTCPStealthCancelHandshake(t *testing.T) {
  defer cancel()
  if _,err:=newProtonStealthUpgrade("cover.example")(ctx,client);err==nil { t.Fatal("handshake with silent peer succeeded") }
  if ctx.Err()==nil { t.Fatal("expected deadline") }
+}
+
+func TestNFProtonTCPStealthTimeoutRotatesAndCancellationRetains(t *testing.T) {
+ var logs []string
+ upgrade := newProtonStealthUpgrade("cover.example", func(args ...any) { logs = append(logs, fmt.Sprint(args...)) })
+ run := func(cancelImmediately bool) {
+  t.Helper()
+  a,b := net.Pipe()
+  defer a.Close()
+  defer b.Close()
+  done := make(chan struct{})
+  go func(){ defer close(done); _,_ = io.Copy(io.Discard,b) }()
+  ctx,cancel := context.WithTimeout(t.Context(),100*time.Millisecond)
+  defer cancel()
+  if cancelImmediately { cancel() }
+  if _,err := upgrade(ctx,a); err==nil { t.Fatal("silent peer succeeded") }
+  _ = a.Close()
+  <-done
+ }
+ run(false)
+ run(true)
+ run(false)
+ run(false)
+ var starts, failures []string
+ for _,line:=range logs {
+  if strings.Contains(line,"phase=start") { starts=append(starts,line) }
+  if strings.Contains(line,"phase=failed") { failures=append(failures,line) }
+ }
+ if len(starts)!=4 || len(failures)!=4 { t.Fatal(logs) }
+ for i, slot := range []string{"0","1","1","2"} {
+  if !strings.Contains(starts[i],"fingerprint_slot="+slot+" ") || !strings.Contains(starts[i],"sni=cover.example ") { t.Fatal(starts) }
+ }
+ if !strings.Contains(failures[0],"reason=timeout") || !strings.Contains(failures[0],"rotate=true") || !strings.Contains(failures[0],"tls_rx_bytes=0") { t.Fatal(failures) }
+ if !strings.Contains(failures[1],"reason=canceled") || !strings.Contains(failures[1],"rotate=false") { t.Fatal(failures) }
 }

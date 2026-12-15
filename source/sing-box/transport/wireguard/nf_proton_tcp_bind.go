@@ -156,8 +156,10 @@ func (b *protonTCPBind) connect(s *protonTCPSession) (*protonTCPStream, error) {
 	if protonTCPDiagnosticSample(attempt) { b.logDiagnostic("dial start peer=", b.endpoint, " attempt=", attempt) }
 	raw, err := b.dialer.DialContext(ctx, N.NetworkTCP, M.SocksaddrFromNetIP(b.endpoint))
 	dialCtxErr := ctx.Err()
+	failureStage := "dial"
 	if b.upgrade != nil && raw != nil && err == nil && dialCtxErr == nil && s.ctx.Err() == nil {
 		if protonTCPDiagnosticSample(attempt) { b.logDiagnostic("tcp connected peer=", b.endpoint, " stream=", attempt, " elapsed=", time.Since(started).Round(time.Millisecond)); b.logDiagnostic("tls start stream=", attempt) }
+		failureStage = "tls setup"
 		upgradeCtx, upgradeCancel := context.WithTimeout(s.ctx, 5*time.Second)
 		upgraded, upgradeErr := b.upgrade(upgradeCtx, raw)
 		if upgradeErr == nil { upgradeErr = upgradeCtx.Err() }
@@ -180,7 +182,7 @@ func (b *protonTCPBind) connect(s *protonTCPSession) (*protonTCPStream, error) {
 		if s.ctx.Err() != nil { return nil, net.ErrClosed }
 		if err == nil { err = dialCtxErr }
 		if err == nil { err = errors.New("proton tcp: dialer returned no connection") }
-		if protonTCPDiagnosticSample(attempt) { b.logDiagnostic("dial failed peer=", b.endpoint, " attempt=", attempt, " elapsed=", time.Since(started).Round(time.Millisecond), " reason=", protonTCPDiagnosticError(err)) }
+		if protonTCPDiagnosticSample(attempt) { b.logDiagnostic(failureStage, " failed peer=", b.endpoint, " attempt=", attempt, " elapsed=", time.Since(started).Round(time.Millisecond), " reason=", protonTCPDiagnosticError(err)) }
 		return nil, err
 	}
 	stream := &protonTCPStream{Conn: raw, id: attempt}

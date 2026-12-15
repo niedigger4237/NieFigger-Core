@@ -5,6 +5,7 @@ package wireguard
 import (
  "context"
  "crypto/rand"
+ "errors"
  "math/big"
  "sync/atomic"
  "net"
@@ -22,9 +23,10 @@ const protonStealthAvailable = true
 // Do not reuse this policy for generic TLS outbounds.
 // Reference: ProtonVPN/wireguard-go@8338bafb983efb9c2541eb5b68537fccdb204654,
 // conn/bind_std_tcp.go, upgradeToTls.
-func newProtonStealthUpgrade(serverName string) func(context.Context, net.Conn) (net.Conn, error) {
+func newProtonStealthUpgrade(serverName string, diagnostics ...func(...any)) func(context.Context, net.Conn) (net.Conn, error) {
  // Keep retry state local to this bind, never global across profiles.
  var next atomic.Uint32
+ var attempts atomic.Uint64
  hellos := []utls.ClientHelloID{utls.HelloChrome_Auto, utls.HelloChrome_120_PQ, utls.HelloChrome_115_PQ, utls.HelloChrome_133}
  return func(ctx context.Context, raw net.Conn) (net.Conn, error) {
   name := serverName
@@ -34,11 +36,30 @@ func newProtonStealthUpgrade(serverName string) func(context.Context, net.Conn) 
    if err != nil { return nil, err }
   }
   index := next.Load() % uint32(len(hellos))
-  c := utls.UClient(raw, &utls.Config{ServerName: name, InsecureSkipVerify: true}, hellos[index])
-  if err := c.HandshakeContext(ctx); err != nil {
-   if ctx.Err() == nil { next.Store((index+1)%uint32(len(hellos))) }
+  attempt := attempts.Add(1)
+  started := time.Now()
+  // Log only handshake metadata, never TLS records, certificates or raw errors.
+  report := func(args ...any) {
+   if len(diagnostics) != 0 && diagnostics[0] != nil && protonTCPDiagnosticSample(attempt) {
+    diagnostics[0](append([]any{"stealth handshake attempt=", attempt, " fingerprint=", hellos[index].Str(), " fingerprint_slot=", index, " sni=", name, " "}, args...)...)
+   }
+  }
+  report("phase=start")
+  observed := &protonStealthHandshakeConn{Conn: raw}
+  observed.enabled.Store(true)
+  c := utls.UClient(observed, &utls.Config{ServerName: name, InsecureSkipVerify: true}, hellos[index])
+  err := c.HandshakeContext(ctx)
+  observed.enabled.Store(false)
+  if err != nil {
+   // A handshake deadline is a failed attempt, not a user cancellation.
+   // Keep the current fingerprint only when the operation was canceled.
+   if ctx.Err() != nil { err = ctx.Err() }
+   rotate := !errors.Is(err, context.Canceled)
+   if rotate { next.Store((index+1)%uint32(len(hellos))) }
+   report("phase=failed reason=", protonTCPDiagnosticError(err), " tls_tx_bytes=", observed.tx.Load(), " tls_rx_bytes=", observed.rx.Load(), " elapsed=", time.Since(started).Round(time.Millisecond), " rotate=", rotate)
    return nil, err
   }
+  report("phase=complete tls_version=", c.ConnectionState().Version, " tls_tx_bytes=", observed.tx.Load(), " tls_rx_bytes=", observed.rx.Load(), " elapsed=", time.Since(started).Round(time.Millisecond))
   // Match the upstream post-handshake pause, but allow cancellation.
   timer := time.NewTimer(100*time.Millisecond)
   defer timer.Stop()
@@ -64,4 +85,25 @@ func protonStealthRandomName() (string, error) {
  suffix, err := rand.Int(rand.Reader, big.NewInt(int64(len(suffixes))))
  if err != nil { return "", err }
  return string(label)+"."+suffixes[suffix.Int64()], nil
+}
+
+// Counts encrypted transport bytes only while the handshake is in progress.
+// The wrapper stays under TLS but does not count subsequent tunnel traffic.
+type protonStealthHandshakeConn struct {
+ net.Conn
+ enabled atomic.Bool
+ tx atomic.Uint64
+ rx atomic.Uint64
+}
+
+func (c *protonStealthHandshakeConn) Write(p []byte) (int, error) {
+ n, err := c.Conn.Write(p)
+ if n > 0 && c.enabled.Load() { c.tx.Add(uint64(n)) }
+ return n, err
+}
+
+func (c *protonStealthHandshakeConn) Read(p []byte) (int, error) {
+ n, err := c.Conn.Read(p)
+ if n > 0 && c.enabled.Load() { c.rx.Add(uint64(n)) }
+ return n, err
 }

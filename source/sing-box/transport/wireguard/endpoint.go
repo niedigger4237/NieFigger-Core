@@ -147,7 +147,7 @@ func (e *Endpoint) selectBind() (conn.Bind, bool, error) {
 		if err == nil {
 			if e.options.Logger != nil { bind.diagnostic = e.options.Logger.Debug }
 			if e.options.Transport == TransportProtonStealth {
-				bind.upgrade = newProtonStealthUpgrade(e.options.ProtonStealthServerName)
+				bind.upgrade = newProtonStealthUpgrade(e.options.ProtonStealthServerName, bind.logDiagnostic)
 			}
 		}
 		return bind, false, err
