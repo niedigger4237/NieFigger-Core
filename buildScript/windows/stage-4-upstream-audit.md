@@ -47,3 +47,35 @@ CI 49395048458: all three stack jobs, previous DNS tests, rollback and dynamic s
 CI 49396221453 rollback job confirmed the loopback filter is installed at both ALE_AUTH_CONNECT layers, BLOCK (0x1001), four conditions, flags 0x40, yet a separate same-executable client connects successfully. This result remains unresolved. Microsoft documents special loopback condition flags and arbitration; no evidence establishes a general WFP failure or proves the reason for this loopback outcome. Do not modify product filters on this evidence.
 
 Keep TestNFWindowsWFPScopedFilter as an explicit diagnostic (run manually from source/sing-tun-nf on an elevated disposable Windows machine: go test -tags=nf_windows_tun_integration -run '^TestNFWindowsWFPScopedFilter$' -v . with NF_WINDOWS_TUN_TEST=1). It is no longer in the mandatory rollback test regex, because it tests localhost rather than the routed traffic of the product. Replace its mandatory enforcement coverage with the WFP subtest inside each actual Wintun lifecycle, not a success waiver. The build-tag-only helper installs a block matching just the executable, TCP, documentation-only routed address, and ephemeral target port. Baseline must connect, matching TCP must return WSAEACCES, a sibling TCP port must remain functional with half-close, and connectivity must return after dynamic session close. Any failure is fatal. This is real routed enforcement but not the global product Strict Route/DNS-leak policy. No normal-build code modifications. References: https://learn.microsoft.com/en-us/windows/win32/fwp/filter-arbitration ; https://learn.microsoft.com/en-us/windows/win32/fwp/filtering-condition-identifiers- ; https://learn.microsoft.com/en-us/windows/win32/fwp/ale-layers . CI pending.
+
+
+## Verified scoped WFP and isolated production IPv6 follow-up
+
+CI 49396884560 and 49400380421 verified scoped routed WFP block and process-exit recovery (12/12 each). CI 49468473793 verified production Strict Route dual-stack narrow routes (12 TCP scenarios, six cleanups); 49469591264 verified all four actual permits and sublayer in six cycles. CI 49470368681 initially failed only on UDP socket error expectations; no blocked query reached the fixture. CI 49471576884 at 2800c98fd487fb015aa59ebfcf12a3f1c9f81b13 passed all four jobs and all 48 scoped DNS denials (24 TCP, 24 UDP), with 24 matching WFP CLASSIFY_DROP events. These do not certify global leak protection.
+
+### Manual isolated IPv6 production test (not CI)
+
+Run only on a disposable Windows guest with a snapshot and independent hypervisor console, on an isolated virtual network without an Internet/default gateway. Do not run on a workstation or through SSH/RDP alone. A separate controlled peer on that network must have address 2001:db8::77 and serve HTTP on port 18080 with exact response body `nf-isolated-ipv6-fixture` (no newline). The guest must have an on-link IPv6 address in the same /64, with working NDP and reachable peer before the test. Do not disable the firewall globally. No other sing-tun instance may run. WFP net-event collection must already be available; missing events fail the test. The test will install the original host-wide IPv6 block for a short time. Use the hypervisor console to terminate the test process if needed; revert the snapshot if cleanup fails. It rejects CI environments and requires explicit opt-in. The test is compiled by normal Wintun CI but is excluded from its run regex.
+
+From source/sing-box in an elevated PowerShell guest console (Go 1.26.4, same tags as Wintun CI):
+
+```powershell
+$env:GOTOOLCHAIN = 'local'
+$env:GOWORK = 'off'
+$env:GOOS = 'windows'
+$env:GOARCH = 'amd64'
+$env:CGO_ENABLED = '0'
+$tags = 'with_gvisor,with_quic,with_dhcp,with_wireguard,with_utls,with_clash_api,badlinkname,tfogo_checklinkname0,nf_windows_tun_integration'
+$ldflags = (Get-Content release/LDFLAGS -Raw).Trim()
+go test -c -mod=readonly "-tags=$tags" "-ldflags=$ldflags" -o nf-isolated.test.exe ./include
+if ($LASTEXITCODE -ne 0) { throw 'Compile failed' }
+$env:NF_WINDOWS_ISOLATED_VM_TEST = 'I_HAVE_INDEPENDENT_CONSOLE_AND_SNAPSHOT'
+try {
+  .\nf-isolated.test.exe '-test.run=^TestNFWindowsStrictRouteIsolatedIPv6$' '-test.v' '-test.timeout=5m' '-test.count=1'
+  if ($LASTEXITCODE -ne 0) { throw 'Isolated test failed' }
+} finally {
+  Remove-Item Env:NF_WINDOWS_ISOLATED_VM_TEST -ErrorAction SilentlyContinue
+}
+```
+
+For each stack, require the real production seven-filter policy, all NDP exception conditions, external curl TCP denial with matching CLASSIFY_DROP, same-executable IPv6 exemption, working IPv4 TUN data path, WFP/route/adapter cleanup and restored peer connectivity. No claim of UDP IPv6 or global DNS protection yet. Execution requires the isolated VM; no such VM is supplied by the hosted CI.

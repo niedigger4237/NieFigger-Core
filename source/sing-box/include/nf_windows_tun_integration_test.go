@@ -855,7 +855,7 @@ func nfTestWindowsScopedDNSWFP(t *testing.T, target string, count *atomic.Int32)
 					if tc.network == "udp" {
 						var netErr net.Error
 						denied = denied || (errors.As(err, &netErr) && netErr.Timeout())
-						if eventErr := tun.NFTestWaitDNSClassifyDrop(filterID); eventErr != nil {
+						if eventErr := tun.NFTestWaitClassifyDrop(filterID); eventErr != nil {
 							t.Errorf("UDP DNS type %d: no verified WFP denial for filter %d: %v", qtype, filterID, eventErr)
 						} else {
 							t.Logf("PASS UDP DNS type %d WFP CLASSIFY_DROP filter=%d", qtype, filterID)
@@ -876,6 +876,161 @@ func nfTestWindowsScopedDNSWFP(t *testing.T, target string, count *atomic.Int32)
 			if !t.Failed() {
 				t.Logf("PASS scoped WFP DNS %s denied A/AAAA without upstream traffic; other transport and restoration verified", tc.network)
 			}
+		})
+	}
+}
+
+
+// Manual, destructive-to-connectivity integration test. NEVER run this on a
+// workstation or on a runner whose control connection depends on guest IP.
+func TestNFWindowsStrictRouteIsolatedIPv6(t *testing.T) {
+	if os.Getenv("NF_WINDOWS_ISOLATED_VM_TEST") != "I_HAVE_INDEPENDENT_CONSOLE_AND_SNAPSHOT" {
+		t.Skip("requires isolated disposable VM, independent console and snapshot")
+	}
+	if os.Getenv("GITHUB_ACTIONS") != "" || os.Getenv("CI") != "" {
+		t.Fatal("global Strict Route test is forbidden in CI")
+	}
+	const peer = "http://[2001:db8::77]:18080/"
+	const marker = "nf-isolated-ipv6-fixture"
+	curl, err := exec.LookPath("curl.exe")
+	if err != nil {
+		t.Fatal(err)
+	}
+	probe := func(t *testing.T, url string) ([]byte, error) {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		return exec.CommandContext(ctx, curl, "--noproxy", "*", "--fail", "--silent", "--show-error", "--connect-timeout", "4", "--max-time", "6", url).CombinedOutput()
+	}
+	requirePeer := func(t *testing.T) {
+		t.Helper()
+		out, err := probe(t, peer)
+		if err != nil || string(out) != marker {
+			t.Fatalf("isolated IPv6 peer must be reachable from curl before/after policy: %v %q", err, out)
+		}
+	}
+	for _, stack := range []string{"system", "gvisor", "mixed"} {
+		t.Run(stack, func(t *testing.T) {
+			const prefix = "198.51.100.77/32"
+			requirePeer(t)
+			if err := tun.NFTestStrictRouteFiltersAbsent(); err != nil {
+				t.Fatal(err)
+			}
+			if existing := nfTunRouteAliases(t, prefix); existing != "" {
+				t.Fatalf("fixture route already exists: %q", existing)
+			}
+			before := nfWindowsNetworkState(t)
+			defer func() {
+				if after := nfWindowsNetworkState(t); after != before {
+					t.Errorf("network state changed: before=%s after=%s", before, after)
+				}
+			}()
+			name := fmt.Sprintf("NF-IPv6-Isolated-%d-%s", os.Getpid(), stack)
+			listener, err := net.Listen("tcp4", "127.0.0.1:0")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer listener.Close()
+			server := &http.Server{
+				Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					_, _ = io.WriteString(w, "nf-ipv4-tun-fixture")
+				}),
+				ReadHeaderTimeout: 5 * time.Second,
+			}
+			defer server.Close()
+			go server.Serve(listener)
+			config := fmt.Sprintf(`{
+			  "log":{"level":"debug"},
+			  "inbounds":[{"type":"tun","tag":"tun","interface_name":%q,
+			    "address":["172.29.254.1/30"],"mtu":1400,"stack":%q,
+			    "auto_route":true,"strict_route":true,"dns_mode":"disabled",
+			    "route_address":[%q]}],
+			  "outbounds":[{"type":"direct","tag":"local","inet4_bind_address":"127.0.0.1"}],
+			  "route":{"auto_detect_interface":true,"rules":[
+			    {"inbound":["tun"],"ip_cidr":[%q],"action":"route","outbound":"local","override_address":"127.0.0.1"}
+			  ],"final":"local"}
+			}`, name, stack, prefix, prefix)
+			ctx := Context(t.Context())
+			var opts option.Options
+			if err := json.UnmarshalContext(ctx, []byte(config), &opts); err != nil {
+				t.Fatal(err)
+			}
+			instance, err := box.New(box.Options{Context: ctx, Options: opts})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var verifyRemoval func() error
+			defer func() {
+				if err := instance.Close(); err != nil {
+					t.Errorf("close core: %v", err)
+				}
+				if verifyRemoval != nil {
+					if err := verifyRemoval(); err != nil {
+						t.Error(err)
+					} else {
+						t.Log("PASS isolated production IPv6 policy removed")
+					}
+				}
+				if err := tun.NFTestStrictRouteFiltersAbsent(); err != nil {
+					t.Error(err)
+				}
+				deadline := time.Now().Add(20 * time.Second)
+				for {
+					_, ifaceErr := net.InterfaceByName(name)
+					if nfTunRouteAliases(t, prefix) == "" && ifaceErr != nil {
+						break
+					}
+					if time.Now().After(deadline) {
+						t.Error("IPv4 TUN adapter/route retained")
+						break
+					}
+					time.Sleep(500 * time.Millisecond)
+				}
+				requirePeer(t)
+				t.Log("PASS isolated IPv6 peer reachable after close")
+			}()
+			if err := instance.Start(); err != nil {
+				t.Fatal(err)
+			}
+			iface, err := net.InterfaceByName(name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			blockID, cleanup, err := tun.NFTestReadIPv6LeakPolicy(uint32(iface.Index))
+			if err != nil {
+				t.Fatal(err)
+			}
+			verifyRemoval = cleanup
+			t.Log("PASS production IPv6 block, core exemption and NDP exceptions verified")
+			out, err := probe(t, peer)
+			var exitErr *exec.ExitError
+			if !errors.As(err, &exitErr) || exitErr.ExitCode() != 7 {
+				t.Fatalf("external IPv6 TCP must fail to connect: %v %q", err, out)
+			}
+			if err := tun.NFTestWaitClassifyDrop(blockID); err != nil {
+				t.Fatal(err)
+			}
+			t.Logf("PASS production IPv6 CLASSIFY_DROP filter=%d", blockID)
+			// Same executable identity as core: upstream IPv6 must remain usable.
+			transport := &http.Transport{Proxy: nil, DisableKeepAlives: true}
+			defer transport.CloseIdleConnections()
+			client := &http.Client{Transport: transport, Timeout: 6 * time.Second}
+			resp, err := client.Get(peer)
+			if err != nil {
+				t.Fatalf("core IPv6 exemption: %v", err)
+			}
+			body, err := io.ReadAll(io.LimitReader(resp.Body, 256))
+			resp.Body.Close()
+			if err != nil || resp.StatusCode != http.StatusOK || string(body) != marker {
+				t.Fatalf("core IPv6 exemption response: %v %q", err, body)
+			}
+			t.Log("PASS core executable IPv6 exemption")
+			url := "http://" + net.JoinHostPort("198.51.100.77", fmt.Sprint(listener.Addr().(*net.TCPAddr).Port)) + "/"
+			out, err = probe(t, url)
+			if err != nil || string(out) != "nf-ipv4-tun-fixture" {
+				t.Fatalf("IPv4 TUN must remain functional: %v %q", err, out)
+			}
+			t.Log("PASS IPv4 TUN remains functional under production IPv6 block")
 		})
 	}
 }

@@ -119,6 +119,7 @@ type nfStrictFilter struct {
 	valueType   uint32
 	value       uintptr
 	appMatches  bool
+	ndpValid    bool
 }
 
 // FWP_BYTE_BLOB has a UINT32 size and a pointer to its bytes. The winsys
@@ -199,6 +200,9 @@ func nfReadStrictFilters(engine uintptr) (filters []nfStrictFilter, err error) {
 					} else {
 						record.value = condition.ConditionValue.Value
 					}
+				}
+				if f.NumFilterConditions >= 3 && f.NumFilterConditions <= 4 && f.FilterCondition != nil {
+					record.ndpValid = nfStrictNDPConditions(record.description, unsafe.Slice(f.FilterCondition, int(f.NumFilterConditions)))
 				}
 				filters = append(filters, record)
 			}
@@ -426,7 +430,7 @@ func nfWFPHasClassifyDrop(engine uintptr, filterID uint64) (found bool, err erro
 // Each UDP DNS request uses a newly installed filter and thus a unique ID.
 // Recreate the enumerator on every poll because it only exposes events
 // recorded before handle creation.
-func NFTestWaitDNSClassifyDrop(filterID uint64) error {
+func NFTestWaitClassifyDrop(filterID uint64) error {
 	if filterID == 0 {
 		return fmt.Errorf("invalid WFP filter ID")
 	}
@@ -446,4 +450,136 @@ func NFTestWaitDNSClassifyDrop(filterID uint64) error {
 			time.Sleep(200 * time.Millisecond)
 		}
 	})
+}
+
+
+// Check the production NDP exceptions by field, not enumeration order.
+func nfStrictNDPConditions(name string, conditions []winsys.FWPM_FILTER_CONDITION0) bool {
+	var icmpType uintptr
+	switch name {
+	case "allow ipv6 router solicitation":
+		icmpType = 133
+	case "allow ipv6 neighbor solicitation":
+		icmpType = 135
+	case "allow ipv6 neighbor advertisement":
+		icmpType = 136
+	default:
+		return false
+	}
+	wantCount := 3
+	if icmpType == 133 {
+		wantCount = 4
+	}
+	if len(conditions) != wantCount {
+		return false
+	}
+	seen := make(map[windows.GUID]bool)
+	for _, c := range conditions {
+		if c.MatchType != winsys.FWP_MATCH_EQUAL || seen[c.FieldKey] {
+			return false
+		}
+		seen[c.FieldKey] = true
+		v := c.ConditionValue
+		switch c.FieldKey {
+		case winsys.FWPM_CONDITION_IP_PROTOCOL:
+			if v.Type != winsys.FWP_UINT8 || v.Value != uintptr(winsys.IPPROTO_ICMPV6) {
+				return false
+			}
+		case winsys.FWPM_CONDITION_ICMP_TYPE:
+			if v.Type != winsys.FWP_UINT16 || v.Value != icmpType {
+				return false
+			}
+		case winsys.FWPM_CONDITION_ICMP_CODE:
+			if v.Type != winsys.FWP_UINT16 || v.Value != 0 {
+				return false
+			}
+		case winsys.FWPM_CONDITION_IP_REMOTE_ADDRESS:
+			if icmpType != 133 || v.Type != winsys.FWP_BYTE_ARRAY16_TYPE || v.Value == 0 ||
+				(*winsys.FWP_BYTE_ARRAY16)(unsafe.Pointer(v.Value)).ByteArray16 != netip.MustParseAddr("ff02::2").As16() {
+				return false
+			}
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+// Read back the real IPv4-only Strict Route policy with DNS disabled.
+// This function only reads WFP. Installing the global policy is restricted
+// to the independently controlled isolated-VM test.
+func NFTestReadIPv6LeakPolicy(index uint32) (uint64, func() error, error) {
+	var blockID uint64
+	var key windows.GUID
+	err := nfWFPReadSession(func(engine uintptr) error {
+		filters, err := nfReadStrictFilters(engine)
+		if err != nil {
+			return err
+		}
+		if index == 0 || len(filters) != 7 {
+			return fmt.Errorf("expected seven IPv4-only Strict Route filters: %+v", filters)
+		}
+		key = filters[0].sublayer
+		seen := make(map[string]bool)
+		for _, f := range filters {
+			if f.id == 0 || f.sublayer != key || seen[f.description] ||
+				f.flags&(winsys.FWPM_FILTER_FLAG_PERSISTENT|winsys.FWPM_FILTER_FLAG_BOOTTIME|winsys.FWPM_FILTER_FLAG_DISABLED) != 0 ||
+				f.weightType != winsys.FWP_UINT8 {
+				return fmt.Errorf("unexpected IPv6 leak policy filter: %+v", f)
+			}
+			seen[f.description] = true
+			layer := winsys.FWPM_LAYER_ALE_AUTH_CONNECT_V6
+			if f.description == "protect ipv4" || f.description == "allow ipv4" {
+				layer = winsys.FWPM_LAYER_ALE_AUTH_CONNECT_V4
+			}
+			if f.layer != layer {
+				return fmt.Errorf("wrong ALE layer: %+v", f)
+			}
+			hardPermit := f.flags&winsys.FWPM_FILTER_FLAG_CLEAR_ACTION_RIGHT != 0
+			switch f.description {
+			case "protect ipv4", "protect ipv6":
+				if f.action != winsys.FWP_ACTION_PERMIT || f.weight != 13 || !hardPermit ||
+					f.count != 1 || f.match != winsys.FWP_MATCH_EQUAL || f.field != winsys.FWPM_CONDITION_ALE_APP_ID ||
+					f.valueType != winsys.FWP_BYTE_BLOB_TYPE || !f.appMatches {
+					return fmt.Errorf("wrong core exemption: %+v", f)
+				}
+			case "allow ipv4":
+				if f.action != winsys.FWP_ACTION_PERMIT || f.weight != 11 || hardPermit ||
+					f.count != 1 || f.match != winsys.FWP_MATCH_EQUAL || f.field != winsys.FWPM_CONDITION_LOCAL_INTERFACE_INDEX ||
+					f.valueType != winsys.FWP_UINT32 || uint32(f.value) != index {
+					return fmt.Errorf("wrong IPv4 TUN exemption: %+v", f)
+				}
+			case "allow ipv6 router solicitation", "allow ipv6 neighbor solicitation", "allow ipv6 neighbor advertisement":
+				if f.action != winsys.FWP_ACTION_PERMIT || f.weight != 13 || hardPermit || !f.ndpValid {
+					return fmt.Errorf("wrong IPv6 NDP exemption: %+v", f)
+				}
+			case "block ipv6":
+				if f.action != winsys.FWP_ACTION_BLOCK || f.weight != 12 || hardPermit || f.count != 0 {
+					return fmt.Errorf("wrong IPv6 block: %+v", f)
+				}
+				blockID = f.id
+			default:
+				return fmt.Errorf("unexpected production filter: %+v", f)
+			}
+		}
+		if blockID == 0 {
+			return fmt.Errorf("production IPv6 block missing")
+		}
+		return nfStrictSublayer(engine, key, false)
+	})
+	if err != nil {
+		return 0, nil, err
+	}
+	return blockID, func() error {
+		return nfWFPReadSession(func(engine uintptr) error {
+			filters, err := nfReadStrictFilters(engine)
+			if err != nil {
+				return err
+			}
+			if len(filters) != 0 {
+				return fmt.Errorf("Strict Route filters retained: %+v", filters)
+			}
+			return nfStrictSublayer(engine, key, true)
+		})
+	}, nil
 }
