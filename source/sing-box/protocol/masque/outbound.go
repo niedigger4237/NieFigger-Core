@@ -54,6 +54,9 @@ type Outbound struct {
 }
 
 func NewOutbound(ctx context.Context, router adapter.Router, logger log.ContextLogger, tag string, options option.MASQUEOutboundOptions) (adapter.Outbound, error) {
+	if err := validateAutoHTTP2(options); err != nil {
+		return nil, err
+	}
 	static, err := staticConfig(options)
 	if err != nil {
 		return nil, err
@@ -196,6 +199,7 @@ func NewOutbound(ctx context.Context, router adapter.Router, logger log.ContextL
 				Endpoint:             endpoint,
 				TLSConfig:            tlsConfig,
 				UseHTTP2:             options.UseHTTP2,
+				HTTP2Fallback:        autoHTTP2Endpoint(options),
 				UDPTimeout:           udpTimeout,
 				UDPKeepalivePeriod:   udpKeepalivePeriod,
 				UDPInitialPacketSize: options.UDPInitialPacketSize,

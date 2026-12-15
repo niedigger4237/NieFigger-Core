@@ -68,10 +68,27 @@ func NewTunnel(ctx context.Context, logger logger.ContextLogger, options TunnelO
 		return nil, E.Cause(err, "create MASQUE device")
 	}
 	t := &Tunnel{ctx:ctx, cancel:cancel, logger:logger, options:options, device:device}
-	t.connect = func(ctx context.Context) (io.Closer, IpConn, *http.Response, error) {
-		return ConnectTunnel(ctx, options.Dialer, options.TLSConfig,
-			DefaultQuicConfig(options.UDPKeepalivePeriod, options.UDPInitialPacketSize),
-			"https://cloudflareaccess.com", options.Endpoint, options.UseHTTP2, options.CongestionControl)
+	dial := func(endpoint net.Addr, useHTTP2 bool) tunnelConnectFunc {
+		return func(ctx context.Context) (io.Closer, IpConn, *http.Response, error) {
+			return ConnectTunnel(ctx, options.Dialer, options.TLSConfig,
+				DefaultQuicConfig(options.UDPKeepalivePeriod, options.UDPInitialPacketSize),
+				"https://cloudflareaccess.com", endpoint, useHTTP2, options.CongestionControl)
+		}
+	}
+	t.connect = dial(options.Endpoint, options.UseHTTP2)
+	if options.HTTP2Fallback != nil {
+		if options.UseHTTP2 {
+			cancel()
+			_ = device.Close()
+			return nil, errors.New("MASQUE automatic HTTP/2 fallback requires HTTP/3 primary")
+		}
+		auto := &autoHTTP2Connector{
+			h3: t.connect,
+			h2: dial(options.HTTP2Fallback, true),
+			timeout: t.handshakeTimeout(),
+			logger: logger,
+		}
+		t.connect = auto.connect
 	}
 	return t, nil
 }
@@ -206,7 +223,15 @@ func (e *Tunnel) getSession() (*tunnelSession,error){
 		e.stateMu.Unlock()
 		if current!=nil{return current,nil}
 		if err:=e.waitUntil(when);err!=nil{return nil,err}
-		connectCtx,cancel:=context.WithTimeout(e.ctx,e.handshakeTimeout())
+		// In auto mode each transport has its own bounded handshake. Do not
+		// let the primary consume the fallback's time budget.
+		var connectCtx context.Context
+		var cancel context.CancelFunc
+		if e.options.HTTP2Fallback != nil {
+			connectCtx, cancel = context.WithCancel(e.ctx)
+		} else {
+			connectCtx, cancel = context.WithTimeout(e.ctx, e.handshakeTimeout())
+		}
 		closer,conn,rsp,err:=e.connect(connectCtx)
 		if err==nil&&connectCtx.Err()!=nil{err=connectCtx.Err()}
 		cancel()
@@ -219,7 +244,7 @@ func (e *Tunnel) getSession() (*tunnelSession,error){
 			if e.ctx.Err()==nil{
 				e.session=s
 				e.stateMu.Unlock()
-				e.logger.NoticeContext(e.ctx,"Connected to MASQUE server ",e.options.Endpoint)
+				e.logger.NoticeContext(e.ctx,"MASQUE CONNECT-IP session established")
 				return s,nil
 			}
 			e.stateMu.Unlock()
