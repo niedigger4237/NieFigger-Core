@@ -3,6 +3,7 @@ package tun
 import (
 	"fmt"
 	"net/netip"
+	"strings"
 
 	"github.com/sagernet/sing-tun/internal/winipcfg"
 	"golang.org/x/sys/windows"
@@ -122,33 +123,53 @@ func nfWindowsDNSAuxiliaryRoute(row nfWindowsDNSPolicyRoute, assigned []netip.Pr
 // Do not trust adapter names, private destinations alone, or a route
 // claimed to be local without a matching address on the same adapter.
 func nfWindowsDNSReadAuxiliaryRoute(row nfWindowsDNSPolicyRoute, protocol winipcfg.RouteProtocol, origin winipcfg.RouteOrigin,
-	ifrow *winipcfg.MibIfRow2, adapters []*winipcfg.IPAdapterAddresses, compartment uint32) (string, bool) {
-	if ifrow == nil || ifrow.Type != winipcfg.IfTypeEthernetCSMACD ||
-		ifrow.InterfaceAndOperStatusFlags&winipcfg.IAOSFHardwareInterface != 0 ||
-		ifrow.InterfaceGUID == (windows.GUID{}) ||
-		uint64(ifrow.InterfaceLUID) != row.luid || ifrow.InterfaceIndex != row.index ||
-		protocol != winipcfg.RouteProtocolLocal || origin != winipcfg.RouteOriginManual ||
-		!row.prefix.Addr().Is4() {
-		return "", false
+	ifrow *winipcfg.MibIfRow2, adapters []*winipcfg.IPAdapterAddresses, compartment uint32) (string, bool, string) {
+	var reasons []string
+	check := func(ok bool, reason string) {
+		if !ok {
+			reasons = append(reasons, reason)
+		}
 	}
+	check(protocol == winipcfg.RouteProtocolLocal, "route-protocol-not-local")
+	check(origin == winipcfg.RouteOriginManual, "route-origin-not-manual")
+	check(row.prefix.Addr().Is4(), "route-not-ipv4")
+	if ifrow == nil {
+		return "", false, "interface-row-missing"
+	}
+	check(ifrow.Type == winipcfg.IfTypeEthernetCSMACD, "interface-not-ethernet")
+	check(ifrow.InterfaceAndOperStatusFlags&winipcfg.IAOSFHardwareInterface == 0, "hardware-interface")
+	check(ifrow.InterfaceGUID != (windows.GUID{}), "interface-guid-missing")
+	check(uint64(ifrow.InterfaceLUID) == row.luid, "interface-luid-mismatch")
+	check(ifrow.InterfaceIndex == row.index, "interface-index-mismatch")
 	var adapter *winipcfg.IPAdapterAddresses
 	for _, a := range adapters {
 		if uint64(a.LUID) == row.luid {
-			if adapter != nil { return "", false }
+			if adapter != nil {
+				return "", false, strings.Join(append(reasons, "duplicate-adapter-luid"), ",")
+			}
 			adapter = a
 		}
 	}
-	if adapter == nil || adapter.IfIndex != row.index || adapter.CompartmentID != compartment ||
-		adapter.OperStatus != winipcfg.IfOperStatusUp || adapter.IfType != ifrow.Type ||
-		adapter.NetworkGUID != ifrow.NetworkGUID || adapter.FirstGatewayAddress != nil {
-		return "", false
+	if adapter == nil {
+		return "", false, strings.Join(append(reasons, "adapter-missing"), ",")
 	}
+	check(adapter.IfIndex == row.index, "adapter-index-mismatch")
+	check(adapter.CompartmentID == compartment, "adapter-compartment-mismatch")
+	check(adapter.OperStatus == winipcfg.IfOperStatusUp, "adapter-not-up")
+	check(adapter.IfType == ifrow.Type, "adapter-type-mismatch")
+	check(adapter.NetworkGUID == ifrow.NetworkGUID, "network-guid-mismatch")
+	check(adapter.FirstGatewayAddress == nil, "adapter-gateway-present")
 	// Ignore only legacy IPv6 DNS placeholders. Any real DNS service
 	// on the auxiliary adapter is a separate, not-yet-admitted policy.
 	for d := adapter.FirstDNSServerAddress; d != nil; d = d.Next {
 		ip, ok := nfWindowsDNSAddressForAdapter(d.Address, adapter.IPv6IfIndex)
-		if !ok || !netip.MustParsePrefix("fec0::/10").Contains(ip) {
-			return "", false
+		if !ok {
+			check(false, "adapter-dns-address-invalid")
+			break
+		}
+		if !netip.MustParsePrefix("fec0::/10").Contains(ip) {
+			check(false, "adapter-real-dns-present")
+			break
 		}
 	}
 	var assigned []netip.Prefix
@@ -157,18 +178,31 @@ func nfWindowsDNSReadAuxiliaryRoute(row nfWindowsDNSPolicyRoute, protocol winipc
 			continue
 		}
 		ip, ok := nfWindowsDNSAddressForAdapter(u.Address, adapter.IPv6IfIndex)
-		if !ok { return "", false }
-		if !ip.Is4() { continue }
+		if !ok {
+			check(false, "unicast-address-invalid")
+			break
+		}
+		if !ip.Is4() {
+			continue
+		}
 		p := netip.PrefixFrom(ip, int(u.OnLinkPrefixLength))
-		if !p.IsValid() { return "", false }
+		if !p.IsValid() {
+			check(false, "unicast-prefix-invalid")
+			break
+		}
 		assigned = append(assigned, p)
 	}
-	if !nfWindowsDNSAuxiliaryRoute(row, assigned, true, false, false) {
-		return "", false
+	check(row.index != 0 && row.luid != 0, "route-identity-zero")
+	check(row.prefix.IsValid() && row.prefix == row.prefix.Masked(), "route-prefix-invalid-or-noncanonical")
+	check(row.nextHop == netip.IPv4Unspecified(), "route-not-on-link")
+	check(len(assigned) != 0, "no-eligible-ipv4-unicast")
+	check(nfWindowsDNSAuxiliaryRoute(row, assigned, true, false, false), "assigned-private-subnet-or-host-not-matched")
+	if len(reasons) != 0 {
+		return "", false, strings.Join(reasons, ",")
 	}
 	// Only stable GUIDs and canonical destinations enter the scope;
 	// interface indices and LUID are transient cross-checks.
-	return fmt.Sprintf("%s|%s|%s", ifrow.InterfaceGUID.String(), adapter.NetworkGUID.String(), row.prefix), true
+	return fmt.Sprintf("%s|%s|%s", ifrow.InterfaceGUID.String(), adapter.NetworkGUID.String(), row.prefix), true, ""
 }
 
 // Read-only conservative admission for the current single-underlay
@@ -215,7 +249,8 @@ func nfWindowsDNSCheckRoutePolicy(family winipcfg.AddressFamily, path *NFWindows
 			prefix:prefix,nextHop:hop,index:row.InterfaceIndex,luid:uint64(row.InterfaceLUID),
 		}
 		if !nfWindowsDNSAdmitPolicyRoute(candidate,path) {
-			if identity, ok := nfWindowsDNSReadAuxiliaryRoute(candidate, row.Protocol, row.Origin, ifrow, adapters, compartment); ok {
+			identity, ok, reason := nfWindowsDNSReadAuxiliaryRoute(candidate, row.Protocol, row.Origin, ifrow, adapters, compartment)
+			if ok {
 				*auxiliary = append(*auxiliary, identity)
 				continue
 			}
@@ -225,10 +260,10 @@ func nfWindowsDNSCheckRoutePolicy(family winipcfg.AddressFamily, path *NFWindows
 			if path != nil {
 				selected = fmt.Sprintf("index=%d luid=%d gateway=%s prefixes=%v", path.Index, path.LUID, path.Gateway, path.Prefixes)
 			}
-			return fmt.Errorf("%w: alternate or unverified route family=%d prefix=%s next-hop=%s index=%d luid=%d metric=%d protocol=%d origin=%d interface-type=%d hardware=%t disable-default=%t selected={%s}",
+			return fmt.Errorf("%w: alternate or unverified route family=%d prefix=%s next-hop=%s index=%d luid=%d metric=%d protocol=%d origin=%d interface-type=%d hardware=%t disable-default=%t auxiliary-reasons=%s selected={%s}",
 				ErrNFWindowsDNSUnderlayUnknown, family, prefix, hop, row.InterfaceIndex, row.InterfaceLUID,
 				row.Metric, row.Protocol, row.Origin, ifrow.Type, ifrow.InterfaceAndOperStatusFlags&winipcfg.IAOSFHardwareInterface != 0,
-				iprow.DisableDefaultRoutes, selected)
+				iprow.DisableDefaultRoutes, reason, selected)
 		}
 		if prefix.Bits() == 0 {
 			defaultSeen = true
