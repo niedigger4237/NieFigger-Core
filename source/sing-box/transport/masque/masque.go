@@ -265,6 +265,20 @@ func dialQUICWithMode(ctx context.Context, dialer N.Dialer, tlsConfig aTLS.Confi
 	for _, observe := range udpReady {
 		if observe != nil { observe(rawConn.LocalAddr()) }
 	}
+	if connectIP {
+		// Only enable the native dialer's opt-in reader, not a UDP socket
+		// buried inside an opaque tunnel. Do not replace any tracking wrappers.
+		reader, _ := N.UnwrapCountReader(rawConn, nil)
+		batchEnabled := false
+		if batch, ok := reader.(interface{ EnableMasqueBatchReads() bool }); ok {
+			batchEnabled = batch.EnableMasqueBatchReads()
+		}
+		if trace != nil {
+			trace.mu.Lock()
+			trace.udpBatchEnabled = batchEnabled
+			trace.mu.Unlock()
+		}
+	}
 	var udpConn net.PacketConn = bufio.NewUnbindPacketConn(rawConn)
 	if connectIP && trace != nil { udpConn = trace.observeUDP(udpConn) }
 	tlsConfig = tlsConfig.Clone()

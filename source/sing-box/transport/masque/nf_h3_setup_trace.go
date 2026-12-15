@@ -25,6 +25,7 @@ type h3SetupTrace struct {
 	peerUniSeen bool
 	rtt time.Duration
 	udpObserved bool
+	udpBatchEnabled bool
 	udpSent, udpReceived, udpSendErrors, udpReadErrors uint64
 	udpSentBytes, udpReceivedBytes uint64
 	rx1RTT, tx1RTT, rxACK1RTT, handshakeDone uint64
@@ -150,6 +151,6 @@ func (t *h3SetupTrace) summary(phase string, conn *quic.Conn) string {
 	}
 	first := int64(-1)
 	if t.peerUniSeen { first = t.peerUniFirstStream }
-	return fmt.Sprintf("phase=%s source=%s sent=%d received=%d lost=%d srtt=%s settings_created=%d settings_parsed=%d client_uni_frames=%d client_uni_bytes=%d peer_uni_frames=%d peer_uni_bytes=%d peer_uni_first_id=%d udp_observed=%t udp_tx=%d udp_rx=%d udp_tx_bytes=%d udp_rx_bytes=%d udp_tx_errors=%d udp_rx_errors=%d tx_1rtt=%d rx_1rtt=%d rx_ack_1rtt=%d handshake_done=%d settings_packets_tracked=%d settings_packet_acked=%t",
-		phase,source,sent,received,lost,rtt.Round(time.Millisecond),t.settingsCreated,t.settingsParsed,t.clientUniFrames,t.clientUniBytes,t.peerUniFrames,t.peerUniBytes,first,t.udpObserved,t.udpSent,t.udpReceived,t.udpSentBytes,t.udpReceivedBytes,t.udpSendErrors,t.udpReadErrors,t.tx1RTT,t.rx1RTT,t.rxACK1RTT,t.handshakeDone,t.settingsPacketCount,t.settingsPacketAcked)
+	return fmt.Sprintf("phase=%s source=%s sent=%d received=%d lost=%d srtt=%s settings_created=%d settings_parsed=%d client_uni_frames=%d client_uni_bytes=%d peer_uni_frames=%d peer_uni_bytes=%d peer_uni_first_id=%d udp_observed=%t udp_tx=%d udp_rx=%d udp_tx_bytes=%d udp_rx_bytes=%d udp_tx_errors=%d udp_rx_errors=%d tx_1rtt=%d rx_1rtt=%d rx_ack_1rtt=%d handshake_done=%d settings_packets_tracked=%d settings_packet_acked=%t udp_batch_enabled=%t",
+		phase,source,sent,received,lost,rtt.Round(time.Millisecond),t.settingsCreated,t.settingsParsed,t.clientUniFrames,t.clientUniBytes,t.peerUniFrames,t.peerUniBytes,first,t.udpObserved,t.udpSent,t.udpReceived,t.udpSentBytes,t.udpReceivedBytes,t.udpSendErrors,t.udpReadErrors,t.tx1RTT,t.rx1RTT,t.rxACK1RTT,t.handshakeDone,t.settingsPacketCount,t.settingsPacketAcked,t.udpBatchEnabled)
 }
