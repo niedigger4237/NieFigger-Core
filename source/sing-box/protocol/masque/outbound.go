@@ -53,6 +53,23 @@ type Outbound struct {
 	await chan struct{}
 }
 
+// Static, already-enrolled WARP profiles authenticate the server by its
+// pinned ECDSA key. Preserve explicit names and all legacy enrollment defaults.
+const staticCloudflareServerName = "www.cloudflare.com"
+
+func masqueServerName(options option.MASQUEOutboundOptions) string {
+	if options.TLS != nil && options.TLS.ServerName != "" {
+		return options.TLS.ServerName
+	}
+	if options.UseL4Proxy {
+		return cloudflare.L4ConnectSNI
+	}
+	if options.Credentials != nil {
+		return staticCloudflareServerName
+	}
+	return cloudflare.ConnectSNI
+}
+
 func NewOutbound(ctx context.Context, router adapter.Router, logger log.ContextLogger, tag string, options option.MASQUEOutboundOptions) (adapter.Outbound, error) {
 	if err := validateAutoHTTP2(options); err != nil {
 		return nil, err
@@ -96,13 +113,8 @@ func NewOutbound(ctx context.Context, router adapter.Router, logger log.ContextL
 			logger.ErrorContext(ctx, E.New("failed to generate cert: ", err))
 			return
 		}
-		serverName := cloudflare.ConnectSNI
-		if options.UseL4Proxy {
-			serverName = cloudflare.L4ConnectSNI
-		}
-		if options.TLS != nil && options.TLS.ServerName != "" {
-			serverName = options.TLS.ServerName
-		}
+		serverName := masqueServerName(options)
+		logger.InfoContext(ctx, "MASQUE TLS server name: ", serverName)
 		tlsConfig, err := tls.NewMASQUEClient(ctx, logger, serverName, cert, privKey, peerPubKey, common.PtrValueOrDefault(options.TLS))
 		if err != nil {
 			logger.ErrorContext(ctx, E.New("failed to prepare TLS config: ", err))
