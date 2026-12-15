@@ -1,0 +1,248 @@
+package cachefile
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"time"
+	"unsafe"
+
+	"github.com/sagernet/bbolt"
+	"golang.org/x/sys/windows"
+)
+
+const nfWindowsDNSCacheDir = "nf-windows-dns-cache-v1"
+
+// This experimental storage backend only admits a pre-created, DNS-only
+// database. The eventual app/service owns preparation and recovery. Never
+// create, unlink, repair ACLs or replace a file from this open path.
+func nfOpenWindowsDNSDatabase(path string) (*bbolt.DB, error) {
+	db, err := bbolt.Open(path, 0600, &bbolt.Options{
+		Timeout: 200*time.Millisecond,
+		MaxSize: maxOptionalRootDNSFileBytes,
+		OpenFile: nfOpenPreparedWindowsDNSFile,
+	})
+	if err != nil {
+		return nil, err
+	}
+	if err := checkDatabase(db); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	return db, nil
+}
+
+func nfWindowsDNSPathParts(path string) (string, []string, error) {
+	volume := filepath.VolumeName(path)
+	if len(volume) != 2 || volume[1] != ':' ||
+		!((volume[0] >= 'A' && volume[0] <= 'Z') || (volume[0] >= 'a' && volume[0] <= 'z')) ||
+		!filepath.IsAbs(path) || path != filepath.Clean(path) ||
+		strings.Contains(path, "/") || filepath.Base(path) != "cache.db" ||
+		filepath.Base(filepath.Dir(path)) != nfWindowsDNSCacheDir {
+		return "", nil, os.ErrPermission
+	}
+	parts := strings.Split(path[3:], "\\")
+	for _, part := range parts {
+		if part == "" || part == "." || part == ".." || strings.ContainsAny(part, ":*?\"<>|") ||
+			strings.HasSuffix(part, ".") || strings.HasSuffix(part, " ") {
+			return "", nil, os.ErrPermission
+		}
+	}
+	return volume + "\\", parts, nil
+}
+
+// Open exactly one component relative to an already pinned directory.
+// FILE_OPEN_REPARSE_POINT opens the object itself instead of following a
+// final reparse target; the handle inspection below rejects reparse objects.
+// Keep parent handles without FILE_SHARE_DELETE until the file is opened.
+func nfWindowsDNSOpenRelative(parent windows.Handle, name string, directory bool) (windows.Handle, error) {
+	ntName, err := windows.NewNTUnicodeString(name)
+	if err != nil {
+		return 0, err
+	}
+	oa := windows.OBJECT_ATTRIBUTES{
+		Length: uint32(unsafe.Sizeof(windows.OBJECT_ATTRIBUTES{})),
+		RootDirectory: parent,
+		ObjectName: ntName,
+		Attributes: windows.OBJ_CASE_INSENSITIVE,
+	}
+	var iosb windows.IO_STATUS_BLOCK
+	var handle windows.Handle
+	access := uint32(windows.GENERIC_READ | windows.GENERIC_WRITE | windows.READ_CONTROL)
+	options := uint32(windows.FILE_NON_DIRECTORY_FILE | windows.FILE_SYNCHRONOUS_IO_NONALERT | windows.FILE_OPEN_REPARSE_POINT)
+	if directory {
+		access = windows.FILE_TRAVERSE | windows.FILE_READ_ATTRIBUTES | windows.READ_CONTROL | windows.SYNCHRONIZE
+		options = windows.FILE_DIRECTORY_FILE | windows.FILE_SYNCHRONOUS_IO_NONALERT | windows.FILE_OPEN_REPARSE_POINT
+	}
+	err = windows.NtCreateFile(&handle, access, &oa, &iosb, nil, 0,
+		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE, windows.FILE_OPEN, options, 0, 0)
+	if err != nil {
+		return 0, err
+	}
+	return handle, nil
+}
+
+func nfWindowsDNSInspectHandle(handle windows.Handle, directory bool) (windows.ByHandleFileInformation, error) {
+	var info windows.ByHandleFileInformation
+	kind, err := windows.GetFileType(handle)
+	if err != nil {
+		return info, err
+	}
+	if kind != windows.FILE_TYPE_DISK {
+		return info, os.ErrPermission
+	}
+	if err := windows.GetFileInformationByHandle(handle, &info); err != nil {
+		return info, err
+	}
+	if info.FileAttributes&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0 ||
+		(info.FileAttributes&windows.FILE_ATTRIBUTE_DIRECTORY != 0) != directory {
+		return info, os.ErrPermission
+	}
+	if !directory {
+		if info.NumberOfLinks != 1 {
+			return info, os.ErrPermission
+		}
+		size := uint64(info.FileSizeHigh)<<32 | uint64(info.FileSizeLow)
+		if size > maxOptionalRootDNSFileBytes {
+			return info, os.ErrInvalid
+		}
+		// Empty pre-created files may be initialized by bbolt. Reject an
+		// obviously truncated nonempty file without writing anything.
+		if size != 0 && size < 4096 {
+			return info, os.ErrInvalid
+		}
+	}
+	return info, nil
+}
+
+// Accept only protected explicit allow ACEs for the current user and
+// LocalSystem. Do not treat inherited permissions or a NULL DACL as private.
+// This deliberately strict policy may reject otherwise safe configurations.
+func nfWindowsDNSCheckACL(handle windows.Handle, user *windows.SID) error {
+	sd, err := windows.GetSecurityInfo(handle, windows.SE_FILE_OBJECT,
+		windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION)
+	if err != nil {
+		return err
+	}
+	if sd == nil || !sd.IsValid() {
+		return os.ErrPermission
+	}
+	owner, _, err := sd.Owner()
+	if err != nil || owner == nil || !owner.Equals(user) {
+		return os.ErrPermission
+	}
+	control, _, err := sd.Control()
+	if err != nil || control&windows.SE_DACL_PROTECTED == 0 {
+		return os.ErrPermission
+	}
+	dacl, _, err := sd.DACL()
+	if err != nil || dacl == nil || dacl.AceCount == 0 {
+		return os.ErrPermission
+	}
+	userAllowed := false
+	for i := uint32(0); i < uint32(dacl.AceCount); i++ {
+		var ace *windows.ACCESS_ALLOWED_ACE
+		if err := windows.GetAce(dacl, i, &ace); err != nil {
+			return err
+		}
+		if ace == nil || ace.Header.AceType != windows.ACCESS_ALLOWED_ACE_TYPE ||
+			ace.Header.AceFlags&(windows.INHERITED_ACE|windows.INHERIT_ONLY_ACE) != 0 ||
+			ace.Header.AceSize < 16 {
+			return os.ErrPermission
+		}
+		sid := (*windows.SID)(unsafe.Pointer(&ace.SidStart))
+		if !sid.IsValid() {
+			return os.ErrPermission
+		}
+		if sid.Equals(user) {
+			userAllowed = true
+		} else if !sid.IsWellKnown(windows.WinLocalSystemSid) {
+			return os.ErrPermission
+		}
+	}
+	if !userAllowed {
+		return os.ErrPermission
+	}
+	runtime.KeepAlive(sd)
+	return nil
+}
+
+func nfOpenPreparedWindowsDNSFile(path string, _ int, _ os.FileMode) (*os.File, error) {
+	root, parts, err := nfWindowsDNSPathParts(path)
+	if err != nil {
+		return nil, err
+	}
+	user, err := windows.GetCurrentProcessToken().GetTokenUser()
+	if err != nil {
+		return nil, err
+	}
+	// This backend is intended for the process identity, not an
+	// impersonated client. Pin the thread for the identity check and opens.
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	effective, err := windows.GetCurrentThreadEffectiveToken().GetTokenUser()
+	if err != nil || !effective.User.Sid.Equals(user.User.Sid) {
+		return nil, os.ErrPermission
+	}
+	rootName, err := windows.UTF16PtrFromString(root)
+	if err != nil {
+		return nil, err
+	}
+	if windows.GetDriveType(rootName) != windows.DRIVE_FIXED {
+		return nil, os.ErrPermission
+	}
+	rootHandle, err := windows.CreateFile(rootName, windows.FILE_TRAVERSE|windows.FILE_READ_ATTRIBUTES|windows.READ_CONTROL|windows.SYNCHRONIZE,
+		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE, nil, windows.OPEN_EXISTING,
+		windows.FILE_FLAG_BACKUP_SEMANTICS|windows.FILE_FLAG_OPEN_REPARSE_POINT, 0)
+	if err != nil {
+		return nil, err
+	}
+	handles := []windows.Handle{rootHandle}
+	defer func() {
+		for i := len(handles)-1; i >= 0; i-- {
+			_ = windows.CloseHandle(handles[i])
+		}
+	}()
+	if _, err := nfWindowsDNSInspectHandle(rootHandle, true); err != nil {
+		return nil, err
+	}
+	var fs [32]uint16
+	var flags uint32
+	if err := windows.GetVolumeInformationByHandle(rootHandle, nil, 0, nil, nil, &flags, &fs[0], uint32(len(fs))); err != nil {
+		return nil, err
+	}
+	if windows.UTF16ToString(fs[:]) != "NTFS" || flags&windows.FILE_PERSISTENT_ACLS == 0 {
+		return nil, os.ErrPermission
+	}
+	parent := rootHandle
+	for i, part := range parts {
+		directory := i < len(parts)-1
+		handle, err := nfWindowsDNSOpenRelative(parent, part, directory)
+		if err != nil {
+			return nil, fmt.Errorf("open prepared Windows DNS component: %w", err)
+		}
+		handles = append(handles, handle)
+		if _, err := nfWindowsDNSInspectHandle(handle, directory); err != nil {
+			return nil, err
+		}
+		if i >= len(parts)-2 {
+			if err := nfWindowsDNSCheckACL(handle, user.User.Sid); err != nil {
+				return nil, err
+			}
+		}
+		if directory {
+			parent = handle
+			continue
+		}
+		file := os.NewFile(uintptr(handle), path)
+		if file == nil {
+			return nil, os.ErrInvalid
+		}
+		// Transfer ownership of the checked file handle to bbolt.
+		handles = handles[:len(handles)-1]
+		return file, nil
+	}
+	return nil, os.ErrInvalid
+}
