@@ -34,6 +34,15 @@ type h3SetupTrace struct {
 	settingsPackets [32]qlog.PacketNumber
 	settingsPacketCount int
 	settingsPacketAcked bool
+	initialTX, initialRX, handshakeTX, handshakeRX uint64
+	handshakeCryptoTX, handshakeCryptoRX uint64
+	handshakeCryptoTXBytes, handshakeCryptoRXBytes int64
+	handshakeACKRX, handshakeLost uint64
+	handshakeCryptoPackets [32]qlog.PacketNumber
+	handshakeCryptoAcked [32]bool
+	handshakeCryptoPacketCount, handshakeCryptoAckCount int
+	handshakeCryptoTrackingFull bool
+	ptoMax uint32
 }
 
 func withH3SetupTrace(cfg *quic.Config) (*quic.Config, *h3SetupTrace) {
@@ -63,6 +72,13 @@ func (r *h3SetupRecorder) RecordEvent(ev qlogwriter.Event) {
 	case qlog.PacketSent:
 		t.sent++
 		t.streamFrames(e.Frames, true)
+		switch e.Header.PacketType {
+		case qlog.PacketTypeInitial:
+			t.initialTX++
+		case qlog.PacketTypeHandshake:
+			t.handshakeTX++
+			t.noteHandshakeCrypto(e.Frames, true, e.Header.PacketNumber)
+		}
 		if e.Header.PacketType == qlog.PacketType1RTT {
 			t.tx1RTT++
 			t.noteSettingsPacket(e)
@@ -70,12 +86,22 @@ func (r *h3SetupRecorder) RecordEvent(ev qlogwriter.Event) {
 	case qlog.PacketReceived:
 		t.received++
 		t.streamFrames(e.Frames, false)
+		switch e.Header.PacketType {
+		case qlog.PacketTypeInitial:
+			t.initialRX++
+		case qlog.PacketTypeHandshake:
+			t.handshakeRX++
+			t.noteHandshakeCrypto(e.Frames, false, e.Header.PacketNumber)
+		}
 		if e.Header.PacketType == qlog.PacketType1RTT {
 			t.rx1RTT++
 			t.notePeerACK(e.Frames)
 		}
 	case qlog.PacketLost:
 		t.lost++
+		if e.Header.PacketType == qlog.PacketTypeHandshake { t.handshakeLost++ }
+	case qlog.PTOCountUpdated:
+		if e.PTOCount > t.ptoMax { t.ptoMax = e.PTOCount }
 	case qlog.MetricsUpdated:
 		if e.SmoothedRTT > 0 { t.rtt = e.SmoothedRTT }
 	case h3qlog.FrameCreated:
@@ -90,6 +116,46 @@ func (r *h3SetupRecorder) RecordEvent(ev qlogwriter.Event) {
 		case h3qlog.SettingsFrame, *h3qlog.SettingsFrame: t.settingsParsed++
 		}
 	}
+}
+
+// Only Handshake-space ACKs may acknowledge Handshake-space CRYPTO packets.
+// This is aggregate packet delivery evidence, not proof of TLS Finished
+// processing. Retransmitted CRYPTO can appear in multiple packet numbers.
+func (t *h3SetupTrace) noteHandshakeCrypto(frames []qlog.Frame, outbound bool, pn qlog.PacketNumber) {
+	hasCrypto := false
+	for _, frame := range frames {
+		switch f := frame.Frame.(type) {
+		case *qlog.CryptoFrame:
+			if f == nil || f.Length <= 0 { continue }
+			hasCrypto = true
+			if outbound {
+				t.handshakeCryptoTX++
+				t.handshakeCryptoTXBytes += f.Length
+			} else {
+				t.handshakeCryptoRX++
+				t.handshakeCryptoRXBytes += f.Length
+			}
+		case *qlog.AckFrame:
+			if outbound || f == nil || len(f.AckRanges) == 0 { continue }
+			t.handshakeACKRX++
+			for i := 0; i < t.handshakeCryptoPacketCount; i++ {
+				if !t.handshakeCryptoAcked[i] && f.AcksPacket(t.handshakeCryptoPackets[i]) {
+					t.handshakeCryptoAcked[i] = true
+					t.handshakeCryptoAckCount++
+				}
+			}
+		}
+	}
+	if !outbound || !hasCrypto { return }
+	for i := 0; i < t.handshakeCryptoPacketCount; i++ {
+		if t.handshakeCryptoPackets[i] == pn { return }
+	}
+	if t.handshakeCryptoPacketCount == len(t.handshakeCryptoPackets) {
+		t.handshakeCryptoTrackingFull = true
+		return
+	}
+	t.handshakeCryptoPackets[t.handshakeCryptoPacketCount] = pn
+	t.handshakeCryptoPacketCount++
 }
 
 // Match only application packet-number space. An ACK for a packet containing
@@ -151,6 +217,6 @@ func (t *h3SetupTrace) summary(phase string, conn *quic.Conn) string {
 	}
 	first := int64(-1)
 	if t.peerUniSeen { first = t.peerUniFirstStream }
-	return fmt.Sprintf("phase=%s source=%s sent=%d received=%d lost=%d srtt=%s settings_created=%d settings_parsed=%d client_uni_frames=%d client_uni_bytes=%d peer_uni_frames=%d peer_uni_bytes=%d peer_uni_first_id=%d udp_observed=%t udp_tx=%d udp_rx=%d udp_tx_bytes=%d udp_rx_bytes=%d udp_tx_errors=%d udp_rx_errors=%d tx_1rtt=%d rx_1rtt=%d rx_ack_1rtt=%d handshake_done=%d settings_packets_tracked=%d settings_packet_acked=%t udp_batch_enabled=%t",
-		phase,source,sent,received,lost,rtt.Round(time.Millisecond),t.settingsCreated,t.settingsParsed,t.clientUniFrames,t.clientUniBytes,t.peerUniFrames,t.peerUniBytes,first,t.udpObserved,t.udpSent,t.udpReceived,t.udpSentBytes,t.udpReceivedBytes,t.udpSendErrors,t.udpReadErrors,t.tx1RTT,t.rx1RTT,t.rxACK1RTT,t.handshakeDone,t.settingsPacketCount,t.settingsPacketAcked,t.udpBatchEnabled)
+	return fmt.Sprintf("phase=%s source=%s sent=%d received=%d lost=%d srtt=%s settings_created=%d settings_parsed=%d client_uni_frames=%d client_uni_bytes=%d peer_uni_frames=%d peer_uni_bytes=%d peer_uni_first_id=%d udp_observed=%t udp_tx=%d udp_rx=%d udp_tx_bytes=%d udp_rx_bytes=%d udp_tx_errors=%d udp_rx_errors=%d tx_1rtt=%d rx_1rtt=%d rx_ack_1rtt=%d handshake_done=%d settings_packets_tracked=%d settings_packet_acked=%t udp_batch_enabled=%t initial_tx=%d initial_rx=%d handshake_tx=%d handshake_rx=%d handshake_crypto_tx=%d handshake_crypto_rx=%d handshake_crypto_tx_bytes=%d handshake_crypto_rx_bytes=%d handshake_ack_rx=%d handshake_lost=%d handshake_crypto_packets_tracked=%d handshake_crypto_packets_acked=%d handshake_crypto_tracking_full=%t pto_max=%d",
+		phase,source,sent,received,lost,rtt.Round(time.Millisecond),t.settingsCreated,t.settingsParsed,t.clientUniFrames,t.clientUniBytes,t.peerUniFrames,t.peerUniBytes,first,t.udpObserved,t.udpSent,t.udpReceived,t.udpSentBytes,t.udpReceivedBytes,t.udpSendErrors,t.udpReadErrors,t.tx1RTT,t.rx1RTT,t.rxACK1RTT,t.handshakeDone,t.settingsPacketCount,t.settingsPacketAcked,t.udpBatchEnabled,t.initialTX,t.initialRX,t.handshakeTX,t.handshakeRX,t.handshakeCryptoTX,t.handshakeCryptoRX,t.handshakeCryptoTXBytes,t.handshakeCryptoRXBytes,t.handshakeACKRX,t.handshakeLost,t.handshakeCryptoPacketCount,t.handshakeCryptoAckCount,t.handshakeCryptoTrackingFull,t.ptoMax)
 }
