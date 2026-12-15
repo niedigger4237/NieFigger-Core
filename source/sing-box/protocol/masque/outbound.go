@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net"
 	"net/netip"
+	"sync"
 	"time"
 
 	"github.com/sagernet/sing-box/adapter"
@@ -46,7 +47,8 @@ type Outbound struct {
 	options      option.MASQUEOutboundOptions
 	static       *Config
 	client       tunnelClient
-	startHandler func()
+	startHandler func(context.Context)
+	startOnce sync.Once
 
 	await chan struct{}
 }
@@ -69,9 +71,9 @@ func NewOutbound(ctx context.Context, router adapter.Router, logger log.ContextL
 		static:    static,
 		await:     make(chan struct{}),
 	}
-	outbound.startHandler = func() {
+	outbound.startHandler = func(ctx context.Context) {
 		defer close(outbound.await)
-		appConfig, err := outbound.loadConfig()
+		appConfig, err := outbound.loadConfig(ctx)
 		if err != nil {
 			logger.ErrorContext(ctx, err)
 			return
@@ -206,15 +208,12 @@ func NewOutbound(ctx context.Context, router adapter.Router, logger log.ContextL
 			logger.ErrorContext(ctx, err)
 			return
 		}
-		outbound.client = tunnel
-		if err = tunnel.Start(false); err != nil {
-			logger.ErrorContext(ctx, err)
-			return
-		}
 		if err = tunnel.Start(true); err != nil {
+			_ = tunnel.Close()
 			logger.ErrorContext(ctx, err)
 			return
 		}
+		outbound.client = tunnel
 	}
 	return outbound, nil
 }
@@ -223,13 +222,20 @@ func (w *Outbound) Start(stage adapter.StartStage, scope *adapter.Scope) error {
 	if stage != adapter.StartStatePostStart {
 		return nil
 	}
-	scope.Add(func() error {
-		if err := w.isTunnelInitialized(w.ctx); err != nil {
-			return err
-		}
-		return w.client.Close()
+	w.startOnce.Do(func() {
+		ctx, cancel := context.WithCancel(w.ctx)
+		stop := context.AfterFunc(scope.Context(), cancel)
+		scope.Add(func() error {
+			stop()
+			cancel()
+			<-w.await
+			if w.client != nil {
+				return w.client.Close()
+			}
+			return nil
+		})
+		go w.startHandler(ctx)
 	})
-	go w.startHandler()
 	return nil
 }
 
@@ -302,14 +308,14 @@ func (w *Outbound) isTunnelInitialized(ctx context.Context) error {
 
 // Static configuration is selected before consulting any profile cache or
 // registration API. A failed static import must never fall back to enrollment.
-func (w *Outbound) loadConfig() (*Config, error) {
+func (w *Outbound) loadConfig(ctx context.Context) (*Config, error) {
 	if w.static != nil {
 		return w.static, nil
 	}
 	if w.options.Credentials != nil {
 		return nil, E.New("MASQUE static credentials unavailable")
 	}
-	cacheFile := service.FromContext[adapter.CacheFile](w.ctx)
+	cacheFile := service.FromContext[adapter.CacheFile](ctx)
 	if !w.options.Profile.Recreate && cacheFile != nil && cacheFile.StoreMASQUEConfig() {
 		if saved := cacheFile.LoadMASQUEConfig(w.Tag()); saved != nil {
 			var config *Config
@@ -321,7 +327,7 @@ func (w *Outbound) loadConfig() (*Config, error) {
 			}
 		}
 	}
-	config, err := w.createConfig()
+	config, err := w.createConfig(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -339,13 +345,13 @@ func (w *Outbound) loadConfig() (*Config, error) {
 	return config, nil
 }
 
-func (w *Outbound) createConfig() (*Config, error) {
+func (w *Outbound) createConfig(ctx context.Context) (*Config, error) {
 	if w.options.Credentials != nil || w.static != nil {
 		return nil, E.New("MASQUE static credentials cannot be re-enrolled")
 	}
 	opts := make([]cloudflare.CloudflareApiOption, 0, 1)
 	if w.options.Profile.Detour != "" {
-		detour, ok := service.FromContext[adapter.OutboundManager](w.ctx).Outbound(w.options.Profile.Detour)
+		detour, ok := service.FromContext[adapter.OutboundManager](ctx).Outbound(w.options.Profile.Detour)
 		if !ok {
 			return nil, E.New("outbound detour not found: ", w.options.Profile.Detour)
 		}
@@ -357,7 +363,7 @@ func (w *Outbound) createConfig() (*Config, error) {
 	var profile *cloudflare.CloudflareProfile
 	var err error
 	if w.options.Profile.AuthToken != "" && w.options.Profile.ID != "" {
-		profile, err = api.GetProfile(w.ctx, w.options.Profile.AuthToken, w.options.Profile.ID)
+		profile, err = api.GetProfile(ctx, w.options.Profile.AuthToken, w.options.Profile.ID)
 		if err != nil {
 			return nil, err
 		}
@@ -366,13 +372,13 @@ func (w *Outbound) createConfig() (*Config, error) {
 		if err != nil {
 			return nil, err
 		}
-		profile, err = api.CreateProfile(w.ctx, wgPrivateKey.PublicKey().String())
+		profile, err = api.CreateProfile(ctx, wgPrivateKey.PublicKey().String())
 		if err != nil {
 			return nil, err
 		}
 	}
 	if w.options.Profile.LicenseKey != "" && profile.Account.License != w.options.Profile.LicenseKey {
-		if _, err = api.UpdateAccount(w.ctx, profile.Token, profile.ID, w.options.Profile.LicenseKey); err != nil {
+		if _, err = api.UpdateAccount(ctx, profile.Token, profile.ID, w.options.Profile.LicenseKey); err != nil {
 			return nil, E.New("failed to apply license key: ", err)
 		}
 	}
@@ -380,7 +386,7 @@ func (w *Outbound) createConfig() (*Config, error) {
 	if err != nil {
 		return nil, E.New("failed to generate key pair: ", err)
 	}
-	updatedProfile, err := api.EnrollKey(w.ctx, profile.Token, profile.ID, cloudflare.KeyTypeMasque, cloudflare.TunTypeMasque, base64.StdEncoding.EncodeToString(publicKey))
+	updatedProfile, err := api.EnrollKey(ctx, profile.Token, profile.ID, cloudflare.KeyTypeMasque, cloudflare.TunTypeMasque, base64.StdEncoding.EncodeToString(publicKey))
 	if err != nil {
 		return nil, err
 	}

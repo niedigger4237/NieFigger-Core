@@ -39,9 +39,9 @@ func TestNFMasqueStaticImport(t *testing.T) {
 			if err != nil { t.Fatal(err) }
 			// Nil context is deliberate: touching the service registry/API path is a bug.
 			out := &Outbound{static:config, options:options}
-			got, err := out.loadConfig()
+			got, err := out.loadConfig(nil)
 			if err != nil || got != config { t.Fatal("static configuration not selected", err) }
-			if _, err := out.createConfig(); err == nil { t.Fatal("static re-enrollment allowed") }
+			if _, err := out.createConfig(nil); err == nil { t.Fatal("static re-enrollment allowed") }
 			if got.PrivateKey != priv || got.ID != "" || got.AccessToken != "" { t.Fatal("unexpected registration data") }
 			key, err := got.GetEcPrivateKey()
 			if err != nil { t.Fatal(err) }
@@ -95,5 +95,5 @@ func TestNFMasqueStaticRejectInvalid(t *testing.T) {
 	legacy,err:=staticConfig(option.MASQUEOutboundOptions{})
 	if err!=nil || !reflect.DeepEqual(legacy,(*Config)(nil)) {t.Fatal("legacy profile path changed")}
 	out:=&Outbound{options:base}
-	if _,err=out.loadConfig();err==nil{t.Fatal("invalid static state fell through to registration")}
+	if _,err=out.loadConfig(nil);err==nil{t.Fatal("invalid static state fell through to registration")}
 }

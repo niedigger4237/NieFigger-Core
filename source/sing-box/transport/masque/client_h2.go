@@ -171,6 +171,8 @@ type h2IpConn struct {
 
 	closeChan chan struct{}
 	closeErr  error
+	closeOnce sync.Once
+	streamCloseErr error
 }
 
 func (c *h2IpConn) ReadPacket() (b []byte, err error) {
@@ -231,14 +233,14 @@ func (c *h2IpConn) composeDatagram(b []byte) ([]byte, error) {
 }
 
 func (c *h2IpConn) Close() error {
-	c.mu.Lock()
-	if c.closeErr == nil {
+	c.closeOnce.Do(func() {
+		c.mu.Lock()
 		c.closeErr = net.ErrClosed
 		close(c.closeChan)
-	}
-	c.mu.Unlock()
-	err := c.str.Close()
-	return err
+		c.mu.Unlock()
+		c.streamCloseErr = c.str.Close()
+	})
+	return c.streamCloseErr
 }
 
 func ipVersion(b []byte) uint8 { return b[0] >> 4 }
@@ -313,8 +315,7 @@ func (s *h2DatagramStream) SendDatagram(data []byte) error {
 }
 
 func (s *h2DatagramStream) Close() error {
-	_ = s.requestBody.Close()
-	err := s.responseBody.Close()
 	s.cancel()
-	return err
+	_ = s.requestBody.Close()
+	return s.responseBody.Close()
 }
