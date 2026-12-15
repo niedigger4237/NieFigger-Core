@@ -7,6 +7,7 @@ import (
 )
 
 type WireGuardEndpointOptions struct {
+	Transport string `json:"transport,omitempty"`
 	NFChainPeerCounter string `json:"nf_chain_peer_counter,omitempty"`
 	System                     bool                             `json:"system,omitempty"`
 	Name                       string                           `json:"name,omitempty"`

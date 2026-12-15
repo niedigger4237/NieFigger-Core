@@ -46,6 +46,9 @@ type Endpoint struct {
 }
 
 func NewEndpoint(options EndpointOptions) (*Endpoint, error) {
+	if err := validateWireGuardTransport(options); err != nil {
+		return nil, err
+	}
 	if options.PrivateKey == "" {
 		return nil, E.New("missing private key")
 	}
@@ -136,18 +139,17 @@ func NewEndpoint(options EndpointOptions) (*Endpoint, error) {
 	}, nil
 }
 
-func (e *Endpoint) Start(postStart bool) error {
-	hasDomainPeer := common.Any(e.peers, func(peer peerConfig) bool {
-		return peer.destination.IsDomain()
-	})
-	if postStart != hasDomainPeer {
-		return nil
+// selectBind keeps native UDP recovery scoped to the native UDP bind.
+// TCP uses the regular outbound dialer and its own reconnect lifecycle.
+func (e *Endpoint) selectBind() (conn.Bind, bool, error) {
+	if e.options.Transport == TransportProtonTCP {
+		bind, err := newProtonTCPBind(e.options.Context, e.options.Dialer, e.peers[0].endpoint, e.options.ChainCounter)
+		return bind, false, err
 	}
-	var bind conn.Bind
 	udpListener, isUDPListener := common.Cast[dialer.UDPListener](e.options.Dialer)
 	if isUDPListener {
 		listenerControl, _ := udpListener.UDPListenerControl()
-		bind = conn.NewDefaultBind(nfAndroidWireGuardSocketControl(listenerControl, e.options.AndroidSocketControl))
+		return conn.NewDefaultBind(nfAndroidWireGuardSocketControl(listenerControl, e.options.AndroidSocketControl)), true, nil
 	} else {
 		destination := M.Socksaddr{Addr: netip.IPv4Unspecified()}
 		if len(e.peers) == 1 && e.peers[0].endpoint.IsValid() {
@@ -155,9 +157,25 @@ func (e *Endpoint) Start(postStart bool) error {
 		}
 		clientBind := NewClientBind(e.options.Context, e.options.Logger, e.options.Dialer, destination)
 		clientBind.chainCounter = e.options.ChainCounter
-		bind = clientBind
+		return clientBind, false, nil
 	}
-	err := e.tunDevice.Start()
+}
+
+func (e *Endpoint) Start(postStart bool) error {
+	hasDomainPeer := common.Any(e.peers, func(peer peerConfig) bool {
+		return peer.destination.IsDomain()
+	})
+	if postStart != hasDomainPeer {
+		return nil
+	}
+	bind, isUDPListener, err := e.selectBind()
+	if err != nil {
+		return err
+	}
+	if e.options.Transport == TransportProtonTCP {
+		e.options.Logger.Info("WireGuard transport: proton_tcp")
+	}
+	err = e.tunDevice.Start()
 	if err != nil {
 		return err
 	}
@@ -301,6 +319,9 @@ func (e *Endpoint) Start(postStart bool) error {
 	err = wgDevice.IpcSet(ipcConf.String())
 	if err != nil {
 		wgDevice.Close()
+		if e.options.Transport == TransportProtonTCP {
+			return E.New("setup proton tcp WireGuard failed") // Never expose IPC credentials.
+		}
 		return E.Cause(err, "setup wireguard: \n", ipcConf.String())
 	}
 	e.device = wgDevice
@@ -380,7 +401,7 @@ func (e *Endpoint) RestartAfterInterfaceChange() error {
 // Embedded Android VPN additionally requests a fresh ephemeral local port.
 // Explicit listen_port values and the native ROOT restart path are preserved.
 func (e *Endpoint) RestartAndroidAfterInterfaceChange() error {
-	return e.restartAfterInterfaceChange(e.options.ListenPort == 0)
+	return e.restartAfterInterfaceChange(e.options.ListenPort == 0 && e.options.Transport != TransportProtonTCP)
 }
 
 func (e *Endpoint) restartAfterInterfaceChange(rotatePort bool) error {
