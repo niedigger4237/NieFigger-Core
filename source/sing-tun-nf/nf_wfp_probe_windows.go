@@ -3,6 +3,7 @@
 package tun
 
 import (
+	"bytes"
 	"encoding/binary"
 	"fmt"
 	"net/netip"
@@ -79,4 +80,242 @@ func NFTestBlockRoutedTCP(target netip.Addr, port uint16) (func() error, error) 
 	}
 	success = true
 	return func() error { return winsys.FwpmEngineClose0(engine) }, nil
+}
+
+// Test-only readback of production WFP objects. No filters are added here.
+// https://learn.microsoft.com/en-us/windows/win32/api/fwpmu/nf-fwpmu-fwpmfilterenum0
+type nfStrictFilter struct {
+	id          uint64
+	description string
+	layer       windows.GUID
+	sublayer    windows.GUID
+	action      uint32
+	flags       uint32
+	weightType  uint32
+	weight      uintptr
+	count       uint32
+	field       windows.GUID
+	match       uint32
+	valueType   uint32
+	value       uintptr
+	appMatches  bool
+}
+
+// FWP_BYTE_BLOB has a UINT32 size and a pointer to its bytes. The winsys
+// wrapper keeps these fields private; use the documented ABI for readback.
+type nfWFPBlob struct {
+	size uint32
+	data *byte
+}
+
+func nfWFPBlobEqual(a, b *nfWFPBlob) bool {
+	if a == nil || b == nil || a.size == 0 || a.size != b.size ||
+		a.size > 1<<20 || a.data == nil || b.data == nil {
+		return false
+	}
+	return bytes.Equal(unsafe.Slice(a.data, int(a.size)), unsafe.Slice(b.data, int(b.size)))
+}
+
+func nfReadStrictFilters(engine uintptr) (filters []nfStrictFilter, err error) {
+	dll := windows.NewLazySystemDLL("fwpuclnt.dll")
+	create := dll.NewProc("FwpmFilterCreateEnumHandle0")
+	enum := dll.NewProc("FwpmFilterEnum0")
+	destroy := dll.NewProc("FwpmFilterDestroyEnumHandle0")
+	for _, proc := range []*windows.LazyProc{create, enum, destroy} {
+		if err := proc.Find(); err != nil {
+			return nil, err
+		}
+	}
+	appID, err := winsys.GetCurrentProcessAppID()
+	if err != nil {
+		return nil, err
+	}
+	defer winsys.FwpmFreeMemory0(unsafe.Pointer(&appID))
+	var handle uintptr
+	status, _, _ := create.Call(engine, 0, uintptr(unsafe.Pointer(&handle)))
+	if status != 0 {
+		return nil, fmt.Errorf("FwpmFilterCreateEnumHandle0: %#x", status)
+	}
+	defer func() {
+		status, _, _ := destroy.Call(engine, handle)
+		if status != 0 && err == nil {
+			err = fmt.Errorf("FwpmFilterDestroyEnumHandle0: %#x", status)
+		}
+	}()
+	const batch = 128
+	for {
+		var entries **winsys.FWPM_FILTER0
+		var count uint32
+		status, _, _ := enum.Call(engine, handle, batch, uintptr(unsafe.Pointer(&entries)), uintptr(unsafe.Pointer(&count)))
+		if status != 0 {
+			return nil, fmt.Errorf("FwpmFilterEnum0: %#x", status)
+		}
+		if count > batch || (count != 0 && entries == nil) {
+			if entries != nil {
+				winsys.FwpmFreeMemory0(unsafe.Pointer(&entries))
+			}
+			return nil, fmt.Errorf("invalid WFP enumeration count %d", count)
+		}
+		if entries != nil {
+			for _, f := range unsafe.Slice(entries, int(count)) {
+				if f == nil || f.DisplayData.Name == nil || windows.UTF16PtrToString(f.DisplayData.Name) != TunnelType {
+					continue
+				}
+				record := nfStrictFilter{
+					id: f.FilterId, layer: f.LayerKey, sublayer: f.SubLayerKey,
+					action: f.Action.Type, flags: f.Flags, weightType: f.Weight.Type,
+					weight: f.Weight.Value, count: f.NumFilterConditions,
+				}
+				if f.DisplayData.Description != nil {
+					record.description = windows.UTF16PtrToString(f.DisplayData.Description)
+				}
+				if f.NumFilterConditions == 1 && f.FilterCondition != nil {
+					condition := f.FilterCondition
+					record.field = condition.FieldKey
+					record.match = condition.MatchType
+					record.valueType = condition.ConditionValue.Type
+					if record.valueType == winsys.FWP_BYTE_BLOB_TYPE {
+						record.appMatches = nfWFPBlobEqual((*nfWFPBlob)(unsafe.Pointer(condition.ConditionValue.Value)), (*nfWFPBlob)(unsafe.Pointer(appID)))
+					} else {
+						record.value = condition.ConditionValue.Value
+					}
+				}
+				filters = append(filters, record)
+			}
+			winsys.FwpmFreeMemory0(unsafe.Pointer(&entries))
+		}
+		if count < batch {
+			return filters, nil
+		}
+	}
+}
+
+func nfWFPReadSession(fn func(uintptr) error) (err error) {
+	var engine uintptr
+	if err := winsys.FwpmEngineOpen0(nil, winsys.RPC_C_AUTHN_DEFAULT, nil, nil, unsafe.Pointer(&engine)); err != nil {
+		return err
+	}
+	defer func() {
+		if closeErr := winsys.FwpmEngineClose0(engine); err == nil {
+			err = closeErr
+		}
+	}()
+	return fn(engine)
+}
+
+// Require a clean disposable fixture; never delete other WFP objects.
+func NFTestStrictRouteFiltersAbsent() error {
+	return nfWFPReadSession(func(engine uintptr) error {
+		filters, err := nfReadStrictFilters(engine)
+		if err != nil {
+			return err
+		}
+		if len(filters) != 0 {
+			return fmt.Errorf("unexpected existing %s WFP filters: %+v", TunnelType, filters)
+		}
+		return nil
+	})
+}
+
+func nfStrictSublayer(engine uintptr, key windows.GUID, absent bool) error {
+	get := windows.NewLazySystemDLL("fwpuclnt.dll").NewProc("FwpmSubLayerGetByKey0")
+	if err := get.Find(); err != nil {
+		return err
+	}
+	var layer *winsys.FWPM_SUBLAYER0
+	status, _, _ := get.Call(engine, uintptr(unsafe.Pointer(&key)), uintptr(unsafe.Pointer(&layer)))
+	if layer != nil {
+		defer winsys.FwpmFreeMemory0(unsafe.Pointer(&layer))
+	}
+	if absent {
+		// FWP_E_SUBLAYER_NOT_FOUND, not an arbitrary read failure.
+		if status != 0x80320007 {
+			return fmt.Errorf("expected deleted Strict Route sublayer, status=%#x", status)
+		}
+		return nil
+	}
+	if status != 0 || layer == nil {
+		return fmt.Errorf("read Strict Route sublayer: %#x", status)
+	}
+	if layer.SubLayerKey != key || layer.Weight != 65535 ||
+		layer.DisplayData.Name == nil || windows.UTF16PtrToString(layer.DisplayData.Name) != TunnelType ||
+		layer.DisplayData.Description == nil || windows.UTF16PtrToString(layer.DisplayData.Description) != "auto-route rules" {
+		return fmt.Errorf("unexpected Strict Route sublayer identity or weight")
+	}
+	return nil
+}
+
+// Validate the actual production dual-stack, DNS-disabled Strict Route
+// policy, not a duplicate test policy. Return a fresh readback closure for
+// after NativeTun.Close; FWP enumeration handles are snapshot-based.
+func NFTestReadStrictRouteFilters(index uint32) (func() error, error) {
+	if index == 0 {
+		return nil, fmt.Errorf("invalid Strict Route interface index")
+	}
+	var key windows.GUID
+	err := nfWFPReadSession(func(engine uintptr) error {
+		filters, err := nfReadStrictFilters(engine)
+		if err != nil {
+			return err
+		}
+		if len(filters) != 4 {
+			return fmt.Errorf("expected four production Strict Route permits, got %+v", filters)
+		}
+		key = filters[0].sublayer
+		seen := make(map[string]bool)
+		for _, f := range filters {
+			if f.sublayer != key || f.action != winsys.FWP_ACTION_PERMIT ||
+				f.flags&(winsys.FWPM_FILTER_FLAG_PERSISTENT | winsys.FWPM_FILTER_FLAG_BOOTTIME | winsys.FWPM_FILTER_FLAG_DISABLED) != 0 ||
+				f.weightType != winsys.FWP_UINT8 || f.count != 1 || f.match != winsys.FWP_MATCH_EQUAL {
+				return fmt.Errorf("unexpected Strict Route filter: %+v", f)
+			}
+			if seen[f.description] {
+				return fmt.Errorf("duplicate Strict Route filter %s", f.description)
+			}
+			seen[f.description] = true
+			expectedLayer := winsys.FWPM_LAYER_ALE_AUTH_CONNECT_V4
+			switch f.description {
+			case "protect ipv6", "allow ipv6":
+				expectedLayer = winsys.FWPM_LAYER_ALE_AUTH_CONNECT_V6
+			case "protect ipv4", "allow ipv4":
+			default:
+				return fmt.Errorf("unexpected Strict Route filter description: %q", f.description)
+			}
+			if f.layer != expectedLayer {
+				return fmt.Errorf("wrong ALE layer: %+v", f)
+			}
+			switch f.description {
+			case "protect ipv4", "protect ipv6":
+				if f.weight != 13 || f.field != winsys.FWPM_CONDITION_ALE_APP_ID ||
+					f.valueType != winsys.FWP_BYTE_BLOB_TYPE || !f.appMatches ||
+					f.flags&winsys.FWPM_FILTER_FLAG_CLEAR_ACTION_RIGHT == 0 {
+					return fmt.Errorf("wrong app permit: %+v", f)
+				}
+			case "allow ipv4", "allow ipv6":
+				if f.weight != 11 || f.field != winsys.FWPM_CONDITION_LOCAL_INTERFACE_INDEX ||
+					f.valueType != winsys.FWP_UINT32 || uint32(f.value) != index ||
+					f.flags&winsys.FWPM_FILTER_FLAG_CLEAR_ACTION_RIGHT != 0 {
+					return fmt.Errorf("wrong TUN permit: %+v", f)
+				}
+			}
+		}
+		return nfStrictSublayer(engine, key, false)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return func() error {
+		return nfWFPReadSession(func(engine uintptr) error {
+			filters, err := nfReadStrictFilters(engine)
+			if err != nil {
+				return err
+			}
+			for _, f := range filters {
+				if f.sublayer == key {
+					return fmt.Errorf("retained Strict Route filter: %+v", f)
+				}
+			}
+			return nfStrictSublayer(engine, key, true)
+		})
+	}, nil
 }

@@ -67,6 +67,9 @@ func nfTestWindowsStrictRouteDualStack(t *testing.T, stack string) {
 			t.Fatalf("test route already exists: %s: %s", prefix, existing)
 		}
 	}
+	if err := tun.NFTestStrictRouteFiltersAbsent(); err != nil {
+		t.Fatal(err)
+	}
 	before := nfWindowsNetworkState(t)
 	defer func() {
 		if after := nfWindowsNetworkState(t); after != before {
@@ -112,9 +115,20 @@ func nfTestWindowsStrictRouteDualStack(t *testing.T, stack string) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	var verifyWFPRemoval func() error
 	defer func() {
 		if err := instance.Close(); err != nil {
 			t.Errorf("close strict route core: %v", err)
+		}
+		if verifyWFPRemoval != nil {
+			if err := verifyWFPRemoval(); err != nil {
+				t.Errorf("Strict Route WFP cleanup: %v", err)
+			} else {
+				t.Log("PASS production Strict Route filters and sublayer removed")
+			}
+		}
+		if err := tun.NFTestStrictRouteFiltersAbsent(); err != nil {
+			t.Error(err)
 		}
 		deadline := time.Now().Add(20 * time.Second)
 		for {
@@ -138,6 +152,11 @@ func nfTestWindowsStrictRouteDualStack(t *testing.T, stack string) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	verifyWFPRemoval, err = tun.NFTestReadStrictRouteFilters(uint32(iface.Index))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Log("PASS production Strict Route four WFP permits, app ID, interface index, weights and sublayer verified")
 	addrs, err := iface.Addrs()
 	if err != nil {
 		t.Fatal(err)
