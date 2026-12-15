@@ -13,7 +13,7 @@ func (c *Client) persistentContextCurrent(key dnsCacheKey) bool {
 	if !c.scopedPersistentDNS() {
 		return true
 	}
-	if c.disableExpire || key.persistentClearEpoch != c.persistentClearEpoch.Load() || key.physicalGeneration == 0 || len(key.physicalFingerprint) != 64 {
+	if key.persistentWindowsNamespace != c.persistentWindowsNamespace || c.disableExpire || key.persistentClearEpoch != c.persistentClearEpoch.Load() || key.physicalGeneration == 0 || len(key.physicalFingerprint) != 64 {
 		return false
 	}
 	for _, ch := range key.physicalFingerprint {

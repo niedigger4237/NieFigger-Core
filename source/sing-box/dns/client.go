@@ -49,6 +49,7 @@ type Client struct {
 	dnsCache          adapter.DNSCacheStore
 	initDNSCacheFunc  func() adapter.DNSCacheStore
 	persistentNetworkContext func() (uint64, string)
+	persistentWindowsNamespace bool
 	persistentClearAccess sync.RWMutex
 	persistentClearEpoch atomic.Uint64
 	persistentClearFailed atomic.Bool
@@ -70,8 +71,10 @@ type ClientOptions struct {
 	ClientSubnet      netip.Prefix
 	RDRC              func() adapter.RDRCStore
 	DNSCache          func() adapter.DNSCacheStore
-	// Optional ROOT-only disk cache scope provider. Nil preserves upstream behavior.
+	// Optional private disk cache scope provider. Nil preserves upstream behavior.
 	PersistentNetworkContext func() (generation uint64, fingerprint string)
+	// Windows uses a distinct disk namespace. A context provider is required.
+	PersistentWindowsNamespace bool
 	Logger            logger.ContextLogger
 }
 
@@ -88,6 +91,7 @@ func NewClient(options ClientOptions) *Client {
 		initRDRCFunc:      options.RDRC,
 		initDNSCacheFunc:  options.DNSCache,
 		persistentNetworkContext: options.PersistentNetworkContext,
+		persistentWindowsNamespace: options.PersistentWindowsNamespace,
 		logger:            options.Logger,
 	}
 	if client.timeout == 0 {
@@ -106,6 +110,7 @@ type dnsCacheKey struct {
 	environment  uint64
 	physicalGeneration uint64
 	physicalFingerprint string
+	persistentWindowsNamespace bool
 	persistentClearEpoch uint64
 	persistentRewriteTTLSet bool
 	persistentRewriteTTL uint32
@@ -133,7 +138,11 @@ func (k dnsCacheKey) persistentName() string {
 			name += "\x04https:" + strconv.FormatUint(uint64(k.persistentHTTPSStrategy), 10)
 		}
 		// Generation is process-local and must never be part of the disk key.
-		name += "\x02nf-root-v1:" + k.physicalFingerprint
+		if k.persistentWindowsNamespace {
+			name += "\x02nf-windows-v1:" + k.physicalFingerprint
+		} else {
+			name += "\x02nf-root-v1:" + k.physicalFingerprint
+		}
 	}
 	return name
 }
@@ -164,6 +173,7 @@ func (c *Client) newCacheKey(transport adapter.DNSTransport, question dns.Questi
 			key.persistentHTTPSStrategy = options.Strategy
 		}
 		c.persistentClearAccess.RLock()
+		key.persistentWindowsNamespace = c.persistentWindowsNamespace
 		key.persistentClearEpoch = c.persistentClearEpoch.Load()
 		key.physicalGeneration, key.physicalFingerprint = c.persistentNetworkContext()
 		c.persistentClearAccess.RUnlock()

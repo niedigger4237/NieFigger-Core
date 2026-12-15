@@ -72,7 +72,7 @@ jobs:
         shell: pwsh
         run: |
           $ldflags = (Get-Content release/LDFLAGS -Raw).Trim()
-          go test -mod=readonly -count=1 -timeout=5m "-tags=$env:NF_TAGS" "-ldflags=$ldflags" -run '^Test(NF|NieFigger|AutoSelect)' -v ./adapter ./route ./route/rule ./protocol/tun ./dns ./dns/transport/local ./dns/transport/local/systemconfig ./experimental/cachefile ./boxapi ./common/chainstats ./common/trafficcontrol ./experimental/clashapi ./experimental/v2rayapi
+          go test -mod=readonly -count=1 -timeout=5m "-tags=$env:NF_TAGS" "-ldflags=$ldflags" -run '^Test(NF|NieFigger|AutoSelect|LoadedRuleScope|RuleScope)' -v ./adapter ./route ./route/rule ./protocol/tun ./common/nfdnsscope ./dns ./dns/transport/local ./dns/transport/local/systemconfig ./experimental/cachefile ./boxapi ./common/chainstats ./common/trafficcontrol ./experimental/clashapi ./experimental/v2rayapi
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Native Windows dialer and WireGuard transport regressions
         working-directory: source/sing-box
