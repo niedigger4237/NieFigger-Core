@@ -163,7 +163,7 @@ func TestNFMasqueH3LocalConnectIP(t *testing.T) {
 	ctx,cancel:=context.WithTimeout(t.Context(),8*time.Second);defer cancel()
 	var local net.Addr
 	var stages []string
-	closer,conn,rsp,err:=connectTunnel(ctx,nfConnectedUDPDialer{},conf,DefaultQuicConfig(0,0),"https://localhost",udp.LocalAddr(),false,nil,func(addr net.Addr){local=addr},h3ExchangeOptions{stage:func(s string){stages=append(stages,s)}})
+	closer,conn,rsp,err:=connectTunnel(ctx,nfConnectedUDPDialer{},conf,tunnelQUICConfig(0,0),"https://localhost",udp.LocalAddr(),false,nil,func(addr net.Addr){local=addr},h3ExchangeOptions{stage:func(s string){stages=append(stages,s)}})
 	if got:=strings.Join(stages,"|");got!="QUIC ready|waiting HTTP/3 SETTINGS|HTTP/3 SETTINGS ready|CONNECT-IP request/response|CONNECT-IP HTTP 200; advertising routes|CONNECT-IP routes ready"{t.Fatalf("H3 stages: %s",got)}
 	if a,ok:=local.(*net.UDPAddr); !ok || a.Port==0 { t.Fatalf("missing actual H3 UDP local endpoint: %v",local) }
 	if err!=nil||rsp.StatusCode!=200{t.Fatal("H3 connect failed",err)}
@@ -265,4 +265,19 @@ func TestNFMasqueH3ExchangeTimeout(t *testing.T) {
 	if !errors.Is(err,context.DeadlineExceeded)||rsp!=nil||ctx.Err()!=nil{t.Fatalf("expected independent exchange timeout, got %v response=%v parent=%v",err,rsp,ctx.Err())}
 	if !strings.Contains(strings.Join(stages,"|"),"CONNECT-IP request/response"){t.Fatalf("wrong failure phase: %v",stages)}
 	select{case <-requestSeen:default:t.Fatal("server did not receive request")}
+}
+
+func TestNFMasqueTunnelQUICConfig(t *testing.T) {
+	cfg := tunnelQUICConfig(30*time.Second, 0)
+	if cfg.InitialPacketSize != 1331 || cfg.DisablePathMTUDiscovery || !cfg.EnableDatagrams || cfg.KeepAlivePeriod != 30*time.Second {
+		t.Fatalf("unexpected CONNECT-IP default: %+v", cfg)
+	}
+	explicit := tunnelQUICConfig(time.Second, 1200)
+	if explicit.InitialPacketSize != 1200 || !explicit.DisablePathMTUDiscovery || explicit.KeepAlivePeriod != time.Second {
+		t.Fatalf("explicit initial packet size lost: %+v", explicit)
+	}
+	legacy := DefaultQuicConfig(time.Second, 0)
+	if legacy.InitialPacketSize != 0 || legacy.DisablePathMTUDiscovery {
+		t.Fatalf("legacy QUIC default changed: %+v", legacy)
+	}
 }

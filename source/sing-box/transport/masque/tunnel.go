@@ -60,7 +60,7 @@ func NewTunnel(ctx context.Context, logger logger.ContextLogger, options TunnelO
 	ctx, cancel := context.WithCancel(ctx)
 	device, err := NewDevice(DeviceOptions{
 		Context: ctx, Logger: logger, System: options.System, UDPTimeout: options.UDPTimeout,
-		CreateDialer: options.CreateDialer, Name: options.Name, MTU: 1280,
+		CreateDialer: options.CreateDialer, Name: options.Name, MTU: connectIPMTU,
 		Address: options.Address, AllowedAddress: options.AllowedAddress,
 	})
 	if err != nil {
@@ -74,8 +74,12 @@ func NewTunnel(ctx context.Context, logger logger.ContextLogger, options TunnelO
 			if useHTTP2 { transport = "H2" }
 			start := time.Now()
 			logger.InfoContext(ctx, "MASQUE ", transport, " attempt to ", endpoint)
+			quicConfig := tunnelQUICConfig(options.UDPKeepalivePeriod, options.UDPInitialPacketSize)
+			if !useHTTP2 {
+				logger.DebugContext(ctx, "MASQUE H3 QUIC config: inner_mtu=", connectIPMTU, " initial_packet_size=", quicConfig.InitialPacketSize, " pmtud=", !quicConfig.DisablePathMTUDiscovery)
+			}
 			closer, conn, rsp, err := connectTunnel(ctx, options.Dialer, options.TLSConfig,
-				DefaultQuicConfig(options.UDPKeepalivePeriod, options.UDPInitialPacketSize),
+				quicConfig,
 				"https://cloudflareaccess.com", endpoint, useHTTP2, options.CongestionControl, func(local net.Addr) {
 					logger.DebugContext(ctx, "MASQUE H3 UDP socket ready: local=", local, " remote=", endpoint, "; starting QUIC handshake")
 				}, h3ExchangeOptions{timeout: options.HandshakeTimeout, stage: func(stage string) {
@@ -181,7 +185,7 @@ func (e *Tunnel) waitUntil(when time.Time) error {
 
 func (e *Tunnel) sendPackets(){
 	defer e.workers.Done()
-	bufs:=[][]byte{make([]byte,1280)}
+	bufs:=[][]byte{make([]byte,connectIPMTU)}
 	sizes:=make([]int,1)
 	for e.ctx.Err()==nil{
 		count,err:=e.device.Read(bufs,sizes,0)

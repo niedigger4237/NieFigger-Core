@@ -156,9 +156,16 @@ func NewOutbound(ctx context.Context, router adapter.Router, logger log.ContextL
 		} else {
 			udpKeepalivePeriod = time.Second * 30
 		}
+		outerDialerOptions := options.DialerOptions
+		// CONNECT-IP H3 may traverse paths with a smaller outer MTU.
+		// Match LX's default for this transport only; explicit udp_fragment
+		// still wins in the shared dialer. Do not change H2-only or L4.
+		if !options.UseL4Proxy && !useHTTP2 {
+			outerDialerOptions.UDPFragmentDefault = true
+		}
 		outboundDialer, err := dialer.NewWithOptions(dialer.Options{
 			Context:          ctx,
-			Options:          options.DialerOptions,
+			Options:          outerDialerOptions,
 			RemoteIsDomain:   false,
 			ResolverOnDetour: true,
 		})
