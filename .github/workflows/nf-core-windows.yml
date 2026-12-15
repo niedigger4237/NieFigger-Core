@@ -57,59 +57,7 @@ jobs:
         working-directory: source/sing-tun-nf
         shell: pwsh
         run: |
-          go test -mod=readonly -count=1 -timeout=2m -run '^TestNFWindowsDNS(RoutePolicy.*|UnderlayNativeRead) -v .
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Native Windows Auto Select and XHTTP regressions
-        working-directory: source/sing-box
-        shell: pwsh
-        run: |
-          $ldflags = (Get-Content release/LDFLAGS -Raw).Trim()
-          go test -mod=readonly -count=1 -timeout=4m "-tags=$env:NF_TAGS" "-ldflags=$ldflags" ./protocol/group/... ./transport/v2rayxhttp ./transport/v2raygrpclite ./include
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Native Windows DNS cache runtime baseline
-        if: ${{ !cancelled() && steps.core_build.outcome == 'success' }}
-        working-directory: source/sing-box
-        shell: pwsh
-        run: |
-          $ldflags = (Get-Content release/LDFLAGS -Raw).Trim()
-          go test -mod=readonly -count=1 -timeout=2m "-tags=$env:NF_TAGS" "-ldflags=$ldflags" -run '^TestNFWindowsDNS(CacheBaseline|BoxOptIn)$' -v ./include
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Native Windows NF routing, DNS and accounting regressions
-        working-directory: source/sing-box
-        shell: pwsh
-        run: |
-          $ldflags = (Get-Content release/LDFLAGS -Raw).Trim()
-          go test -mod=readonly -count=1 -timeout=5m "-tags=$env:NF_TAGS" "-ldflags=$ldflags" -run '^Test(NF|NieFigger|AutoSelect|LoadedRuleScope|RuleScope)' -v ./adapter ./route ./route/rule ./protocol/tun ./common/nfdnsscope ./dns ./dns/transport/local ./dns/transport/local/systemconfig ./experimental/cachefile ./boxapi ./common/chainstats ./common/trafficcontrol ./experimental/clashapi ./experimental/v2rayapi
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Native Windows dialer and WireGuard transport regressions
-        working-directory: source/sing-box
-        shell: pwsh
-        run: |
-          $ldflags = (Get-Content release/LDFLAGS -Raw).Trim()
-          go test -mod=readonly -count=1 -timeout=5m "-tags=$env:NF_TAGS" "-ldflags=$ldflags" -run '^Test(NF|NieFigger|PublicServer)' -v ./common/dialer ./transport/wireguard
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Native Windows RIO datagram and reserved-byte regressions
-        if: ${{ !cancelled() && steps.core_build.outcome == 'success' }}
-        working-directory: source/wireguard-nf
-        shell: pwsh
-        run: |
-          go test -mod=readonly -count=1 -timeout=2m -v ./conn ./internal/nfreserved
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Native Windows WireGuard device regressions
-        if: ${{ !cancelled() && steps.core_build.outcome == 'success' }}
-        working-directory: source/wireguard-nf
-        shell: pwsh
-        run: |
-          go test -mod=readonly -count=1 -timeout=5m -run '^Test(NFPatch|NieFigger|TrafficRoundTripAcrossObfuscationConfigs|TrafficMismatchedHeaderProtectionKeyDrops|UAPI_|DeterminePacketTypeAndPadding_|CalculatePaddingSize|RandomPaddingAddition|HeaderProtectionCipher)' -v ./device
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Native Windows sing-tun monitor regressions
-        if: ${{ !cancelled() && steps.core_build.outcome == 'success' }}
-        working-directory: source/sing-tun-nf
-        shell: pwsh
-        run: |
-          go test -mod=readonly -count=1 -timeout=3m -run '^Test(NF|NieFigger)' -v .
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
- -v .
+          go test -mod=readonly -count=1 -timeout=2m -run '^TestNFWindowsDNS(RoutePolicy.*|UnderlayNativeRead)$' -v .
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Native Windows Auto Select and XHTTP regressions
         working-directory: source/sing-box
