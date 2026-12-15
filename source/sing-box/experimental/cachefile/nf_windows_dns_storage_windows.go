@@ -22,16 +22,29 @@ var (
 	errNFWindowsDNSSize = fmt.Errorf("DNS storage exceeds size limit: %w", os.ErrInvalid)
 	errNFWindowsDNSTruncated = fmt.Errorf("DNS storage truncated: %w", os.ErrInvalid)
 	errNFWindowsDNSACL = fmt.Errorf("DNS storage ACL or owner rejected: %w", os.ErrPermission)
+	errNFWindowsDNSCorrupt = fmt.Errorf("DNS storage read-only integrity check failed: %w", os.ErrInvalid)
 )
 
 // This experimental storage backend only admits a pre-created, DNS-only
 // database. The eventual app/service owns preparation and recovery. Never
 // create, unlink, repair ACLs or replace a file from this open path.
 func nfOpenWindowsDNSDatabase(path string) (*bbolt.DB, error) {
+	file, err := nfOpenPreparedWindowsDNSFile(path, 0, 0)
+	if err != nil {
+		return nil, err
+	}
+	// Keep the exclusive-share handle for the entire check/open sequence.
+	// Never reopen by pathname after validating the database.
+	if err := nfWindowsDNSReadOnlyPreflight(file); err != nil {
+		_ = file.Close()
+		return nil, err
+	}
 	db, err := bbolt.Open(path, 0600, &bbolt.Options{
 		Timeout: 200*time.Millisecond,
 		MaxSize: maxOptionalRootDNSFileBytes,
-		OpenFile: nfOpenPreparedWindowsDNSFile,
+		OpenFile: func(string, int, os.FileMode) (*os.File, error) {
+			return file, nil
+		},
 	})
 	if err != nil {
 		return nil, err
@@ -41,6 +54,61 @@ func nfOpenWindowsDNSDatabase(path string) (*bbolt.DB, error) {
 		return nil, err
 	}
 	return db, nil
+}
+
+// The pinned bbolt Windows mmap grows the writable file before validating
+// its metadata. Use the very same file object for read-only validation,
+// avoiding a path replacement or competing writable open between checks.
+func nfWindowsDNSReadOnlyPreflight(file *os.File) error {
+	info, err := file.Stat()
+	if err != nil {
+		return err
+	}
+	if info.Size() == 0 {
+		// Only a pre-provisioned empty file may be initialized.
+		return nil
+	}
+	process, err := windows.GetCurrentProcess()
+	if err != nil {
+		return err
+	}
+	var duplicate windows.Handle
+	if err := windows.DuplicateHandle(process, windows.Handle(file.Fd()), process, &duplicate,
+		windows.GENERIC_READ|windows.SYNCHRONIZE, false, 0); err != nil {
+		return err
+	}
+	reader := os.NewFile(uintptr(duplicate), file.Name())
+	if reader == nil {
+		_ = windows.CloseHandle(duplicate)
+		return os.ErrInvalid
+	}
+	db, err := bbolt.Open(file.Name(), 0600, &bbolt.Options{
+		ReadOnly: true,
+		Timeout: 200*time.Millisecond,
+		MaxSize: maxOptionalRootDNSFileBytes,
+		OpenFile: func(string, int, os.FileMode) (*os.File, error) {
+			return reader, nil
+		},
+	})
+	if err != nil {
+		// bbolt owns and closes the duplicate even on open failure.
+		// Closing the original in the caller also releases the file object.
+		return errors.Join(errNFWindowsDNSCorrupt, err)
+	}
+	checkErr := checkDatabase(db)
+	// This pinned bbolt uses the last byte-range offset (-1..0) for its
+	// shared/exclusive LockFileEx lock, but skips explicit read-only unlock
+	// on close. A duplicate can retain the same file object, so release
+	// the shared lock explicitly before handing off to the writable open.
+	unlockErr := windows.UnlockFileEx(duplicate, 0, 1, 0, &windows.Overlapped{
+		Offset: ^uint32(0), OffsetHigh: ^uint32(0),
+	})
+	closeErr := db.Close()
+	runtime.KeepAlive(file)
+	if checkErr != nil {
+		return errors.Join(errNFWindowsDNSCorrupt, checkErr, unlockErr, closeErr)
+	}
+	return errors.Join(unlockErr, closeErr)
 }
 
 func nfWindowsDNSPathParts(path string) (string, []string, error) {
@@ -96,8 +164,15 @@ func nfWindowsDNSOpenRelative(parent windows.Handle, name string, directory bool
 			access |= windows.FILE_WRITE_DATA // FILE_ADD_FILE on a directory
 		}
 	}
+	// Exclusive sharing on the actual DB (not the ancestors) also
+	// fences other open handles during the read-only/writable transition.
+	// A contended open fails immediately rather than changing the file.
+	share := uint32(0)
+	if directory {
+		share = windows.FILE_SHARE_READ | windows.FILE_SHARE_WRITE
+	}
 	err = windows.NtCreateFile(&handle, access, &oa, &iosb, nil, 0,
-		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE, disposition, options, 0, 0)
+		share, disposition, options, 0, 0)
 	runtime.KeepAlive(create)
 	if err != nil {
 		return 0, err

@@ -276,11 +276,14 @@ func TestNFWindowsDNSStorageProvisionRejectsExistingUnsafeState(t *testing.T) {
 		if db, err := nfOpenWindowsDNSDatabase(path); err == nil {
 			db.Close()
 			t.Fatal("corrupt database admitted")
+		} else if !errors.Is(err, errNFWindowsDNSCorrupt) {
+			t.Fatalf("unexpected corruption rejection: %v", err)
 		}
 		got, err := os.ReadFile(path)
 		if err != nil || !bytes.Equal(raw, got) {
-			t.Fatalf("corrupt database was modified: %v", err)
+			t.Fatalf("corrupt database was modified: size %d -> %d, err %v", len(raw), len(got), err)
 		}
+		t.Log("PASS corrupt database unchanged after read-only rejection")
 	})
 }
 
@@ -317,4 +320,37 @@ func TestNFWindowsDNSStorageRejectsDirectoryReparse(t *testing.T) {
 			t.Logf("PASS exact directory reparse rejection: %s", kind)
 		})
 	}
+}
+
+
+func TestNFWindowsDNSStorageReadOnlyPreflightExclusive(t *testing.T) {
+	path := nfWindowsStorageFixture(t, "", "", true)
+	db, err := nfOpenWindowsDNSDatabase(path)
+	if err != nil { t.Fatal(err) }
+	if err := db.Close(); err != nil { t.Fatal(err) }
+	before, err := os.ReadFile(path)
+	if err != nil { t.Fatal(err) }
+	file, err := nfOpenPreparedWindowsDNSFile(path, 0, 0)
+	if err != nil { t.Fatal(err) }
+	defer file.Close()
+	for _, stage := range []string{"before-preflight", "after-preflight"} {
+		if stage == "after-preflight" {
+			if err := nfWindowsDNSReadOnlyPreflight(file); err != nil { t.Fatal(err) }
+		}
+		if competing, err := os.OpenFile(path, os.O_RDWR, 0); err == nil {
+			competing.Close()
+			t.Fatalf("competing writable open succeeded %s", stage)
+		} else if !errors.Is(err, windows.ERROR_SHARING_VIOLATION) {
+			t.Fatalf("unexpected competing open error %s: %v", stage, err)
+		}
+	}
+	if err := file.Close(); err != nil { t.Fatal(err) }
+	after, err := os.ReadFile(path)
+	if err != nil || !bytes.Equal(before, after) {
+		t.Fatalf("read-only preflight modified valid database: %v", err)
+	}
+	db, err = nfOpenWindowsDNSDatabase(path)
+	if err != nil { t.Fatal(err) }
+	if err := db.Close(); err != nil { t.Fatal(err) }
+	t.Log("PASS exclusive file ownership spans read-only preflight and valid writable reopen")
 }
