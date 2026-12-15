@@ -486,6 +486,7 @@ func nfTestWindowsTunStack(t *testing.T, stack, family string) {
 		nfTestWindowsWFPOwnerExit(t, target, family, uint16(listener.Addr().(*net.TCPAddr).Port))
 	})
 	t.Run("DNS", func(t *testing.T) { nfTestWindowsTunDNS(t, target, &dnsQueries) })
+	t.Run("ScopedDNSWFP", func(t *testing.T) { nfTestWindowsScopedDNSWFP(t, target, &dnsQueries) })
 }
 
 // The same stable-path test executable owns the scoped filter in a separate
@@ -784,5 +785,87 @@ func nfTestWindowsTunDNS(t *testing.T, target string, count *atomic.Int32) {
 	}
 	if got := count.Load() - before; got < 4 {
 		t.Errorf("expected at least four loopback upstream DNS requests, got %d", got)
+	}
+}
+
+// Verify real ALE enforcement for DNS without touching the runner's DNS or
+// installing the production host-wide Strict Route policy. Both transports
+// share the same private upstream; a denial must never reach that upstream.
+func nfTestWindowsScopedDNSWFP(t *testing.T, target string, count *atomic.Int32) {
+	t.Helper()
+	exchange := func(network, phase string, qtype uint16) (*mDNS.Msg, *mDNS.Msg, error) {
+		req := new(mDNS.Msg)
+		req.SetQuestion(fmt.Sprintf("wfp-%s-%s-%d.nf-wintun.invalid.", network, phase, qtype), qtype)
+		client := &mDNS.Client{Net: network, Timeout: 8 * time.Second}
+		reply, _, err := client.Exchange(req, net.JoinHostPort(target, "53"))
+		return req, reply, err
+	}
+	allow := func(t *testing.T, network, phase string, qtype uint16) {
+		t.Helper()
+		before := count.Load()
+		req, reply, err := exchange(network, phase, qtype)
+		if err != nil || reply == nil || !reply.Response || reply.Id != req.Id ||
+			reply.Rcode != mDNS.RcodeSuccess || len(reply.Question) != 1 ||
+			reply.Question[0] != req.Question[0] || len(reply.Answer) != 1 {
+			t.Fatalf("DNS %s %s type %d: reply=%v error=%v", network, phase, qtype, reply, err)
+		}
+		switch answer := reply.Answer[0].(type) {
+		case *mDNS.A:
+			if qtype != mDNS.TypeA || answer.Hdr.Name != req.Question[0].Name || !answer.A.Equal(net.IPv4(192, 0, 2, 42)) {
+				t.Fatalf("unexpected A response: %v", answer)
+			}
+		case *mDNS.AAAA:
+			if qtype != mDNS.TypeAAAA || answer.Hdr.Name != req.Question[0].Name || !answer.AAAA.Equal(net.ParseIP("2001:db8::42")) {
+				t.Fatalf("unexpected AAAA response: %v", answer)
+			}
+		default:
+			t.Fatalf("unexpected answer: %v", answer)
+		}
+		if got := count.Load() - before; got != 1 {
+			t.Fatalf("DNS %s %s upstream count: got %d, want 1", network, phase, got)
+		}
+	}
+	for _, tc := range []struct {
+		network  string
+		control  string
+		protocol uint8
+	}{
+		{"udp", "tcp", 17},
+		{"tcp", "udp", 6},
+	} {
+		t.Run(tc.network, func(t *testing.T) {
+			for _, qtype := range []uint16{mDNS.TypeA, mDNS.TypeAAAA} {
+				allow(t, tc.network, "baseline", qtype)
+				allow(t, tc.control, "control-before-"+tc.network, qtype)
+			}
+			func() {
+				closeFilter, err := tun.NFTestBlockRoutedDNS(netip.MustParseAddr(target), tc.protocol)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer func() {
+					if err := closeFilter(); err != nil {
+						t.Errorf("close scoped DNS WFP session: %v", err)
+					}
+				}()
+				for _, qtype := range []uint16{mDNS.TypeA, mDNS.TypeAAAA} {
+					before := count.Load()
+					_, reply, err := exchange(tc.network, "blocked", qtype)
+					if reply != nil || !errors.Is(err, windows.WSAEACCES) {
+						t.Errorf("DNS %s type %d must be denied with WSAEACCES: reply=%v error=%v", tc.network, qtype, reply, err)
+					}
+					if got := count.Load() - before; got != 0 {
+						t.Errorf("blocked DNS reached upstream: %d requests", got)
+					}
+					allow(t, tc.control, "control-during-"+tc.network, qtype)
+				}
+			}()
+			for _, qtype := range []uint16{mDNS.TypeA, mDNS.TypeAAAA} {
+				allow(t, tc.network, "restored", qtype)
+			}
+			if !t.Failed() {
+				t.Logf("PASS scoped WFP DNS %s denied A/AAAA without upstream traffic; other transport and restoration verified", tc.network)
+			}
+		})
 	}
 }

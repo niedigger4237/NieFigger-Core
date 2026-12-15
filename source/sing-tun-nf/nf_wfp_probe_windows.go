@@ -18,8 +18,26 @@ import (
 // non-fixture destinations and limits the dynamic block to this executable,
 // TCP, the exact synthetic destination and the ephemeral listener port.
 func NFTestBlockRoutedTCP(target netip.Addr, port uint16) (func() error, error) {
-	if (target != netip.MustParseAddr("198.51.100.77") && target != netip.MustParseAddr("2001:db8::77")) || port < 1024 {
-		return nil, fmt.Errorf("invalid WFP test tuple %s:%d", target, port)
+	if port < 1024 {
+		return nil, fmt.Errorf("invalid ephemeral WFP test port %d", port)
+	}
+	return nfTestBlockRoutedTuple(target, port, 6)
+}
+
+// NFTestBlockRoutedDNS blocks one transport of DNS to the synthetic Wintun
+// destination only, for the current test executable. It never installs a
+// host-wide port-53 policy.
+func NFTestBlockRoutedDNS(target netip.Addr, protocol uint8) (func() error, error) {
+	if protocol != 6 && protocol != 17 {
+		return nil, fmt.Errorf("invalid WFP DNS transport %d", protocol)
+	}
+	return nfTestBlockRoutedTuple(target, 53, protocol)
+}
+
+func nfTestBlockRoutedTuple(target netip.Addr, port uint16, protocol uint8) (func() error, error) {
+	if (target != netip.MustParseAddr("198.51.100.77") && target != netip.MustParseAddr("2001:db8::77")) ||
+		(protocol != 6 && protocol != 17) || (port < 1024 && port != 53) || (protocol == 17 && port != 53) {
+		return nil, fmt.Errorf("invalid WFP test tuple %s:%d protocol %d", target, port, protocol)
 	}
 	var engine uintptr
 	session := &winsys.FWPM_SESSION0{Flags: winsys.FWPM_SESSION_FLAG_DYNAMIC}
@@ -59,7 +77,7 @@ func NFTestBlockRoutedTCP(target netip.Addr, port uint16) (func() error, error) 
 	}
 	conditions := []winsys.FWPM_FILTER_CONDITION0{
 		{FieldKey: winsys.FWPM_CONDITION_ALE_APP_ID, MatchType: winsys.FWP_MATCH_EQUAL, ConditionValue: winsys.FWP_CONDITION_VALUE0{Type: winsys.FWP_BYTE_BLOB_TYPE, Value: uintptr(unsafe.Pointer(appID))}},
-		{FieldKey: winsys.FWPM_CONDITION_IP_PROTOCOL, MatchType: winsys.FWP_MATCH_EQUAL, ConditionValue: winsys.FWP_CONDITION_VALUE0{Type: winsys.FWP_UINT8, Value: 6}},
+		{FieldKey: winsys.FWPM_CONDITION_IP_PROTOCOL, MatchType: winsys.FWP_MATCH_EQUAL, ConditionValue: winsys.FWP_CONDITION_VALUE0{Type: winsys.FWP_UINT8, Value: uintptr(protocol)}},
 		{FieldKey: winsys.FWPM_CONDITION_IP_REMOTE_ADDRESS, MatchType: winsys.FWP_MATCH_EQUAL, ConditionValue: remote},
 		{FieldKey: winsys.FWPM_CONDITION_IP_REMOTE_PORT, MatchType: winsys.FWP_MATCH_EQUAL, ConditionValue: winsys.FWP_CONDITION_VALUE0{Type: winsys.FWP_UINT16, Value: uintptr(port)}},
 	}
@@ -68,7 +86,7 @@ func NFTestBlockRoutedTCP(target netip.Addr, port uint16) (func() error, error) 
 		NumFilterConditions: uint32(len(conditions)), FilterCondition: &conditions[0],
 		Weight: winsys.FWP_VALUE0{Type: winsys.FWP_UINT8, Value: 15},
 	}
-	filter.DisplayData = winsys.CreateDisplayData("NF CI routed TCP block", "test-only application and synthetic address")
+	filter.DisplayData = winsys.CreateDisplayData("NF CI routed tuple block", "test-only application, transport, port and synthetic address")
 	filter.Action.Type = winsys.FWP_ACTION_BLOCK
 	var id uint64
 	err = winsys.FwpmFilterAdd0(engine, &filter, 0, &id)
