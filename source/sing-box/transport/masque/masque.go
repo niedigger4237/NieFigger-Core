@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/netip"
 	"strings"
+	"sync"
 
 	"encoding/binary"
 
@@ -42,6 +43,8 @@ func (f closerFunc) Close() error { return f() }
 type quicIpConn struct {
 	conn *connectip.Conn
 	buf  []byte
+	closeOnce sync.Once
+	closeErr error
 }
 
 func newQuicIpConn(conn *connectip.Conn) *quicIpConn {
@@ -65,7 +68,8 @@ func (c *quicIpConn) WritePacket(b []byte) (icmp []byte, err error) {
 }
 
 func (c *quicIpConn) Close() error {
-	return c.conn.Close()
+	c.closeOnce.Do(func(){c.closeErr=c.conn.Close()})
+	return c.closeErr
 }
 
 func ConnectTunnel(ctx context.Context, dialer N.Dialer, tlsConfig aTLS.Config, quicConfig *quic.Config, connectUri string, endpoint net.Addr, useHTTP2 bool, congestionControl func(conn *quic.Conn) congestion.CongestionControl) (io.Closer, IpConn, *http.Response, error) {
@@ -153,14 +157,18 @@ func ConnectTunnel(ctx context.Context, dialer N.Dialer, tlsConfig aTLS.Config, 
 		return nil, nil, nil, err
 	}
 
+	wrapped := newQuicIpConn(ipConn)
+	var closeOnce sync.Once
 	closer := closerFunc(func() error {
-		_ = ipConn.Close()
-		_ = tr.Close()
-		_ = conn.CloseWithError(0, "tunnel closed")
-		_ = udpConn.Close()
+		closeOnce.Do(func(){
+			_ = conn.CloseWithError(0, "tunnel closed")
+			_ = tr.Close()
+			_ = udpConn.Close()
+			_ = wrapped.Close()
+		})
 		return nil
 	})
-	return closer, newQuicIpConn(ipConn), rsp, nil
+	return closer, wrapped, rsp, nil
 }
 
 func dialQUIC(ctx context.Context, dialer N.Dialer, tlsConfig aTLS.Config, quicConfig *quic.Config, endpoint net.Addr, congestionControl func(conn *quic.Conn) congestion.CongestionControl) (net.PacketConn, *quic.Conn, error) {
