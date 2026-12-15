@@ -41,6 +41,142 @@ func TestNFWindowsTunLifecycle(t *testing.T) {
 					t.Run(fmt.Sprintf("IPv%s/%d", family, cycle), func(t *testing.T) { nfTestWindowsTunStack(t, stack, family) })
 				}
 			}
+			t.Run("StrictRouteDualStack", func(t *testing.T) {
+				for cycle := 1; cycle <= 2; cycle++ {
+					t.Run(fmt.Sprint(cycle), func(t *testing.T) { nfTestWindowsStrictRouteDualStack(t, stack) })
+				}
+			})
+		})
+	}
+}
+
+// Exercise the production Strict Route startup on a narrow dual-stack TUN.
+// Both address families are present and DNS hijack is disabled deliberately:
+// the upstream implementation therefore adds permits, not host-wide blocks.
+// Full Tunnel, IPv6 denial and native DNS leak prevention require a separate
+// isolated VM with independent control connectivity.
+func nfTestWindowsStrictRouteDualStack(t *testing.T, stack string) {
+	t.Helper()
+	const target4 = "198.51.100.77"
+	const target6 = "2001:db8::77"
+	const prefix4 = target4 + "/32"
+	const prefix6 = target6 + "/128"
+	prefixes := []string{prefix4, prefix6}
+	for _, prefix := range prefixes {
+		if existing := nfTunRouteAliases(t, prefix); existing != "" {
+			t.Fatalf("test route already exists: %s: %s", prefix, existing)
+		}
+	}
+	before := nfWindowsNetworkState(t)
+	defer func() {
+		if after := nfWindowsNetworkState(t); after != before {
+			t.Errorf("network state changed: before=%s after=%s", before, after)
+		}
+	}()
+	name := fmt.Sprintf("NF-Strict-%d-%s", os.Getpid(), stack)
+	if _, err := net.InterfaceByName(name); err == nil {
+		t.Fatal("test adapter already exists")
+	}
+	listener, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	const payload = "nf-strict-route-fixture"
+	server := &http.Server{
+		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_, _ = io.WriteString(w, payload)
+		}),
+		ReadHeaderTimeout: 5 * time.Second,
+	}
+	defer server.Close()
+	go server.Serve(listener)
+
+	config := fmt.Sprintf(`{
+	  "log":{"level":"debug"},
+	  "inbounds":[{"type":"tun","tag":"tun","interface_name":%q,
+	    "address":["172.29.254.1/30","fd42:29:254::1/126"],"mtu":1400,"stack":%q,
+	    "auto_route":true,"strict_route":true,"dns_mode":"disabled",
+	    "route_address":[%q,%q]}],
+	  "outbounds":[{"type":"direct","tag":"local","inet4_bind_address":"127.0.0.1"}],
+	  "route":{"auto_detect_interface":true,"rules":[
+	    {"inbound":["tun"],"ip_cidr":[%q,%q],"action":"route","outbound":"local","override_address":"127.0.0.1"}
+	  ],"final":"local"}
+	}`, name, stack, prefix4, prefix6, prefix4, prefix6)
+	ctx := Context(t.Context())
+	var opts option.Options
+	if err := json.UnmarshalContext(ctx, []byte(config), &opts); err != nil {
+		t.Fatal(err)
+	}
+	instance, err := box.New(box.Options{Context: ctx, Options: opts})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := instance.Close(); err != nil {
+			t.Errorf("close strict route core: %v", err)
+		}
+		deadline := time.Now().Add(20 * time.Second)
+		for {
+			aliases4, aliases6 := nfTunRouteAliases(t, prefix4), nfTunRouteAliases(t, prefix6)
+			_, ifaceErr := net.InterfaceByName(name)
+			if aliases4 == "" && aliases6 == "" && ifaceErr != nil {
+				t.Log("PASS Strict Route adapter and both narrow routes removed")
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Errorf("Strict Route cleanup incomplete: IPv4=%q IPv6=%q interface error=%v", aliases4, aliases6, ifaceErr)
+				break
+			}
+			time.Sleep(500 * time.Millisecond)
+		}
+	}()
+	if err := instance.Start(); err != nil {
+		t.Fatal(err)
+	}
+	iface, err := net.InterfaceByName(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	addrs, err := iface.Addrs()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, expected := range []string{"172.29.254.1/30", "fd42:29:254::1/126"} {
+		found := false
+		for _, addr := range addrs {
+			if addr.String() == expected {
+				found = true
+			}
+		}
+		if !found {
+			t.Fatalf("Strict Route address %s missing: %v", expected, addrs)
+		}
+	}
+	for i, prefix := range prefixes {
+		if aliases := nfTunRouteAliases(t, prefix); !strings.EqualFold(aliases, name) {
+			t.Fatalf("Strict Route fixture route not exclusively on Wintun: %s: %q", prefix, aliases)
+		}
+		nfCheckRoute(t, iface.Index, prefix, []string{"198.51.100.76/31", "2001:db8::76/127"}[i])
+	}
+	// A different executable is not covered by the core's ALE_APP_ID permit.
+	// Use a literal address and disable curl proxy discovery for the local fixture.
+	curl, err := exec.LookPath("curl.exe")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, target := range []string{target4, target6} {
+		t.Run(target, func(t *testing.T) {
+			probeCtx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+			defer cancel()
+			url := "http://" + net.JoinHostPort(target, fmt.Sprint(listener.Addr().(*net.TCPAddr).Port)) + "/strict"
+			out, err := exec.CommandContext(probeCtx, curl, "--noproxy", "*", "--fail", "--silent", "--show-error", "--max-time", "10", url).CombinedOutput()
+			if err != nil || string(out) != payload {
+				nfTCPDiagnostics(t)
+				t.Fatalf("external executable Strict Route HTTP: %v %q", err, out)
+			}
+			nfHalfClose(t, target)
+			t.Logf("PASS production Strict Route dual-stack routed TCP to %s", target)
 		})
 	}
 }
