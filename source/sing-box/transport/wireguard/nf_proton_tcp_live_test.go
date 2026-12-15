@@ -191,7 +191,7 @@ func TestNFProtonTCPEncryptedTunnel(t *testing.T) {
 		Context: ctx, Logger: logger, Transport: TransportProtonTCP, Dialer: d,
 		Address: aAddresses, MTU: 1420, Workers: 2, DisablePauses: true,
 		PrivateKey: base64.StdEncoding.EncodeToString(aKey.Bytes()),
-		Peers: []PeerOptions{{Endpoint: M.ParseSocksaddr(outerTCP.LocalAddr().String()),
+		Peers: []PeerOptions{{Endpoint: M.ParseSocksaddr(outerTCP.Addr().String()),
 			PublicKey: base64.StdEncoding.EncodeToString(bKey.PublicKey().Bytes()), AllowedIPs: bAllowed}},
 	})
 	if err != nil { t.Fatal(err) }
