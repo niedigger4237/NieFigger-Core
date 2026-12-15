@@ -40,3 +40,10 @@ References:
 - https://learn.microsoft.com/en-us/windows/win32/api/iptypes/ns-iptypes-ip_adapter_addresses_lh
 - https://learn.microsoft.com/en-us/windows/win32/api/netioapi/nf-netioapi-getipforwardtable2
 - https://learn.microsoft.com/en-us/windows/win32/api/netioapi/nf-netioapi-notifyunicastipaddresschange
+
+
+## 5B.1 result and 5B.2 initial native sampler
+
+CI 49477311642 passed the verbose real DNS baseline and all 24 fingerprint scenarios; Wintun 49477267365 passed all four jobs. Original sing-tun monitor remains unchanged. Reuse its internal winipcfg wrappers via a Windows-only read-only helper to sample IPv4/IPv6 default routes and their interface metadata. Compare metric as uint64 sum of route and interface metric; reject equal-cost distinct paths and foreign non-hardware defaults. Exclude explicitly owned interfaces, validate LUID/index/compartment and gateway association, gather valid unicast prefixes and ordered DNS servers. Reuse upstream route/systemNeighborHardwareAddresses for gateway MAC. No active neighbor discovery, no network mutations, no CLI/cache wiring. Native CI may report unavailable due to virtual adapters, missing network GUID or neighbor entry; that is not positive evidence of a verified physical identity. Actual hardware and handover tests remain necessary. This initial sampler does not yet prove absence of policy routes, other adapter DNS influences, or races between snapshots; do not use as cache admission before 5B.3 and further audit.
+
+References: https://learn.microsoft.com/en-us/windows/win32/api/netioapi/ns-netioapi-mib_ipforward_row2 ; https://learn.microsoft.com/en-us/windows/win32/api/iptypes/ns-iptypes-ip_adapter_addresses_lh ; https://learn.microsoft.com/en-us/windows/win32/api/netioapi/ns-netioapi-mib_if_row2 .
