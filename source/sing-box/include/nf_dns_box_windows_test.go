@@ -17,6 +17,7 @@ import (
 	"github.com/sagernet/sing-box/adapter"
 	"github.com/sagernet/sing-box/experimental/cachefile"
 	"github.com/sagernet/sing-box/option"
+	"github.com/sagernet/sing-tun"
 	"github.com/sagernet/sing/common/json"
 	"github.com/sagernet/sing/service"
 )
@@ -100,6 +101,10 @@ func TestNFWindowsDNSBoxOptIn(t *testing.T) {
 				return provider, f
 			}
 			if time.Now().After(deadline) {
+				// Read the same native underlay immediately on failure. Keep
+				// the positive test mandatory even if the diagnostic succeeds.
+				v4, v6, err := tun.NFReadWindowsDNSUnderlay(nil)
+				t.Logf("native underlay diagnostic: IPv4=%t IPv6=%t err=%v", v4 != nil, v6 != nil, err)
 				t.Fatal("native combined scope unavailable; positive cache regression not established")
 			}
 			time.Sleep(20*time.Millisecond)

@@ -53,6 +53,12 @@ jobs:
         run: python buildScript/windows/protocol_smoke.py dist/nf-core-windows/nf-core.exe
       - name: Native Windows WireGuard and AmneziaWG endpoint loopbacks
         run: python buildScript/windows/wireguard_smoke.py dist/nf-core-windows/nf-core.exe
+      - name: Native Windows route policy diagnostics
+        working-directory: source/sing-tun-nf
+        shell: pwsh
+        run: |
+          go test -mod=readonly -count=1 -timeout=2m -run '^TestNFWindowsDNS(RoutePolicy|UnderlayNativeRead)$' -v .
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Native Windows Auto Select and XHTTP regressions
         working-directory: source/sing-box
         shell: pwsh
@@ -61,6 +67,7 @@ jobs:
           go test -mod=readonly -count=1 -timeout=4m "-tags=$env:NF_TAGS" "-ldflags=$ldflags" ./protocol/group/... ./transport/v2rayxhttp ./transport/v2raygrpclite ./include
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Native Windows DNS cache runtime baseline
+        if: ${{ !cancelled() && steps.core_build.outcome == 'success' }}
         working-directory: source/sing-box
         shell: pwsh
         run: |
@@ -96,6 +103,7 @@ jobs:
           go test -mod=readonly -count=1 -timeout=5m -run '^Test(NFPatch|NieFigger|TrafficRoundTripAcrossObfuscationConfigs|TrafficMismatchedHeaderProtectionKeyDrops|UAPI_|DeterminePacketTypeAndPadding_|CalculatePaddingSize|RandomPaddingAddition|HeaderProtectionCipher)' -v ./device
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Native Windows sing-tun monitor regressions
+        if: ${{ !cancelled() && steps.core_build.outcome == 'success' }}
         working-directory: source/sing-tun-nf
         shell: pwsh
         run: |

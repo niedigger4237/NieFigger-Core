@@ -108,20 +108,30 @@ func nfWindowsDNSCheckRoutePolicy(family winipcfg.AddressFamily, path *NFWindows
 		}
 		if row.InterfaceLUID != ifrow.InterfaceLUID || row.InterfaceLUID != iprow.InterfaceLUID ||
 			row.InterfaceIndex != ifrow.InterfaceIndex || row.InterfaceIndex != iprow.InterfaceIndex {
-			return fmt.Errorf("%w: route interface changed", ErrNFWindowsDNSUnderlayUnknown)
+			return fmt.Errorf("%w: route interface changed family=%d prefix=%s row-index=%d row-luid=%d if-index=%d if-luid=%d ip-index=%d ip-luid=%d",
+				ErrNFWindowsDNSUnderlayUnknown, family, prefix, row.InterfaceIndex, row.InterfaceLUID, ifrow.InterfaceIndex, ifrow.InterfaceLUID, iprow.InterfaceIndex, iprow.InterfaceLUID)
 		}
 		hop := row.NextHop.Addr()
 		if !nfWindowsDNSAdmitPolicyRoute(nfWindowsDNSPolicyRoute{
 			prefix:prefix,nextHop:hop,index:row.InterfaceIndex,luid:uint64(row.InterfaceLUID),
 		},path) {
-			return fmt.Errorf("%w: alternate or unverified route", ErrNFWindowsDNSUnderlayUnknown)
+			// Preserve the actual rejected row and selected path for native
+			// diagnostics. Never relax the admission predicate on failure.
+			selected := "none"
+			if path != nil {
+				selected = fmt.Sprintf("index=%d luid=%d gateway=%s prefixes=%v", path.Index, path.LUID, path.Gateway, path.Prefixes)
+			}
+			return fmt.Errorf("%w: alternate or unverified route family=%d prefix=%s next-hop=%s index=%d luid=%d metric=%d protocol=%d origin=%d interface-type=%d hardware=%t disable-default=%t selected={%s}",
+				ErrNFWindowsDNSUnderlayUnknown, family, prefix, hop, row.InterfaceIndex, row.InterfaceLUID,
+				row.Metric, row.Protocol, row.Origin, ifrow.Type, ifrow.InterfaceAndOperStatusFlags&winipcfg.IAOSFHardwareInterface != 0,
+				iprow.DisableDefaultRoutes, selected)
 		}
 		if prefix.Bits() == 0 {
 			defaultSeen = true
 		}
 	}
 	if (path != nil) != defaultSeen {
-		return fmt.Errorf("%w: default route changed during policy read", ErrNFWindowsDNSUnderlayUnknown)
+		return fmt.Errorf("%w: default route changed during policy read family=%d selected=%t observed=%t", ErrNFWindowsDNSUnderlayUnknown, family, path != nil, defaultSeen)
 	}
 	return nil
 }
