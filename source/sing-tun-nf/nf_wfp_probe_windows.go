@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/netip"
 	"runtime"
+	"time"
 	"unsafe"
 
 	"github.com/sagernet/sing-tun/internal/winsys"
@@ -21,28 +22,29 @@ func NFTestBlockRoutedTCP(target netip.Addr, port uint16) (func() error, error) 
 	if port < 1024 {
 		return nil, fmt.Errorf("invalid ephemeral WFP test port %d", port)
 	}
-	return nfTestBlockRoutedTuple(target, port, 6)
+	closeFilter, _, err := nfTestBlockRoutedTuple(target, port, 6)
+	return closeFilter, err
 }
 
 // NFTestBlockRoutedDNS blocks one transport of DNS to the synthetic Wintun
 // destination only, for the current test executable. It never installs a
 // host-wide port-53 policy.
-func NFTestBlockRoutedDNS(target netip.Addr, protocol uint8) (func() error, error) {
+func NFTestBlockRoutedDNS(target netip.Addr, protocol uint8) (func() error, uint64, error) {
 	if protocol != 6 && protocol != 17 {
-		return nil, fmt.Errorf("invalid WFP DNS transport %d", protocol)
+		return nil, 0, fmt.Errorf("invalid WFP DNS transport %d", protocol)
 	}
 	return nfTestBlockRoutedTuple(target, 53, protocol)
 }
 
-func nfTestBlockRoutedTuple(target netip.Addr, port uint16, protocol uint8) (func() error, error) {
+func nfTestBlockRoutedTuple(target netip.Addr, port uint16, protocol uint8) (func() error, uint64, error) {
 	if (target != netip.MustParseAddr("198.51.100.77") && target != netip.MustParseAddr("2001:db8::77")) ||
 		(protocol != 6 && protocol != 17) || (port < 1024 && port != 53) || (protocol == 17 && port != 53) {
-		return nil, fmt.Errorf("invalid WFP test tuple %s:%d protocol %d", target, port, protocol)
+		return nil, 0, fmt.Errorf("invalid WFP test tuple %s:%d protocol %d", target, port, protocol)
 	}
 	var engine uintptr
 	session := &winsys.FWPM_SESSION0{Flags: winsys.FWPM_SESSION_FLAG_DYNAMIC}
 	if err := winsys.FwpmEngineOpen0(nil, winsys.RPC_C_AUTHN_DEFAULT, nil, session, unsafe.Pointer(&engine)); err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	success := false
 	defer func() {
@@ -52,16 +54,16 @@ func nfTestBlockRoutedTuple(target netip.Addr, port uint16, protocol uint8) (fun
 	}()
 	key, err := windows.GenerateGUID()
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	layer := winsys.FWPM_SUBLAYER0{SubLayerKey: key, Weight: 65535}
 	layer.DisplayData = winsys.CreateDisplayData("NF CI routed filter", "isolated Wintun fixture only")
 	if err := winsys.FwpmSubLayerAdd0(engine, &layer, 0); err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	appID, err := winsys.GetCurrentProcessAppID()
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	defer winsys.FwpmFreeMemory0(unsafe.Pointer(&appID))
 	layerKey := winsys.FWPM_LAYER_ALE_AUTH_CONNECT_V4
@@ -94,10 +96,10 @@ func nfTestBlockRoutedTuple(target netip.Addr, port uint16, protocol uint8) (fun
 	runtime.KeepAlive(appID)
 	runtime.KeepAlive(conditions)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	success = true
-	return func() error { return winsys.FwpmEngineClose0(engine) }, nil
+	return func() error { return winsys.FwpmEngineClose0(engine) }, id, nil
 }
 
 // Test-only readback of production WFP objects. No filters are added here.
@@ -336,4 +338,112 @@ func NFTestReadStrictRouteFilters(index uint32) (func() error, error) {
 			return nfStrictSublayer(engine, key, true)
 		})
 	}, nil
+}
+
+// SDK FWPM_NET_EVENT_HEADER0 / FWPM_NET_EVENT0 ABI. The address unions
+// use UINT32 alignment, and the final union contains a pointer. Only the
+// event type and classify-drop filter ID are read; the uniquely installed
+// scoped filter itself establishes the application, protocol and destination.
+type nfWFPNetEventHeader0 struct {
+	timestamp  windows.Filetime
+	flags      uint32
+	ipVersion  uint32
+	ipProtocol uint8
+	localAddr  [4]uint32
+	remoteAddr [4]uint32
+	localPort  uint16
+	remotePort uint16
+	scopeID    uint32
+	appID      nfWFPBlob
+	userID     *windows.SID
+}
+
+type nfWFPNetEvent0 struct {
+	header nfWFPNetEventHeader0
+	kind   uint32
+	drop   *nfWFPClassifyDrop0
+}
+
+type nfWFPClassifyDrop0 struct {
+	filterID uint64
+	layerID  uint16
+}
+
+// Read-only enumeration. Never enable/disable diagnostic collection or alter
+// Windows firewall settings. A disabled/unavailable collector fails the test.
+// https://learn.microsoft.com/en-us/windows/win32/api/fwpmu/nf-fwpmu-fwpmneteventenum0
+func nfWFPHasClassifyDrop(engine uintptr, filterID uint64) (found bool, err error) {
+	dll := windows.NewLazySystemDLL("fwpuclnt.dll")
+	create := dll.NewProc("FwpmNetEventCreateEnumHandle0")
+	enum := dll.NewProc("FwpmNetEventEnum0")
+	destroy := dll.NewProc("FwpmNetEventDestroyEnumHandle0")
+	for _, proc := range []*windows.LazyProc{create, enum, destroy} {
+		if err := proc.Find(); err != nil {
+			return false, err
+		}
+	}
+	var handle uintptr
+	status, _, _ := create.Call(engine, 0, uintptr(unsafe.Pointer(&handle)))
+	if status != 0 {
+		return false, fmt.Errorf("FwpmNetEventCreateEnumHandle0: %#x", status)
+	}
+	defer func() {
+		status, _, _ := destroy.Call(engine, handle)
+		if status != 0 && err == nil {
+			err = fmt.Errorf("FwpmNetEventDestroyEnumHandle0: %#x", status)
+		}
+	}()
+	const batch = 128
+	for {
+		var entries **nfWFPNetEvent0
+		var count uint32
+		status, _, _ := enum.Call(engine, handle, batch, uintptr(unsafe.Pointer(&entries)), uintptr(unsafe.Pointer(&count)))
+		if status != 0 {
+			return false, fmt.Errorf("FwpmNetEventEnum0: %#x (event collection must be available)", status)
+		}
+		if count > batch || (count != 0 && entries == nil) {
+			if entries != nil {
+				winsys.FwpmFreeMemory0(unsafe.Pointer(&entries))
+			}
+			return false, fmt.Errorf("invalid WFP event count %d", count)
+		}
+		if entries != nil {
+			for _, event := range unsafe.Slice(entries, int(count)) {
+				// FWPM_NET_EVENT_TYPE_CLASSIFY_DROP = 3.
+				if event != nil && event.kind == 3 && event.drop != nil && event.drop.filterID == filterID {
+					found = true
+					break
+				}
+			}
+			winsys.FwpmFreeMemory0(unsafe.Pointer(&entries))
+		}
+		if found || count < batch {
+			return found, nil
+		}
+	}
+}
+
+// Each UDP DNS request uses a newly installed filter and thus a unique ID.
+// Recreate the enumerator on every poll because it only exposes events
+// recorded before handle creation.
+func NFTestWaitDNSClassifyDrop(filterID uint64) error {
+	if filterID == 0 {
+		return fmt.Errorf("invalid WFP filter ID")
+	}
+	return nfWFPReadSession(func(engine uintptr) error {
+		deadline := time.Now().Add(5 * time.Second)
+		for {
+			found, err := nfWFPHasClassifyDrop(engine, filterID)
+			if err != nil {
+				return err
+			}
+			if found {
+				return nil
+			}
+			if time.Now().After(deadline) {
+				return fmt.Errorf("no WFP CLASSIFY_DROP event for filter %d", filterID)
+			}
+			time.Sleep(200 * time.Millisecond)
+		}
+	})
 }

@@ -838,28 +838,38 @@ func nfTestWindowsScopedDNSWFP(t *testing.T, target string, count *atomic.Int32)
 				allow(t, tc.network, "baseline", qtype)
 				allow(t, tc.control, "control-before-"+tc.network, qtype)
 			}
-			func() {
-				closeFilter, err := tun.NFTestBlockRoutedDNS(netip.MustParseAddr(target), tc.protocol)
-				if err != nil {
-					t.Fatal(err)
-				}
-				defer func() {
-					if err := closeFilter(); err != nil {
-						t.Errorf("close scoped DNS WFP session: %v", err)
+			for _, qtype := range []uint16{mDNS.TypeA, mDNS.TypeAAAA} {
+				func() {
+					closeFilter, filterID, err := tun.NFTestBlockRoutedDNS(netip.MustParseAddr(target), tc.protocol)
+					if err != nil {
+						t.Fatal(err)
 					}
-				}()
-				for _, qtype := range []uint16{mDNS.TypeA, mDNS.TypeAAAA} {
+					defer func() {
+						if err := closeFilter(); err != nil {
+							t.Errorf("close scoped DNS WFP session: %v", err)
+						}
+					}()
 					before := count.Load()
 					_, reply, err := exchange(tc.network, "blocked", qtype)
-					if reply != nil || !errors.Is(err, windows.WSAEACCES) {
-						t.Errorf("DNS %s type %d must be denied with WSAEACCES: reply=%v error=%v", tc.network, qtype, reply, err)
+					denied := errors.Is(err, windows.WSAEACCES)
+					if tc.network == "udp" {
+						var netErr net.Error
+						denied = denied || (errors.As(err, &netErr) && netErr.Timeout())
+						if eventErr := tun.NFTestWaitDNSClassifyDrop(filterID); eventErr != nil {
+							t.Errorf("UDP DNS type %d: no verified WFP denial for filter %d: %v", qtype, filterID, eventErr)
+						} else {
+							t.Logf("PASS UDP DNS type %d WFP CLASSIFY_DROP filter=%d", qtype, filterID)
+						}
+					}
+					if reply != nil || !denied {
+						t.Errorf("DNS %s type %d unexpected denial result: reply=%v error=%v", tc.network, qtype, reply, err)
 					}
 					if got := count.Load() - before; got != 0 {
 						t.Errorf("blocked DNS reached upstream: %d requests", got)
 					}
 					allow(t, tc.control, "control-during-"+tc.network, qtype)
-				}
-			}()
+				}()
+			}
 			for _, qtype := range []uint16{mDNS.TypeA, mDNS.TypeAAAA} {
 				allow(t, tc.network, "restored", qtype)
 			}
