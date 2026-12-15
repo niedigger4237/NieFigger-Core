@@ -65,7 +65,7 @@ jobs:
         shell: pwsh
         run: |
           $ldflags = (Get-Content release/LDFLAGS -Raw).Trim()
-          go test -mod=readonly -count=1 -timeout=2m "-tags=$env:NF_TAGS" "-ldflags=$ldflags" -run '^TestNFWindowsDNSCacheBaseline$' -v ./include
+          go test -mod=readonly -count=1 -timeout=2m "-tags=$env:NF_TAGS" "-ldflags=$ldflags" -run '^TestNFWindowsDNS(CacheBaseline|BoxOptIn)$' -v ./include
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Native Windows NF routing, DNS and accounting regressions
         working-directory: source/sing-box
