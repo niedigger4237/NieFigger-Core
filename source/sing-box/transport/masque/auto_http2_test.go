@@ -81,3 +81,33 @@ func TestNFMasqueAutoReportsBothFailures(t *testing.T) {
 	_,_,_,err := a.connect(t.Context())
 	if !errors.Is(err,context.DeadlineExceeded) || !errors.Is(err,h2Err) { t.Fatalf("missing transport failure: %v",err) }
 }
+
+func TestNFMasqueAutoH3TimeoutDefaultAndOverride(t *testing.T) {
+	if got := autoH3Timeout(0); got != 3*time.Second {
+		t.Fatalf("default H3 budget = %v", got)
+	}
+	if got := autoH3Timeout(7*time.Second); got != 7*time.Second {
+		t.Fatalf("explicit H3 budget = %v", got)
+	}
+}
+
+func TestNFMasqueAutoIndependentTransportBudgets(t *testing.T) {
+	a := autoHTTP2Connector{timeout: time.Second, h3Timeout: 15*time.Millisecond, logger: log.NewNOPFactory().Logger(),
+		h3: func(ctx context.Context)(io.Closer,IpConn,*http.Response,error){
+			deadline, ok := ctx.Deadline()
+			if !ok || time.Until(deadline) > 15*time.Millisecond { t.Error("wrong H3 deadline") }
+			<-ctx.Done()
+			return nil,nil,nil,ctx.Err()
+		},
+		h2: func(ctx context.Context)(io.Closer,IpConn,*http.Response,error){
+			deadline, ok := ctx.Deadline()
+			if !ok || time.Until(deadline) < 500*time.Millisecond { t.Error("H2 did not receive its own budget") }
+			c:= &nfLifeConn{done:make(chan struct{}),fail:make(chan struct{})}
+			return closerFunc(c.Close),c,&http.Response{StatusCode:200},nil
+		},
+	}
+	closer,conn,_,err:=a.connect(t.Context())
+	if err!=nil{t.Fatal(err)}
+	_ = closer.Close(); _ = conn.Close()
+	if !a.preferH2 { t.Fatal("H2 not selected") }
+}

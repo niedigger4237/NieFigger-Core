@@ -81,7 +81,7 @@ func NewTunnel(ctx context.Context, logger logger.ContextLogger, options TunnelO
 				logger.InfoContext(ctx, "MASQUE ", transport, " CONNECT status=", rsp.StatusCode)
 			}
 			if err != nil {
-				logger.DebugContext(ctx, "MASQUE ", transport, " setup failed after ", time.Since(start).Round(time.Millisecond))
+				logger.DebugContext(ctx, "MASQUE ", transport, " setup failed after ", time.Since(start).Round(time.Millisecond), ": ", err)
 			} else {
 				logger.InfoContext(ctx, "MASQUE ", transport, " setup completed after ", time.Since(start).Round(time.Millisecond))
 			}
@@ -99,6 +99,7 @@ func NewTunnel(ctx context.Context, logger logger.ContextLogger, options TunnelO
 			h3: t.connect,
 			h2: dial(options.HTTP2Fallback, true),
 			timeout: t.handshakeTimeout(),
+			h3Timeout: autoH3Timeout(options.HandshakeTimeout),
 			logger: logger,
 		}
 		t.connect = auto.connect
