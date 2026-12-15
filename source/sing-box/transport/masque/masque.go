@@ -107,7 +107,7 @@ func connectTunnel(ctx context.Context, dialer N.Dialer, tlsConfig aTLS.Config, 
 	if exchange.diagnostic != nil {
 		quicConfig, trace = withH3SetupTrace(quicConfig)
 	}
-	udpConn, conn, err := dialQUICWithMode(ctx, dialer, tlsConfig, quicConfig, endpoint, congestionControl, true, udpReady)
+	udpConn, conn, err := dialQUICWithMode(ctx, dialer, tlsConfig, quicConfig, endpoint, congestionControl, true, trace, udpReady)
 	report := func(phase string) {
 		if trace != nil { exchange.diagnostic(trace.summary(phase, conn)) }
 	}
@@ -239,14 +239,14 @@ func connectTunnel(ctx context.Context, dialer N.Dialer, tlsConfig aTLS.Config, 
 }
 
 func dialQUIC(ctx context.Context, dialer N.Dialer, tlsConfig aTLS.Config, quicConfig *quic.Config, endpoint net.Addr, congestionControl func(conn *quic.Conn) congestion.CongestionControl, udpReady ...func(net.Addr)) (net.PacketConn, *quic.Conn, error) {
-	return dialQUICWithMode(ctx, dialer, tlsConfig, quicConfig, endpoint, congestionControl, false, udpReady...)
+	return dialQUICWithMode(ctx, dialer, tlsConfig, quicConfig, endpoint, congestionControl, false, nil, udpReady...)
 }
 
 // CONNECT-IP uses the LX single-use QUIC entry point and library-selected
 // source CID. L4 retains the previous transport with its explicit 20-byte CID.
 // Disable session resumption on the CONNECT-IP path: a fresh authenticated
 // handshake is required, and the client must not send 0-RTT requests.
-func dialQUICWithMode(ctx context.Context, dialer N.Dialer, tlsConfig aTLS.Config, quicConfig *quic.Config, endpoint net.Addr, congestionControl func(conn *quic.Conn) congestion.CongestionControl, connectIP bool, udpReady ...func(net.Addr)) (net.PacketConn, *quic.Conn, error) {
+func dialQUICWithMode(ctx context.Context, dialer N.Dialer, tlsConfig aTLS.Config, quicConfig *quic.Config, endpoint net.Addr, congestionControl func(conn *quic.Conn) congestion.CongestionControl, connectIP bool, trace *h3SetupTrace, udpReady ...func(net.Addr)) (net.PacketConn, *quic.Conn, error) {
 	quicEndpoint, ok := endpoint.(*net.UDPAddr)
 	if !ok || quicEndpoint == nil {
 		return nil, nil, errors.New("missing HTTP/3 UDP endpoint")
@@ -265,7 +265,8 @@ func dialQUICWithMode(ctx context.Context, dialer N.Dialer, tlsConfig aTLS.Confi
 	for _, observe := range udpReady {
 		if observe != nil { observe(rawConn.LocalAddr()) }
 	}
-	udpConn := bufio.NewUnbindPacketConn(rawConn)
+	var udpConn net.PacketConn = bufio.NewUnbindPacketConn(rawConn)
+	if connectIP && trace != nil { udpConn = trace.observeUDP(udpConn) }
 	tlsConfig = tlsConfig.Clone()
 	tlsConfig.SetNextProtos([]string{http3.NextProtoH3})
 	var conn *quic.Conn

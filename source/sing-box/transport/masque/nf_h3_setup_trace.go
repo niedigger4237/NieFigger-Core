@@ -24,6 +24,15 @@ type h3SetupTrace struct {
 	peerUniFirstStream int64
 	peerUniSeen bool
 	rtt time.Duration
+	udpObserved bool
+	udpSent, udpReceived, udpSendErrors, udpReadErrors uint64
+	udpSentBytes, udpReceivedBytes uint64
+	rx1RTT, tx1RTT, rxACK1RTT, handshakeDone uint64
+	settingsStreamID int64
+	settingsStreamKnown bool
+	settingsPackets [32]qlog.PacketNumber
+	settingsPacketCount int
+	settingsPacketAcked bool
 }
 
 func withH3SetupTrace(cfg *quic.Config) (*quic.Config, *h3SetupTrace) {
@@ -53,20 +62,60 @@ func (r *h3SetupRecorder) RecordEvent(ev qlogwriter.Event) {
 	case qlog.PacketSent:
 		t.sent++
 		t.streamFrames(e.Frames, true)
+		if e.Header.PacketType == qlog.PacketType1RTT {
+			t.tx1RTT++
+			t.noteSettingsPacket(e)
+		}
 	case qlog.PacketReceived:
 		t.received++
 		t.streamFrames(e.Frames, false)
+		if e.Header.PacketType == qlog.PacketType1RTT {
+			t.rx1RTT++
+			t.notePeerACK(e.Frames)
+		}
 	case qlog.PacketLost:
 		t.lost++
 	case qlog.MetricsUpdated:
 		if e.SmoothedRTT > 0 { t.rtt = e.SmoothedRTT }
 	case h3qlog.FrameCreated:
 		switch e.Frame.Frame.(type) {
-		case h3qlog.SettingsFrame, *h3qlog.SettingsFrame: t.settingsCreated++
+		case h3qlog.SettingsFrame, *h3qlog.SettingsFrame:
+			t.settingsCreated++
+			t.settingsStreamID = int64(e.StreamID)
+			t.settingsStreamKnown = true
 		}
 	case h3qlog.FrameParsed:
 		switch e.Frame.Frame.(type) {
 		case h3qlog.SettingsFrame, *h3qlog.SettingsFrame: t.settingsParsed++
+		}
+	}
+}
+
+// Match only application packet-number space. An ACK for a packet containing
+// a SETTINGS-stream fragment is evidence of receipt of that packet, not proof
+// that the peer parsed the complete SETTINGS frame.
+func (t *h3SetupTrace) noteSettingsPacket(e qlog.PacketSent) {
+	if !t.settingsStreamKnown || t.settingsPacketCount == len(t.settingsPackets) { return }
+	for _, frame := range e.Frames {
+		f, ok := frame.Frame.(*qlog.StreamFrame)
+		if !ok || f == nil || int64(f.StreamID)!=t.settingsStreamID || f.Length<=0 { continue }
+		t.settingsPackets[t.settingsPacketCount] = e.Header.PacketNumber
+		t.settingsPacketCount++
+		return
+	}
+}
+
+func (t *h3SetupTrace) notePeerACK(frames []qlog.Frame) {
+	for _, frame := range frames {
+		switch f := frame.Frame.(type) {
+		case *qlog.AckFrame:
+			if f == nil || len(f.AckRanges)==0 { continue }
+			t.rxACK1RTT++
+			for i:=0;i<t.settingsPacketCount;i++ {
+				if f.AcksPacket(t.settingsPackets[i]) { t.settingsPacketAcked = true }
+			}
+		case *qlog.HandshakeDoneFrame:
+			t.handshakeDone++
 		}
 	}
 }
@@ -101,6 +150,6 @@ func (t *h3SetupTrace) summary(phase string, conn *quic.Conn) string {
 	}
 	first := int64(-1)
 	if t.peerUniSeen { first = t.peerUniFirstStream }
-	return fmt.Sprintf("phase=%s source=%s sent=%d received=%d lost=%d srtt=%s settings_created=%d settings_parsed=%d client_uni_frames=%d client_uni_bytes=%d peer_uni_frames=%d peer_uni_bytes=%d peer_uni_first_id=%d",
-		phase,source,sent,received,lost,rtt.Round(time.Millisecond),t.settingsCreated,t.settingsParsed,t.clientUniFrames,t.clientUniBytes,t.peerUniFrames,t.peerUniBytes,first)
+	return fmt.Sprintf("phase=%s source=%s sent=%d received=%d lost=%d srtt=%s settings_created=%d settings_parsed=%d client_uni_frames=%d client_uni_bytes=%d peer_uni_frames=%d peer_uni_bytes=%d peer_uni_first_id=%d udp_observed=%t udp_tx=%d udp_rx=%d udp_tx_bytes=%d udp_rx_bytes=%d udp_tx_errors=%d udp_rx_errors=%d tx_1rtt=%d rx_1rtt=%d rx_ack_1rtt=%d handshake_done=%d settings_packets_tracked=%d settings_packet_acked=%t",
+		phase,source,sent,received,lost,rtt.Round(time.Millisecond),t.settingsCreated,t.settingsParsed,t.clientUniFrames,t.clientUniBytes,t.peerUniFrames,t.peerUniBytes,first,t.udpObserved,t.udpSent,t.udpReceived,t.udpSentBytes,t.udpReceivedBytes,t.udpSendErrors,t.udpReadErrors,t.tx1RTT,t.rx1RTT,t.rxACK1RTT,t.handshakeDone,t.settingsPacketCount,t.settingsPacketAcked)
 }
