@@ -23,6 +23,7 @@ type NFWindowsDNSUnderlay struct {
 	Gateway     netip.Addr
 	Prefixes    []netip.Prefix
 	DNSServers  []netip.Addr
+	AuxiliaryRoutes []string // canonical admitted local auxiliary routes
 }
 
 var ErrNFWindowsDNSUnderlayUnknown = errors.New("Windows DNS underlay unavailable")
@@ -260,13 +261,19 @@ func NFReadWindowsDNSUnderlay(owned []string) (ipv4, ipv6 *NFWindowsDNSUnderlay,
 	if len(owned) != 0 {
 		return nil, nil, fmt.Errorf("%w: owned route identity not yet supported", ErrNFWindowsDNSUnderlayUnknown)
 	}
+	var auxiliary []string
 	for _, check := range []struct {
 		family winipcfg.AddressFamily
 		path *NFWindowsDNSUnderlay
 	}{{windows.AF_INET, ipv4}, {windows.AF_INET6, ipv6}} {
-		if err := nfWindowsDNSCheckRoutePolicy(check.family, check.path); err != nil {
+		if err := nfWindowsDNSCheckRoutePolicy(check.family, check.path, adapters, uint32(value), &auxiliary); err != nil {
 			return nil, nil, err
 		}
+	}
+	slices.Sort(auxiliary)
+	auxiliary = slices.Compact(auxiliary)
+	for _, path := range []*NFWindowsDNSUnderlay{ipv4, ipv6} {
+		if path != nil { path.AuxiliaryRoutes = auxiliary }
 	}
 	return ipv4, ipv6, nil
 }

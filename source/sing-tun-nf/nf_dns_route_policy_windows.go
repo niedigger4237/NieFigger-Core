@@ -72,10 +72,109 @@ func nfWindowsDNSAdmitPolicyRoute(row nfWindowsDNSPolicyRoute, path *NFWindowsDN
 	return false
 }
 
+// An auxiliary adapter is admitted only for Windows-generated on-link
+// private IPv4 subnet, its own host address and directed broadcast.
+// No general RFC1918 exemption: compare an actual unicast assignment.
+func nfWindowsDNSAuxiliaryRoute(row nfWindowsDNSPolicyRoute, assigned []netip.Prefix, localProtocol bool, hasGateway, hasDNS bool) bool {
+	if !localProtocol || hasGateway || hasDNS || row.index == 0 || row.luid == 0 ||
+		!row.prefix.IsValid() || !row.prefix.Addr().Is4() ||
+		row.prefix != row.prefix.Masked() || row.nextHop != netip.IPv4Unspecified() {
+		return false
+	}
+	for _, address := range assigned {
+		if !address.IsValid() || !address.Addr().Is4() || !address.Addr().IsPrivate() ||
+			address.Bits() < 8 || address.Bits() > 30 {
+			continue
+		}
+		subnet := address.Masked()
+		contained := false
+		for _, private := range []netip.Prefix{
+			netip.MustParsePrefix("10.0.0.0/8"),
+			netip.MustParsePrefix("172.16.0.0/12"),
+			netip.MustParsePrefix("192.168.0.0/16"),
+		} {
+			if subnet.Bits() >= private.Bits() && private.Contains(subnet.Addr()) {
+				contained = true
+				break
+			}
+		}
+		if !contained {
+			continue
+		}
+		network := subnet.Addr().As4()
+		mask := uint32(0xffffffff) >> uint(subnet.Bits())
+		broadcast := netip.AddrFrom4([4]byte{
+			network[0] | byte(mask>>24), network[1] | byte(mask>>16),
+			network[2] | byte(mask>>8), network[3] | byte(mask),
+		})
+		if address.Addr() == subnet.Addr() || address.Addr() == broadcast {
+			continue
+		}
+		if row.prefix == subnet || row.prefix == netip.PrefixFrom(address.Addr(), 32) ||
+			row.prefix == netip.PrefixFrom(broadcast, 32) {
+			return true
+		}
+	}
+	return false
+}
+
+// Native metadata must independently corroborate the auxiliary route.
+// Do not trust adapter names, private destinations alone, or a route
+// claimed to be local without a matching address on the same adapter.
+func nfWindowsDNSReadAuxiliaryRoute(row nfWindowsDNSPolicyRoute, protocol winipcfg.RouteProtocol, origin winipcfg.RouteOrigin,
+	ifrow *winipcfg.MibIfRow2, adapters []*winipcfg.IPAdapterAddresses, compartment uint32) (string, bool) {
+	if ifrow == nil || ifrow.Type != winipcfg.IfTypeEthernetCSMACD ||
+		ifrow.InterfaceAndOperStatusFlags&winipcfg.IAOSFHardwareInterface != 0 ||
+		ifrow.InterfaceGUID == (windows.GUID{}) ||
+		uint64(ifrow.InterfaceLUID) != row.luid || ifrow.InterfaceIndex != row.index ||
+		protocol != winipcfg.RouteProtocolLocal || origin != winipcfg.RouteOriginManual ||
+		!row.prefix.Addr().Is4() {
+		return "", false
+	}
+	var adapter *winipcfg.IPAdapterAddresses
+	for _, a := range adapters {
+		if uint64(a.LUID) == row.luid {
+			if adapter != nil { return "", false }
+			adapter = a
+		}
+	}
+	if adapter == nil || adapter.IfIndex != row.index || adapter.CompartmentID != compartment ||
+		adapter.OperStatus != winipcfg.IfOperStatusUp || adapter.IfType != ifrow.Type ||
+		adapter.NetworkGUID != ifrow.NetworkGUID || adapter.FirstGatewayAddress != nil {
+		return "", false
+	}
+	// Ignore only legacy IPv6 DNS placeholders. Any real DNS service
+	// on the auxiliary adapter is a separate, not-yet-admitted policy.
+	for d := adapter.FirstDNSServerAddress; d != nil; d = d.Next {
+		ip, ok := nfWindowsDNSAddressForAdapter(d.Address, adapter.IPv6IfIndex)
+		if !ok || !netip.MustParsePrefix("fec0::/10").Contains(ip) {
+			return "", false
+		}
+	}
+	var assigned []netip.Prefix
+	for u := adapter.FirstUnicastAddress; u != nil; u = u.Next {
+		if u.DadState != windows.IpDadStatePreferred && u.DadState != windows.IpDadStateDeprecated {
+			continue
+		}
+		ip, ok := nfWindowsDNSAddressForAdapter(u.Address, adapter.IPv6IfIndex)
+		if !ok { return "", false }
+		if !ip.Is4() { continue }
+		p := netip.PrefixFrom(ip, int(u.OnLinkPrefixLength))
+		if !p.IsValid() { return "", false }
+		assigned = append(assigned, p)
+	}
+	if !nfWindowsDNSAuxiliaryRoute(row, assigned, true, false, false) {
+		return "", false
+	}
+	// Only stable GUIDs and canonical destinations enter the scope;
+	// interface indices and LUID are transient cross-checks.
+	return fmt.Sprintf("%s|%s|%s", ifrow.InterfaceGUID.String(), adapter.NetworkGUID.String(), row.prefix), true
+}
+
 // Read-only conservative admission for the current single-underlay
 // experimental mode. Do not use the default-route disable flag to ignore
 // more-specific routes. No route or interface is changed by this check.
-func nfWindowsDNSCheckRoutePolicy(family winipcfg.AddressFamily, path *NFWindowsDNSUnderlay) error {
+func nfWindowsDNSCheckRoutePolicy(family winipcfg.AddressFamily, path *NFWindowsDNSUnderlay, adapters []*winipcfg.IPAdapterAddresses, compartment uint32, auxiliary *[]string) error {
 	rows, err := winipcfg.GetIPForwardTable2(family)
 	if err != nil {
 		return err
@@ -112,9 +211,14 @@ func nfWindowsDNSCheckRoutePolicy(family winipcfg.AddressFamily, path *NFWindows
 				ErrNFWindowsDNSUnderlayUnknown, family, prefix, row.InterfaceIndex, row.InterfaceLUID, ifrow.InterfaceIndex, ifrow.InterfaceLUID, iprow.InterfaceIndex, iprow.InterfaceLUID)
 		}
 		hop := row.NextHop.Addr()
-		if !nfWindowsDNSAdmitPolicyRoute(nfWindowsDNSPolicyRoute{
+		candidate := nfWindowsDNSPolicyRoute{
 			prefix:prefix,nextHop:hop,index:row.InterfaceIndex,luid:uint64(row.InterfaceLUID),
-		},path) {
+		}
+		if !nfWindowsDNSAdmitPolicyRoute(candidate,path) {
+			if identity, ok := nfWindowsDNSReadAuxiliaryRoute(candidate, row.Protocol, row.Origin, ifrow, adapters, compartment); ok {
+				*auxiliary = append(*auxiliary, identity)
+				continue
+			}
 			// Preserve the actual rejected row and selected path for native
 			// diagnostics. Never relax the admission predicate on failure.
 			selected := "none"

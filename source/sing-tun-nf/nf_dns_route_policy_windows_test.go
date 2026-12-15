@@ -46,3 +46,41 @@ func TestNFWindowsDNSRoutePolicy(t *testing.T) {
 		})
 	}
 }
+
+
+func TestNFWindowsDNSRoutePolicyAuxiliarySubnet(t *testing.T) {
+	assigned := []netip.Prefix{netip.MustParsePrefix("192.168.81.7/20")}
+	for _, tc := range []struct {
+		name, prefix, hop string
+		local, gateway, dns bool
+		want bool
+	}{
+		{"runner-local-subnet", "192.168.80.0/20", "0.0.0.0", true, false, false, true},
+		{"own-host", "192.168.81.7/32", "0.0.0.0", true, false, false, true},
+		{"directed-broadcast", "192.168.95.255/32", "0.0.0.0", true, false, false, true},
+		{"foreign-host", "192.168.81.8/32", "0.0.0.0", true, false, false, false},
+		{"subset", "192.168.81.0/24", "0.0.0.0", true, false, false, false},
+		{"different-private", "192.168.64.0/20", "0.0.0.0", true, false, false, false},
+		{"split-default", "0.0.0.0/1", "0.0.0.0", true, false, false, false},
+		{"default", "0.0.0.0/0", "0.0.0.0", true, false, false, false},
+		{"alternative-hop", "192.168.80.0/20", "192.168.81.1", true, false, false, false},
+		{"static-route", "192.168.80.0/20", "0.0.0.0", false, false, false, false},
+		{"adapter-gateway", "192.168.80.0/20", "0.0.0.0", true, true, false, false},
+		{"adapter-dns", "192.168.80.0/20", "0.0.0.0", true, false, true, false},
+	}{
+		t.Run(tc.name,func(t *testing.T){
+			row := nfWindowsDNSPolicyRoute{prefix:netip.MustParsePrefix(tc.prefix),nextHop:netip.MustParseAddr(tc.hop),index:11,luid:42}
+			if got:=nfWindowsDNSAuxiliaryRoute(row,assigned,tc.local,tc.gateway,tc.dns);got!=tc.want{
+				t.Fatalf("admission=%v want %v",got,tc.want)
+			}
+		})
+	}
+	for _, prefix := range []string{"0.0.0.0/1","10.1.2.3/1","198.51.100.3/24","192.168.81.7/32","192.168.81.7/15"} {
+		address:=netip.MustParsePrefix(prefix)
+		row:=nfWindowsDNSPolicyRoute{prefix:address.Masked(),nextHop:netip.IPv4Unspecified(),index:11,luid:42}
+		if nfWindowsDNSAuxiliaryRoute(row,[]netip.Prefix{address},true,false,false){
+			t.Fatalf("unsafe assigned range accepted: %s",prefix)
+		}
+	}
+	t.Log("PASS narrow native local auxiliary subnet, own host and directed broadcast admission")
+}

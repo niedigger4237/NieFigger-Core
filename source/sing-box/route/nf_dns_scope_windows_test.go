@@ -101,3 +101,16 @@ func TestNFWindowsDNSPhysicalFingerprintUnknown(t *testing.T) {
 		})
 	}
 }
+
+
+func TestNFWindowsDNSAuxiliaryRouteFingerprint(t *testing.T) {
+	a:=nfWindowsDNSFixture()
+	base:=nfWindowsDNSPhysicalFingerprint(a)
+	a.IPv4[0].AuxiliaryRoutes=[]string{"adapter-a|network-a|192.168.80.0/20","adapter-a|network-a|192.168.81.7/32"}
+	first:=nfWindowsDNSPhysicalFingerprint(a)
+	if first==base||len(first)!=64{t.Fatal("auxiliary route not bound to fingerprint")}
+	a.IPv4[0].AuxiliaryRoutes=[]string{"adapter-a|network-a|192.168.81.7/32","adapter-a|network-a|192.168.80.0/20","adapter-a|network-a|192.168.80.0/20"}
+	if nfWindowsDNSPhysicalFingerprint(a)!=first{t.Fatal("route ordering changed fingerprint")}
+	a.IPv4[0].AuxiliaryRoutes[0]="adapter-b|network-a|192.168.81.7/32"
+	if nfWindowsDNSPhysicalFingerprint(a)==first{t.Fatal("changed auxiliary adapter shared scope")}
+}

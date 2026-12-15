@@ -21,6 +21,7 @@ type nfWindowsDNSPath struct {
 	GatewayMAC  net.HardwareAddr
 	Prefixes    []netip.Prefix
 	DNSServers  []netip.Addr // resolver order is significant
+	AuxiliaryRoutes []string
 }
 
 type nfWindowsDNSSnapshot struct {
@@ -36,6 +37,7 @@ type nfWindowsCanonicalDNSPath struct {
 	GatewayMAC  string
 	Prefixes    []string
 	DNSServers  []string
+	AuxiliaryRoutes []string
 }
 
 func nfWindowsDNSAddress(addr netip.Addr) netip.Addr {
@@ -79,6 +81,9 @@ func nfWindowsCanonicalPath(p nfWindowsDNSPath, ipv4 bool) (*nfWindowsCanonicalD
 		}
 		result.Prefixes = append(result.Prefixes, prefix.Masked().String())
 	}
+	result.AuxiliaryRoutes = slices.Clone(p.AuxiliaryRoutes)
+	slices.Sort(result.AuxiliaryRoutes)
+	result.AuxiliaryRoutes = slices.Compact(result.AuxiliaryRoutes)
 	slices.Sort(result.Prefixes)
 	result.Prefixes = slices.Compact(result.Prefixes)
 	for _, addr := range p.DNSServers {
@@ -127,7 +132,7 @@ func nfWindowsDNSPhysicalFingerprint(s nfWindowsDNSSnapshot) string {
 		return ""
 	}
 	hash := sha256.New()
-	hash.Write([]byte("nf-windows-dns-physical-v3\x00"))
+	hash.Write([]byte("nf-windows-dns-physical-v4\x00"))
 	hash.Write(raw)
 	return hex.EncodeToString(hash.Sum(nil))
 }

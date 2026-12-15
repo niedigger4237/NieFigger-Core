@@ -29,7 +29,7 @@ func nfSampleWindowsDNSFingerprint(owned []string) (string, error) {
 		path := nfWindowsDNSPath{
 			AdapterGUID: p.AdapterGUID, NetworkGUID: p.NetworkGUID,
 			Gateway: p.Gateway, GatewayMAC: mac,
-			Prefixes: p.Prefixes, DNSServers: p.DNSServers,
+			Prefixes: p.Prefixes, DNSServers: p.DNSServers, AuxiliaryRoutes: p.AuxiliaryRoutes,
 		}
 		if p.Gateway.Is4() {
 			s.IPv4 = append(s.IPv4, path)
