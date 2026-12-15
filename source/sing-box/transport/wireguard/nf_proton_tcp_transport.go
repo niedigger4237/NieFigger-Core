@@ -19,7 +19,7 @@ func isProtonStreamTransport(transport string) bool {
 }
 
 func validateWireGuardTransport(options EndpointOptions) error {
- if options.Transport != TransportProtonStealth && options.ProtonStealthServerName != "" { return errors.New("proton_stealth_server_name requires proton_stealth transport") }
+ if options.Transport != TransportProtonStealth && (options.ProtonStealthServerName != "" || options.ProtonStealthRecordFragment) { return errors.New("proton stealth TLS settings require proton_stealth transport") }
 	switch options.Transport {
 	case "", TransportUDP:
 		return nil

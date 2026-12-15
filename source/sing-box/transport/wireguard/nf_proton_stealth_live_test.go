@@ -16,7 +16,16 @@ func TestNFProtonTCPStealthEncryptedTunnel(t *testing.T) {
  fixture:=httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter,*http.Request){}))
  cert:=fixture.TLS.Certificates[0]
  fixture.Close()
- protonTestEncryptedTunnel(t,TransportProtonStealth,"cover.example",func(listener net.Listener) net.Listener {
+ protonTestEncryptedTunnel(t,TransportProtonStealth,"cover.example",false,func(listener net.Listener) net.Listener {
+  return tls.NewListener(listener,&tls.Config{Certificates:[]tls.Certificate{cert},MinVersion:tls.VersionTLS12})
+ })
+}
+
+func TestNFProtonTCPStealthFragmentedEncryptedTunnel(t *testing.T) {
+ fixture:=httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter,*http.Request){}))
+ cert:=fixture.TLS.Certificates[0]
+ fixture.Close()
+ protonTestEncryptedTunnel(t,TransportProtonStealth,"cover.example",true,func(listener net.Listener) net.Listener {
   return tls.NewListener(listener,&tls.Config{Certificates:[]tls.Certificate{cert},MinVersion:tls.VersionTLS12})
  })
 }

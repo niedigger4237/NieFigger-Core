@@ -5,6 +5,7 @@ package wireguard
 import (
  "context"
  "crypto/tls"
+ "encoding/binary"
  "fmt"
  "io"
  "strings"
@@ -46,7 +47,7 @@ func TestNFProtonTCPStealthTLSUpgrade(t *testing.T) {
  raw, err := (&net.Dialer{}).DialContext(ctx, "tcp", s.Listener.Addr().String())
  if err != nil { t.Fatal(err) }
  defer raw.Close()
- upgraded, err := newProtonStealthUpgrade("cover.example")(ctx, raw)
+ upgraded, err := newProtonStealthUpgrade("cover.example", false)(ctx, raw)
  if err != nil { t.Fatal(err) }
  defer upgraded.Close()
  select {
@@ -77,13 +78,13 @@ func TestNFProtonTCPStealthCancelHandshake(t *testing.T) {
  defer server.Close()
  ctx,cancel:=context.WithTimeout(t.Context(),100*time.Millisecond)
  defer cancel()
- if _,err:=newProtonStealthUpgrade("cover.example")(ctx,client);err==nil { t.Fatal("handshake with silent peer succeeded") }
+ if _,err:=newProtonStealthUpgrade("cover.example", false)(ctx,client);err==nil { t.Fatal("handshake with silent peer succeeded") }
  if ctx.Err()==nil { t.Fatal("expected deadline") }
 }
 
 func TestNFProtonTCPStealthTimeoutRotatesAndCancellationRetains(t *testing.T) {
  var logs []string
- upgrade := newProtonStealthUpgrade("cover.example", func(args ...any) { logs = append(logs, fmt.Sprint(args...)) })
+ upgrade := newProtonStealthUpgrade("cover.example", false, func(args ...any) { logs = append(logs, fmt.Sprint(args...)) })
  run := func(cancelImmediately bool) {
   t.Helper()
   a,b := net.Pipe()
@@ -113,4 +114,53 @@ func TestNFProtonTCPStealthTimeoutRotatesAndCancellationRetains(t *testing.T) {
  }
  if !strings.Contains(failures[0],"reason=timeout") || !strings.Contains(failures[0],"rotate=true") || !strings.Contains(failures[0],"tls_rx_bytes=0") { t.Fatal(failures) }
  if !strings.Contains(failures[1],"reason=canceled") || !strings.Contains(failures[1],"rotate=false") { t.Fatal(failures) }
+}
+
+type protonStealthFirstWrite struct {
+ net.Conn
+ first []byte
+}
+
+func (c *protonStealthFirstWrite) Write(p []byte) (int, error) {
+ if c.first == nil { c.first = append([]byte(nil), p...) }
+ return c.Conn.Write(p)
+}
+
+// Check actual TLS record boundaries on a local connection, not only the
+// configured flag. A standard TLS peer must accept the same ClientHello.
+func TestNFProtonTCPStealthRecordFragment(t *testing.T) {
+ s:=httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){}))
+ defer s.Close()
+ for _,enabled:=range []bool{false,true} {
+  ctx,cancel:=context.WithTimeout(t.Context(),3*time.Second)
+  raw,err:=(&net.Dialer{}).DialContext(ctx,"tcp",s.Listener.Addr().String())
+  if err!=nil { cancel(); t.Fatal(err) }
+  capture:=&protonStealthFirstWrite{Conn:raw}
+  upgraded,err:=newProtonStealthUpgrade("cover.example",enabled)(ctx,capture)
+  if err!=nil { raw.Close(); cancel(); t.Fatal(err) }
+  upgraded.Close()
+  cancel()
+  count:=0
+  var payload []byte
+  for p:=capture.first;len(p)>0; {
+   if len(p)<5 || p[0]!=22 { t.Fatal("unexpected initial TLS record") }
+   size:=int(binary.BigEndian.Uint16(p[3:5]))
+   if size==0 || len(p)<5+size { t.Fatal("invalid TLS record length") }
+   payload=append(payload,p[5:5+size]...)
+   p=p[5+size:]
+   count++
+  }
+  if len(payload)<4 || payload[0]!=1 || int(payload[1])<<16|int(payload[2])<<8|int(payload[3])!=len(payload)-4 { t.Fatal("invalid ClientHello") }
+  if (!enabled && count!=1) || (enabled && count<2) { t.Fatalf("record_fragment=%v records=%d",enabled,count) }
+ }
+}
+
+func TestNFProtonTCPStealthRecordFragmentValidation(t *testing.T) {
+ o:=EndpointOptions{Transport:TransportProtonStealth,ProtonStealthServerName:"cover.example",ProtonStealthRecordFragment:true,Peers:[]PeerOptions{{Endpoint:M.ParseSocksaddr("192.0.2.1:443")}}}
+ if err:=validateWireGuardTransport(o);err!=nil { t.Fatal(err) }
+ for _,mode:=range []string{"",TransportUDP,TransportProtonTCP} {
+  o.Transport=mode
+  o.ProtonStealthServerName=""
+  if err:=validateWireGuardTransport(o);err==nil { t.Fatal("non-Stealth record fragmentation accepted") }
+ }
 }

@@ -17,6 +17,7 @@ import (
 type EndpointOptions struct {
 	Transport string
 	ProtonStealthServerName string
+	ProtonStealthRecordFragment bool
 	NFChainPeerCounter string
 	Context      context.Context
 	Logger       logger.ContextLogger

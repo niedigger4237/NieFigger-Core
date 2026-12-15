@@ -9,6 +9,7 @@ import (
 type WireGuardEndpointOptions struct {
 	Transport string `json:"transport,omitempty"`
 	ProtonStealthServerName string `json:"proton_stealth_server_name,omitempty"`
+	ProtonStealthRecordFragment bool `json:"proton_stealth_record_fragment,omitempty"`
 	NFChainPeerCounter string `json:"nf_chain_peer_counter,omitempty"`
 	System                     bool                             `json:"system,omitempty"`
 	Name                       string                           `json:"name,omitempty"`

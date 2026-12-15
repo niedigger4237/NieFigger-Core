@@ -6,11 +6,13 @@ import (
  "context"
  "crypto/rand"
  "errors"
+ "io"
  "math/big"
  "sync/atomic"
  "net"
  "time"
 
+ tf "github.com/sagernet/sing-box/common/tlsfragment"
  utls "github.com/metacubex/utls"
 )
 
@@ -23,7 +25,7 @@ const protonStealthAvailable = true
 // Do not reuse this policy for generic TLS outbounds.
 // Reference: ProtonVPN/wireguard-go@8338bafb983efb9c2541eb5b68537fccdb204654,
 // conn/bind_std_tcp.go, upgradeToTls.
-func newProtonStealthUpgrade(serverName string, diagnostics ...func(...any)) func(context.Context, net.Conn) (net.Conn, error) {
+func newProtonStealthUpgrade(serverName string, recordFragment bool, diagnostics ...func(...any)) func(context.Context, net.Conn) (net.Conn, error) {
  // Keep retry state local to this bind, never global across profiles.
  var next atomic.Uint32
  var attempts atomic.Uint64
@@ -44,10 +46,16 @@ func newProtonStealthUpgrade(serverName string, diagnostics ...func(...any)) fun
     diagnostics[0](append([]any{"stealth handshake attempt=", attempt, " fingerprint=", hellos[index].Str(), " fingerprint_slot=", index, " sni=", name, " "}, args...)...)
    }
   }
-  report("phase=start")
+  report("phase=start record_fragment=", recordFragment)
   observed := &protonStealthHandshakeConn{Conn: raw}
   observed.enabled.Store(true)
-  c := utls.UClient(observed, &utls.Config{ServerName: name, InsecureSkipVerify: true}, hellos[index])
+  var outer net.Conn = observed
+  if recordFragment {
+   // Reuse the existing TLS record-only adapter. Keep the observer below
+   // it so diagnostics count actual wire bytes including record headers.
+   outer = tf.NewConn(observed, ctx, false, true, 0)
+  }
+  c := utls.UClient(outer, &utls.Config{ServerName: name, InsecureSkipVerify: true}, hellos[index])
   err := c.HandshakeContext(ctx)
   observed.enabled.Store(false)
   if err != nil {
@@ -98,6 +106,7 @@ type protonStealthHandshakeConn struct {
 
 func (c *protonStealthHandshakeConn) Write(p []byte) (int, error) {
  n, err := c.Conn.Write(p)
+ if err == nil && n != len(p) { err = io.ErrShortWrite }
  if n > 0 && c.enabled.Load() { c.tx.Add(uint64(n)) }
  return n, err
 }

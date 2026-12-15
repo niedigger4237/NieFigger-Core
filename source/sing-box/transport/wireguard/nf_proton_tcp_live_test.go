@@ -149,10 +149,10 @@ func protonTestBridge(t *testing.T, listener net.Listener, udp *net.UDPConn, ser
 }
 
 func TestNFProtonTCPEncryptedTunnel(t *testing.T) {
- protonTestEncryptedTunnel(t, TransportProtonTCP, "", nil)
+ protonTestEncryptedTunnel(t, TransportProtonTCP, "", false, nil)
 }
 
-func protonTestEncryptedTunnel(t *testing.T, transport, serverName string, wrap func(net.Listener) net.Listener) {
+func protonTestEncryptedTunnel(t *testing.T, transport, serverName string, recordFragment bool, wrap func(net.Listener) net.Listener) {
 	ctx, cancel := context.WithTimeout(t.Context(), 25*time.Second)
 	defer cancel()
 	aKey, err := ecdh.X25519().GenerateKey(rand.Reader)
@@ -194,7 +194,7 @@ func protonTestEncryptedTunnel(t *testing.T, transport, serverName string, wrap 
 		return (&net.Dialer{}).DialContext(ctx, network, dest.String())
 	}}
 	client, err := NewEndpoint(EndpointOptions{
-		Context: ctx, Logger: logger, Transport: transport, ProtonStealthServerName: serverName, Dialer: d,
+		Context: ctx, Logger: logger, Transport: transport, ProtonStealthServerName: serverName, ProtonStealthRecordFragment: recordFragment, Dialer: d,
 		Address: aAddresses, MTU: 1420, Workers: 2, DisablePauses: true,
 		PrivateKey: base64.StdEncoding.EncodeToString(aKey.Bytes()),
 		Peers: []PeerOptions{{Endpoint: M.ParseSocksaddr(outerTCP.Addr().String()),

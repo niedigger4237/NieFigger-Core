@@ -140,6 +140,7 @@ func NewEndpoint(ctx context.Context, router adapter.Router, logger log.ContextL
 	wgEndpoint, err := wireguard.NewEndpoint(wireguard.EndpointOptions{
 		Transport: options.Transport,
 		ProtonStealthServerName: options.ProtonStealthServerName,
+		ProtonStealthRecordFragment: options.ProtonStealthRecordFragment,
 		NFChainPeerCounter: options.NFChainPeerCounter,
 		NFRootHandoverPending: ep.nfRootHandover.Load,
 		Context:         ctx,
