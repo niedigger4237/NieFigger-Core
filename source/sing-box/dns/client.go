@@ -79,6 +79,9 @@ type ClientOptions struct {
 }
 
 func NewClient(options ClientOptions) *Client {
+	if options.PersistentWindowsNamespace && options.PersistentNetworkContext == nil {
+		options.PersistentNetworkContext = func() (uint64, string) { return 0, "" }
+	}
 	cacheCapacity := max(options.CacheCapacity, 1024)
 	client := &Client{
 		ctx:               options.Context,

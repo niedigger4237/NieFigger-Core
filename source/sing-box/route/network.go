@@ -166,6 +166,7 @@ func (r *NetworkManager) Start(stage adapter.StartStage, scope *adapter.Scope) e
 			}
 			scope.Add(r.networkMonitor.Close)
 		}
+		r.nfStartWindowsDNSContext(scope)
 		if r.interfaceMonitor != nil {
 			monitor.Start("initialize interface monitor")
 			err := r.interfaceMonitor.Start()
@@ -593,6 +594,7 @@ func (r *NetworkManager) updateInterface(ctx context.Context, defaultInterface *
 }
 
 func (r *NetworkManager) notifyWindowsPowerEvent(event int) {
+	r.nfWindowsDNSPowerEvent(event)
 	switch event {
 	case winpowrprof.EVENT_SUSPEND:
 		r.pauseManager.DevicePause()

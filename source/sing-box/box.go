@@ -221,6 +221,12 @@ func New(options Options) (*Box, error) {
 	service.MustRegister[adapter.NetworkNamespaceManager](ctx, netnsManager)
 	internalServices = append(internalServices, netnsManager)
 	dnsOptions := common.PtrValueOrDefault(options.DNS)
+	if dnsOptions.NFWindowsPersistentDNS {
+		ctx, err = nfConfigureWindowsDNS(ctx, options.Options)
+		if err != nil {
+			return nil, err
+		}
+	}
 	endpointManager := endpoint.NewManager(endpointRegistry)
 	inboundManager := inbound.NewManager(inboundRegistry, endpointManager)
 	outboundManager := outbound.NewManager(outboundRegistry, endpointManager, routeOptions.Final)
@@ -445,7 +451,11 @@ func New(options Options) (*Box, error) {
 	}
 	if needCacheFile {
 		cacheFile := cachefile.New(ctx, logFactory.NewLogger("cache-file"), common.PtrValueOrDefault(experimentalOptions.CacheFile))
-		if dnsOptions.NFRootPersistentDNS {
+		if dnsOptions.NFWindowsPersistentDNS {
+			if err := cacheFile.EnableOptionalWindowsDNS(); err != nil {
+				return nil, E.Cause(err, "admit Windows persistent DNS storage")
+			}
+		} else if dnsOptions.NFRootPersistentDNS {
 			cacheFile.EnableOptionalRootDNS()
 		}
 		service.MustRegister[adapter.CacheFile](ctx, cacheFile)

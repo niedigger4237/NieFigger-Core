@@ -287,6 +287,18 @@ func nfOpenPreparedWindowsDNSFile(path string, _ int, _ os.FileMode) (*os.File, 
 	return nfWindowsDNSWalk(path, false)
 }
 
+// PrepareWindowsDNSStorage explicitly provisions a DNS-only file. The caller
+// must supply an existing app-controlled parent and run as the cache identity.
+func PrepareWindowsDNSStorage(path string) error {
+	return nfPrepareWindowsDNSStorage(path)
+}
+
+// nfWindowsDNSReservedPath prevents ordinary CacheFile from opening the
+// dedicated directory via case or lexical path variants.
+func nfWindowsDNSReservedPath(path string) bool {
+	return strings.EqualFold(filepath.Base(filepath.Dir(filepath.Clean(path))), nfWindowsDNSCacheDir)
+}
+
 // nfPrepareWindowsDNSStorage is an explicit first-use provisioning
 // operation, separate from bbolt's open callback. It only creates the
 // dedicated directory and its empty file, never missing ancestors, never

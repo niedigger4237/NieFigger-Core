@@ -217,6 +217,9 @@ func (c *CacheFile) start() error {
 		c.DB = db
 		return nil
 	}
+	if nfWindowsDNSReservedPath(c.path) {
+		return errors.New("reserved Windows DNS storage requires explicit scoped admission")
+	}
 	if c.optionalRootDNS {
 		return c.startOptionalRootDNS()
 	}
