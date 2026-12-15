@@ -1,0 +1,5 @@
+# M7A.6b — CONNECT-IP QUIC dial parity
+
+Compared LX d5b7200f0eb148c8f95fcbd407c0fdff77c36e98 protocol/masque/outbound.go and pinned quic-go mod.15 client.go/transport.go. LX uses quic.DialEarly over an unbound packet wrapper; the convenience API creates a single-use transport and permits a zero-length source CID. NF Core used a 20-byte source CID via its custom TLS wrapper and qtls.Dial.
+
+Use quic.DialEarly with the existing connected UDP socket and original cloned TLS config for CONNECT-IP only. Disable client TLS session resumption and wait for full handshake before HTTP/3; ALPN and existing peer-key validation are unchanged. This is not a 0-RTT CONNECT experiment. Keep L4 path, H2, size/PMTUD, timeouts and fallback policy unchanged. Add trace of selected dial path and test rejection of wrong peer before HTTP/3 request. Prior local H3 roundtrip, timeout and lifecycle tests remain. No dependency updates. Missing SETTINGS root cause remains unproven; URL Test startup race and stream wrapper audit remain open.

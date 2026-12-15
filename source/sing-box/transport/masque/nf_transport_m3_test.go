@@ -281,3 +281,30 @@ func TestNFMasqueTunnelQUICConfig(t *testing.T) {
 		t.Fatalf("legacy QUIC default changed: %+v", legacy)
 	}
 }
+
+func TestNFMasqueH3WrongPeerRejectedBeforeConnect(t *testing.T) {
+	conf, _ := nfTLS(t)
+	_, wrongCert := nfTLS(t)
+	udp, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127,0,0,1)})
+	if err != nil { t.Fatal(err) }
+	defer udp.Close()
+	requestSeen := make(chan struct{}, 1)
+	server := http3.Server{TLSConfig: &tls.Config{Certificates: []tls.Certificate{wrongCert}, ClientAuth: tls.RequireAnyClientCert}, EnableDatagrams: true,
+		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			select { case requestSeen <- struct{}{}: default: }
+			w.WriteHeader(http.StatusForbidden)
+		})}
+	defer server.Close()
+	go func(){ _ = server.Serve(udp) }()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	var stages []string
+	closer, ip, rsp, err := connectTunnel(ctx, nfConnectedUDPDialer{}, conf, tunnelQUICConfig(0,0), "https://localhost", udp.LocalAddr(), false, nil, nil,
+		h3ExchangeOptions{stage: func(s string){ stages=append(stages,s) }})
+	if closer != nil { _ = closer.Close() }
+	if ip != nil { _ = ip.Close() }
+	if err == nil || rsp != nil || len(stages)!=0 || ctx.Err()!=nil {
+		t.Fatalf("wrong peer must fail TLS before HTTP/3: err=%v response=%v stages=%v parent=%v", err,rsp,stages,ctx.Err())
+	}
+	select { case <-requestSeen: t.Fatal("CONNECT reached untrusted peer"); default: }
+}

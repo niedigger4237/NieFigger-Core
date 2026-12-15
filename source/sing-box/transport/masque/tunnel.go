@@ -76,7 +76,7 @@ func NewTunnel(ctx context.Context, logger logger.ContextLogger, options TunnelO
 			logger.InfoContext(ctx, "MASQUE ", transport, " attempt to ", endpoint)
 			quicConfig := tunnelQUICConfig(options.UDPKeepalivePeriod, options.UDPInitialPacketSize)
 			if !useHTTP2 {
-				logger.DebugContext(ctx, "MASQUE H3 QUIC config: inner_mtu=", connectIPMTU, " initial_packet_size=", quicConfig.InitialPacketSize, " pmtud=", !quicConfig.DisablePathMTUDiscovery)
+				logger.DebugContext(ctx, "MASQUE H3 QUIC config: inner_mtu=", connectIPMTU, " initial_packet_size=", quicConfig.InitialPacketSize, " pmtud=", !quicConfig.DisablePathMTUDiscovery, " dial=DialEarly cid=library-default resumption=false")
 			}
 			closer, conn, rsp, err := connectTunnel(ctx, options.Dialer, options.TLSConfig,
 				quicConfig,

@@ -100,7 +100,7 @@ func connectTunnel(ctx context.Context, dialer N.Dialer, tlsConfig aTLS.Config, 
 		return ConnectTunnelH2(ctx, dialer, tlsConfig, h2Endpoint, connectUri)
 	}
 
-	udpConn, conn, err := dialQUIC(ctx, dialer, tlsConfig, quicConfig, endpoint, congestionControl, udpReady)
+	udpConn, conn, err := dialQUICWithMode(ctx, dialer, tlsConfig, quicConfig, endpoint, congestionControl, true, udpReady)
 	if err != nil {
 		return nil, nil, nil, err
 	}
@@ -224,6 +224,14 @@ func connectTunnel(ctx context.Context, dialer N.Dialer, tlsConfig aTLS.Config, 
 }
 
 func dialQUIC(ctx context.Context, dialer N.Dialer, tlsConfig aTLS.Config, quicConfig *quic.Config, endpoint net.Addr, congestionControl func(conn *quic.Conn) congestion.CongestionControl, udpReady ...func(net.Addr)) (net.PacketConn, *quic.Conn, error) {
+	return dialQUICWithMode(ctx, dialer, tlsConfig, quicConfig, endpoint, congestionControl, false, udpReady...)
+}
+
+// CONNECT-IP uses the LX single-use QUIC entry point and library-selected
+// source CID. L4 retains the previous transport with its explicit 20-byte CID.
+// Disable session resumption on the CONNECT-IP path: a fresh authenticated
+// handshake is required, and the client must not send 0-RTT requests.
+func dialQUICWithMode(ctx context.Context, dialer N.Dialer, tlsConfig aTLS.Config, quicConfig *quic.Config, endpoint net.Addr, congestionControl func(conn *quic.Conn) congestion.CongestionControl, connectIP bool, udpReady ...func(net.Addr)) (net.PacketConn, *quic.Conn, error) {
 	quicEndpoint, ok := endpoint.(*net.UDPAddr)
 	if !ok || quicEndpoint == nil {
 		return nil, nil, errors.New("missing HTTP/3 UDP endpoint")
@@ -245,12 +253,42 @@ func dialQUIC(ctx context.Context, dialer N.Dialer, tlsConfig aTLS.Config, quicC
 	udpConn := bufio.NewUnbindPacketConn(rawConn)
 	tlsConfig = tlsConfig.Clone()
 	tlsConfig.SetNextProtos([]string{http3.NextProtoH3})
-	conn, err := qtls.Dial(
-		ctx,
-		bufio.NewBindPacketConn(udpConn, quicEndpoint),
-		NewTLSConfig(tlsConfig, 20),
-		quicConfig,
-	)
+	var conn *quic.Conn
+	if connectIP {
+		stdConfig, configErr := tlsConfig.STDConfig()
+		if configErr != nil {
+			_ = udpConn.Close()
+			return nil, nil, fmt.Errorf("MASQUE H3 TLS configuration: %w", configErr)
+		}
+		stdConfig = stdConfig.Clone()
+		stdConfig.ClientSessionCache = nil
+		stdConfig.SessionTicketsDisabled = true
+		conn, err = quic.DialEarly(ctx, udpConn, quicEndpoint, stdConfig, quicConfig)
+		if err == nil {
+			select {
+			case <-conn.HandshakeComplete():
+				err = ctx.Err()
+				if err == nil { err = conn.Context().Err() }
+			case <-ctx.Done():
+				err = ctx.Err()
+			case <-conn.Context().Done():
+				err = context.Cause(conn.Context())
+			}
+			if err == nil && !conn.ConnectionState().TLS.HandshakeComplete {
+				err = errors.New("MASQUE TLS handshake not complete")
+			}
+			if err != nil {
+				_ = conn.CloseWithError(0, "handshake failed")
+			}
+		}
+	} else {
+		conn, err = qtls.Dial(
+			ctx,
+			bufio.NewBindPacketConn(udpConn, quicEndpoint),
+			NewTLSConfig(tlsConfig, 20),
+			quicConfig,
+		)
+	}
 	if err != nil {
 		_ = udpConn.Close()
 		return nil, nil, fmt.Errorf("MASQUE H3 QUIC handshake: %w", err)
