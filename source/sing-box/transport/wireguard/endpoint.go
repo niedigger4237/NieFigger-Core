@@ -144,6 +144,7 @@ func NewEndpoint(options EndpointOptions) (*Endpoint, error) {
 func (e *Endpoint) selectBind() (conn.Bind, bool, error) {
 	if e.options.Transport == TransportProtonTCP {
 		bind, err := newProtonTCPBind(e.options.Context, e.options.Dialer, e.peers[0].endpoint, e.options.ChainCounter)
+		if err == nil && e.options.Logger != nil { bind.diagnostic = e.options.Logger.Debug }
 		return bind, false, err
 	}
 	udpListener, isUDPListener := common.Cast[dialer.UDPListener](e.options.Dialer)

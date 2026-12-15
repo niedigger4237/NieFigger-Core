@@ -2,11 +2,13 @@ package wireguard
 
 import (
 	"context"
+	"encoding/binary"
 	"errors"
 	"io"
 	"net"
 	"net/netip"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/sagernet/sing-box/common/chainstats"
@@ -30,6 +32,8 @@ type protonTCPBind struct {
 	dialer N.Dialer
 	endpoint netip.AddrPort
 	counter *chainstats.Counter
+	// Assigned before Open; diagnostics never include payloads or raw dialer errors.
+	diagnostic func(...any)
 	mu sync.Mutex
 	session *protonTCPSession
 }
@@ -41,6 +45,7 @@ type protonTCPSession struct {
 	mu sync.Mutex
 	stream *protonTCPStream
 	retryAt time.Time
+	attempt uint64 // protected by dialMu
 }
 
 type protonTCPStream struct {
@@ -49,6 +54,9 @@ type protonTCPStream struct {
 	txMu sync.Mutex
 	rxMu sync.Mutex
 	closeOnce sync.Once
+	id uint64
+	txFrames uint64 // protected by txMu
+	rxFrames uint64 // protected by rxMu
 }
 
 func newProtonTCPBind(ctx context.Context, dialer N.Dialer, endpoint netip.AddrPort, counter *chainstats.Counter) (*protonTCPBind, error) {
@@ -68,6 +76,7 @@ func (b *protonTCPBind) Open(port uint16) ([]conn.ReceiveFunc, uint16, error) {
 	s := &protonTCPSession{ctx: ctx, cancel: cancel}
 	context.AfterFunc(ctx, s.closeStream)
 	b.session = s
+	b.logDiagnostic("bind opened peer=", b.endpoint)
 	return []conn.ReceiveFunc{func(p [][]byte, sizes []int, eps []conn.Endpoint) (int, error) {
 		return b.receive(s, p, sizes, eps)
 	}}, 0, nil
@@ -81,6 +90,7 @@ func (b *protonTCPBind) Close() error {
 	if s != nil {
 		s.cancel()
 		s.closeStream()
+		b.logDiagnostic("bind closed peer=", b.endpoint)
 	}
 	return nil
 }
@@ -138,6 +148,10 @@ func (b *protonTCPBind) connect(s *protonTCPSession) (*protonTCPStream, error) {
 	}
 	ctx, cancel := context.WithTimeout(s.ctx, protonTCPDialTimeout)
 	defer cancel()
+	s.attempt++
+	attempt := s.attempt
+	started := time.Now()
+	if protonTCPDiagnosticSample(attempt) { b.logDiagnostic("dial start peer=", b.endpoint, " attempt=", attempt) }
 	raw, err := b.dialer.DialContext(ctx, N.NetworkTCP, M.SocksaddrFromNetIP(b.endpoint))
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -145,12 +159,14 @@ func (b *protonTCPBind) connect(s *protonTCPSession) (*protonTCPStream, error) {
 		if raw != nil { _ = raw.Close() }
 		s.retryAt = time.Now().Add(protonTCPRetryDelay)
 		if s.ctx.Err() != nil { return nil, net.ErrClosed }
-		if err != nil { return nil, err }
-		if ctx.Err() != nil { return nil, ctx.Err() }
-		return nil, errors.New("proton tcp: dialer returned no connection")
+		if err == nil { err = ctx.Err() }
+		if err == nil { err = errors.New("proton tcp: dialer returned no connection") }
+		if protonTCPDiagnosticSample(attempt) { b.logDiagnostic("dial failed peer=", b.endpoint, " attempt=", attempt, " elapsed=", time.Since(started).Round(time.Millisecond), " reason=", protonTCPDiagnosticError(err)) }
+		return nil, err
 	}
-	stream := &protonTCPStream{Conn: raw}
+	stream := &protonTCPStream{Conn: raw, id: attempt}
 	s.stream = stream
+	if protonTCPDiagnosticSample(attempt) { b.logDiagnostic("dial connected peer=", b.endpoint, " stream=", attempt, " elapsed=", time.Since(started).Round(time.Millisecond)) }
 	return stream, nil
 }
 
@@ -190,9 +206,12 @@ func (b *protonTCPBind) Send(bufs [][]byte, ep conn.Endpoint, offset int) error 
 		if err == nil { err = stream.SetWriteDeadline(time.Time{}) }
 		if err != nil {
 			// Never replay a possibly partially delivered record.
+			if s.ctx.Err() == nil && protonTCPDiagnosticSample(stream.id) { b.logDiagnostic("write failed stream=", stream.id, " reason=", protonTCPDiagnosticError(err)) }
 			s.invalidate(stream)
 			return err
 		}
+		stream.txFrames++
+		b.logFrame("tx", stream.id, stream.txFrames, p[offset:])
 		if b.counter != nil { b.counter.AddTX(int64(len(p)-offset)) }
 	}
 	return nil
@@ -226,10 +245,13 @@ func (b *protonTCPBind) receive(s *protonTCPSession, packets [][]byte, sizes []i
 	n, err := stream.codec.ReadPacket(&protonTCPFrameReader{Conn: stream.Conn}, packets[0])
 	if err == nil { err = stream.SetReadDeadline(time.Time{}) }
 	if err != nil {
+		if s.ctx.Err() == nil && protonTCPDiagnosticSample(stream.id) { b.logDiagnostic("read failed stream=", stream.id, " reason=", protonTCPDiagnosticError(err), " reconnect=true") }
 		s.invalidate(stream)
 		return protonTCPReceiveRetry(s)
 	}
 	if !s.current(stream) { return protonTCPReceiveRetry(s) }
+	stream.rxFrames++
+	b.logFrame("rx", stream.id, stream.rxFrames, packets[0][:n])
 	sizes[0], eps[0] = n, remoteEndpoint(b.endpoint)
 	if b.counter != nil { b.counter.AddRX(int64(n)) }
 	return 1, nil
@@ -244,4 +266,53 @@ func protonTCPReceiveRetry(s *protonTCPSession) (int, error) {
 	case <-s.ctx.Done(): return 0, net.ErrClosed
 	case <-timer.C: return 0, nil
 	}
+}
+
+ // Diagnostics are sampled to avoid unbounded output on rejected ports or
+ // healthy high-throughput connections. Never print payloads, keys, or raw errors.
+func protonTCPDiagnosticSample(n uint64) bool {
+	return n <= 8 || n&(n-1) == 0
+}
+
+func (b *protonTCPBind) logDiagnostic(args ...any) {
+	if b.diagnostic != nil {
+		b.diagnostic(append([]any{"Proton TCP: "}, args...)...)
+	}
+}
+
+func (b *protonTCPBind) logFrame(direction string, stream, number uint64, packet []byte) {
+	if b.diagnostic == nil || !protonTCPDiagnosticSample(stream) || len(packet) < 4 { return }
+	kind := binary.LittleEndian.Uint32(packet[:4])
+	// First four frames in each direction, plus sampled handshake/control frames.
+	if number > 4 && (kind < 1 || kind > 3 || !protonTCPDiagnosticSample(number)) { return }
+	label := "unknown"
+	switch kind {
+	case 1: label = "handshake_initiation"
+	case 2: label = "handshake_response"
+	case 3: label = "cookie_reply"
+	case 4: label = "data"
+	}
+	b.logDiagnostic("frame ", direction, " stream=", stream, " number=", number, " type=", label, " bytes=", len(packet))
+}
+
+func protonTCPDiagnosticError(err error) string {
+	switch {
+	case errors.Is(err, context.Canceled): return "canceled"
+	case errors.Is(err, context.DeadlineExceeded): return "timeout"
+	case errors.Is(err, net.ErrClosed): return "closed"
+	case errors.Is(err, io.EOF): return "eof"
+	case errors.Is(err, io.ErrUnexpectedEOF): return "truncated_frame"
+	case errors.Is(err, errProtonTCPFrame): return "invalid_frame"
+	case errors.Is(err, io.ErrShortBuffer): return "short_buffer"
+	case errors.Is(err, io.ErrShortWrite): return "short_write"
+	case errors.Is(err, syscall.ECONNREFUSED): return "connection_refused"
+	case errors.Is(err, syscall.ECONNRESET): return "connection_reset"
+	case errors.Is(err, syscall.EPIPE): return "broken_pipe"
+	case errors.Is(err, syscall.ENETUNREACH): return "network_unreachable"
+	case errors.Is(err, syscall.EHOSTUNREACH): return "host_unreachable"
+	case errors.Is(err, syscall.EACCES), errors.Is(err, syscall.EPERM): return "permission_denied"
+	}
+	var networkError net.Error
+	if errors.As(err, &networkError) && networkError.Timeout() { return "timeout" }
+	return "other_io_error"
 }
