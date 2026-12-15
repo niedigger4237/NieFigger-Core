@@ -21,6 +21,8 @@ func TestNFProtonTCPStealthValidation(t *testing.T) {
   o.ProtonStealthServerName = name
   if err := validateWireGuardTransport(o); err == nil { t.Fatalf("accepted invalid name %q", name) }
  }
+ o.ProtonStealthServerName = "auto"
+ if err := validateWireGuardTransport(o); err != nil { t.Fatal(err) }
  o.ProtonStealthServerName = "cover.example"
  if err := validateWireGuardTransport(o); err != nil { t.Fatal(err) }
  o.Transport = TransportProtonTCP
@@ -57,4 +59,21 @@ func TestNFProtonTCPStealthBindSelection(t *testing.T) {
  if err != nil || native { t.Fatalf("native=%v err=%v", native, err) }
  if tcp, ok := b.(*protonTCPBind); !ok || tcp.upgrade == nil { t.Fatal("missing TLS upgrade") }
  if d.calls.Load() != 0 { t.Fatal("bind selection opened network socket") }
+}
+
+func TestNFProtonTCPStealthRandomNames(t *testing.T) {
+ for i:=0;i<100;i++ {
+  name,err:=protonStealthRandomName()
+  if err!=nil || !validProtonStealthServerName(name) { t.Fatalf("invalid generated name: %v",err) }
+ }
+}
+
+func TestNFProtonTCPStealthCancelHandshake(t *testing.T) {
+ client,server:=net.Pipe()
+ defer client.Close()
+ defer server.Close()
+ ctx,cancel:=context.WithTimeout(t.Context(),100*time.Millisecond)
+ defer cancel()
+ if _,err:=newProtonStealthUpgrade("cover.example")(ctx,client);err==nil { t.Fatal("handshake with silent peer succeeded") }
+ if ctx.Err()==nil { t.Fatal("expected deadline") }
 }

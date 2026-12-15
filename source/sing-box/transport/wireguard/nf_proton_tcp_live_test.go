@@ -96,11 +96,11 @@ func (w *protonReferenceTX) write(c net.Conn, p []byte) error {
 	return err
 }
 
-func protonTestBridge(t *testing.T, listener *net.TCPListener, udp *net.UDPConn, server *net.UDPAddr) {
+func protonTestBridge(t *testing.T, listener net.Listener, udp *net.UDPConn, server *net.UDPAddr) {
 	t.Helper()
 	done := make(chan struct{})
 	var guard sync.Mutex
-	var active *net.TCPConn
+	var active net.Conn
 	stopping := false
 	t.Cleanup(func() {
 		guard.Lock()
@@ -116,7 +116,7 @@ func protonTestBridge(t *testing.T, listener *net.TCPListener, udp *net.UDPConn,
 	})
 	go func() {
 		defer close(done)
-		c, err := listener.AcceptTCP()
+		c, err := listener.Accept()
 		if err != nil { return }
 		guard.Lock()
 		if stopping { guard.Unlock(); _ = c.Close(); return }
@@ -149,6 +149,10 @@ func protonTestBridge(t *testing.T, listener *net.TCPListener, udp *net.UDPConn,
 }
 
 func TestNFProtonTCPEncryptedTunnel(t *testing.T) {
+ protonTestEncryptedTunnel(t, TransportProtonTCP, "", nil)
+}
+
+func protonTestEncryptedTunnel(t *testing.T, transport, serverName string, wrap func(net.Listener) net.Listener) {
 	ctx, cancel := context.WithTimeout(t.Context(), 25*time.Second)
 	defer cancel()
 	aKey, err := ecdh.X25519().GenerateKey(rand.Reader)
@@ -182,13 +186,15 @@ func TestNFProtonTCPEncryptedTunnel(t *testing.T) {
 		if value, ok := strings.CutPrefix(line, "listen_port="); ok { port, _ = strconv.Atoi(value) }
 	}
 	if port == 0 { t.Fatal("server has no UDP port") }
-	protonTestBridge(t, outerTCP, outerUDP, &net.UDPAddr{IP: net.IPv4(127,0,0,1), Port: port})
+	var listener net.Listener = outerTCP
+ if wrap != nil { listener = wrap(listener) }
+ protonTestBridge(t, listener, outerUDP, &net.UDPAddr{IP: net.IPv4(127,0,0,1), Port: port})
 	d := &protonTestDialer{dial: func(ctx context.Context, network string, dest M.Socksaddr) (net.Conn, error) {
 		if network != "tcp" { return nil, errors.New("non-TCP outer dial") }
 		return (&net.Dialer{}).DialContext(ctx, network, dest.String())
 	}}
 	client, err := NewEndpoint(EndpointOptions{
-		Context: ctx, Logger: logger, Transport: TransportProtonTCP, Dialer: d,
+		Context: ctx, Logger: logger, Transport: transport, ProtonStealthServerName: serverName, Dialer: d,
 		Address: aAddresses, MTU: 1420, Workers: 2, DisablePauses: true,
 		PrivateKey: base64.StdEncoding.EncodeToString(aKey.Bytes()),
 		Peers: []PeerOptions{{Endpoint: M.ParseSocksaddr(outerTCP.Addr().String()),

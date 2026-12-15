@@ -26,7 +26,7 @@ func validateWireGuardTransport(options EndpointOptions) error {
 	case TransportProtonTCP, TransportProtonStealth:
 		if options.Transport == TransportProtonStealth {
 			if !protonStealthAvailable { return errors.New("proton stealth requires with_utls") }
-			if !validProtonStealthServerName(options.ProtonStealthServerName) { return errors.New("proton stealth: an explicit DNS server name is required") }
+			if options.ProtonStealthServerName != "auto" && !validProtonStealthServerName(options.ProtonStealthServerName) { return errors.New("proton stealth: a valid DNS server name or auto is required") }
 		}
 		if options.Amnezia != nil {
 			return errors.New("proton tcp: Amnezia obfuscation is unsupported")

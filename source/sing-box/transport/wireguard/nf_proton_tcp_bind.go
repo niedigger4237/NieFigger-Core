@@ -157,19 +157,19 @@ func (b *protonTCPBind) connect(s *protonTCPSession) (*protonTCPStream, error) {
 	raw, err := b.dialer.DialContext(ctx, N.NetworkTCP, M.SocksaddrFromNetIP(b.endpoint))
 	dialCtxErr := ctx.Err()
 	if b.upgrade != nil && raw != nil && err == nil && dialCtxErr == nil && s.ctx.Err() == nil {
-		b.logDiagnostic("tls start stream=", attempt)
+		if protonTCPDiagnosticSample(attempt) { b.logDiagnostic("tcp connected peer=", b.endpoint, " stream=", attempt, " elapsed=", time.Since(started).Round(time.Millisecond)); b.logDiagnostic("tls start stream=", attempt) }
 		upgradeCtx, upgradeCancel := context.WithTimeout(s.ctx, 5*time.Second)
 		upgraded, upgradeErr := b.upgrade(upgradeCtx, raw)
 		if upgradeErr == nil { upgradeErr = upgradeCtx.Err() }
 		upgradeCancel()
 		if upgradeErr != nil || upgraded == nil {
 			if upgradeErr == nil { upgradeErr = errors.New("proton stealth: missing TLS connection") }
-			b.logDiagnostic("tls failed stream=", attempt, " reason=", protonTCPDiagnosticError(upgradeErr))
+			if protonTCPDiagnosticSample(attempt) { b.logDiagnostic("tls failed stream=", attempt, " reason=", protonTCPDiagnosticError(upgradeErr)) }
 			if upgraded != nil { _ = upgraded.Close() }
 			err = upgradeErr
 		} else {
 			raw = upgraded
-			b.logDiagnostic("tls connected stream=", attempt)
+			if protonTCPDiagnosticSample(attempt) { b.logDiagnostic("tls connected stream=", attempt) }
 		}
 	}
 	s.mu.Lock()
