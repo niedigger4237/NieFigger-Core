@@ -71,3 +71,13 @@ func TestNFMasqueAutoHTTP2NoDowngradeOnRejection(t *testing.T){
 		if _,_,_,err:=a.connect(t.Context());err==nil||a.preferH2{t.Fatal("invalid primary accepted")}
 	}
 }
+
+func TestNFMasqueAutoReportsBothFailures(t *testing.T) {
+	h2Err := errors.New("h2 setup failed")
+	a := autoHTTP2Connector{timeout: time.Second, logger: log.NewNOPFactory().Logger(),
+		h3: func(context.Context)(io.Closer,IpConn,*http.Response,error){return nil,nil,nil,context.DeadlineExceeded},
+		h2: func(context.Context)(io.Closer,IpConn,*http.Response,error){return nil,nil,nil,h2Err},
+	}
+	_,_,_,err := a.connect(t.Context())
+	if !errors.Is(err,context.DeadlineExceeded) || !errors.Is(err,h2Err) { t.Fatalf("missing transport failure: %v",err) }
+}

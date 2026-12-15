@@ -78,6 +78,7 @@ func ConnectTunnelH2(ctx context.Context, dialer N.Dialer, tlsConfig aTLS.Config
 	if err != nil { _ = cc.Close(); return nil, nil, nil, err }
 
 	h2Headers := additionalHeaders.Clone()
+	h2Headers.Set("Capsule-Protocol", "?1")
 	h2Headers.Set("cf-connect-proto", "cf-connect-ip")
 	h2Headers.Set("pq-enabled", "false")
 

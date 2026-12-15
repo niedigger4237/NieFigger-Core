@@ -105,7 +105,7 @@ func TestNFMasqueH2CapsuleBounds(t *testing.T) {
 func TestNFMasqueH2LocalConnectIP(t *testing.T) {
 	conf,cert:=nfTLS(t)
 	server:=httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){
-		if r.Method!=http.MethodConnect||r.Header.Get("cf-connect-proto")!="cf-connect-ip"||r.ProtoMajor!=2||len(r.TLS.PeerCertificates)!=1{
+		if r.Method!=http.MethodConnect||r.Header.Get("cf-connect-proto")!="cf-connect-ip"||r.Header.Get("Capsule-Protocol")!="?1"||r.Header.Get("pq-enabled")!="false"||r.ProtoMajor!=2||len(r.TLS.PeerCertificates)!=1{
 			w.WriteHeader(http.StatusBadRequest);return
 		}
 		w.WriteHeader(http.StatusOK);w.(http.Flusher).Flush()
@@ -134,6 +134,12 @@ func TestNFMasqueH2LocalConnectIP(t *testing.T) {
 	if conf.NextProtos()[0]!="h3"{t.Fatal("shared ALPN changed")}
 }
 
+// Reject the listener API to prove the H3 path uses a destination-aware UDP dial.
+type nfConnectedUDPDialer struct{ nfLoopDialer }
+func (nfConnectedUDPDialer) ListenPacket(context.Context, M.Socksaddr) (net.PacketConn, error) {
+	return nil, errors.New("unexpected unconnected UDP listener")
+}
+
 func TestNFMasqueH3LocalConnectIP(t *testing.T) {
 	conf,cert:=nfTLS(t)
 	udp,err:=net.ListenUDP("udp4",&net.UDPAddr{IP:net.IPv4(127,0,0,1)})
@@ -155,7 +161,7 @@ func TestNFMasqueH3LocalConnectIP(t *testing.T) {
 	defer server.Close()
 	go func(){_ = server.Serve(udp)}()
 	ctx,cancel:=context.WithTimeout(t.Context(),8*time.Second);defer cancel()
-	closer,conn,rsp,err:=ConnectTunnel(ctx,nfLoopDialer{},conf,DefaultQuicConfig(0,0),"https://localhost",udp.LocalAddr(),false,nil)
+	closer,conn,rsp,err:=ConnectTunnel(ctx,nfConnectedUDPDialer{},conf,DefaultQuicConfig(0,0),"https://localhost",udp.LocalAddr(),false,nil)
 	if err!=nil||rsp.StatusCode!=200{t.Fatal("H3 connect failed",err)}
 	defer closer.Close();defer conn.Close()
 	cancel()

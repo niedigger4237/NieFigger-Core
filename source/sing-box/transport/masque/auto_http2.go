@@ -48,7 +48,11 @@ func (a *autoHTTP2Connector) connect(ctx context.Context) (io.Closer, IpConn, *h
 		return closer, conn, rsp, err
 	}
 	a.logger.NoticeContext(ctx, "MASQUE HTTP/3 unavailable; trying HTTP/2")
+	h3Err := err
 	closer, conn, rsp, err = attempt(a.h2)
+	if err != nil {
+		return nil, nil, rsp, errors.Join(h3Err, err)
+	}
 	if err == nil {
 		a.preferH2 = true
 		a.logger.NoticeContext(ctx, "MASQUE HTTP/2 selected for this tunnel")

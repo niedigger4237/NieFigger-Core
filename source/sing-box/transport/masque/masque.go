@@ -177,18 +177,15 @@ func dialQUIC(ctx context.Context, dialer N.Dialer, tlsConfig aTLS.Config, quicC
 		return nil, nil, errors.New("missing HTTP/3 UDP endpoint")
 	}
 	endpointAddrPort := quicEndpoint.AddrPort()
-	udpConn, err := dialer.ListenPacket(
-		ctx,
-		M.SocksaddrFromNetIP(
-			netip.AddrPortFrom(
-				endpointAddrPort.Addr().Unmap(),
-				endpointAddrPort.Port(),
-			),
-		),
-	)
+	// The remote endpoint is known. A connected UDP dial uses the same
+	// destination-aware socket protection / network selection as other
+	// Android dialed sockets, rather than an unconnected listener.
+	rawConn, err := dialer.DialContext(ctx, N.NetworkUDP,
+		M.SocksaddrFromNetIP(netip.AddrPortFrom(endpointAddrPort.Addr().Unmap(), endpointAddrPort.Port())))
 	if err != nil {
 		return nil, nil, fmt.Errorf("MASQUE H3 UDP socket: %w", err)
 	}
+	udpConn := bufio.NewUnbindPacketConn(rawConn)
 	tlsConfig = tlsConfig.Clone()
 	tlsConfig.SetNextProtos([]string{http3.NextProtoH3})
 	conn, err := qtls.Dial(
