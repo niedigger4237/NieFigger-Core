@@ -10,6 +10,7 @@ import (
 	"net/netip"
 	"strings"
 	"sync"
+	"time"
 
 	"encoding/binary"
 
@@ -76,7 +77,21 @@ func ConnectTunnel(ctx context.Context, dialer N.Dialer, tlsConfig aTLS.Config, 
 	return connectTunnel(ctx, dialer, tlsConfig, quicConfig, connectUri, endpoint, useHTTP2, congestionControl, nil)
 }
 
-func connectTunnel(ctx context.Context, dialer N.Dialer, tlsConfig aTLS.Config, quicConfig *quic.Config, connectUri string, endpoint net.Addr, useHTTP2 bool, congestionControl func(conn *quic.Conn) congestion.CongestionControl, udpReady func(net.Addr)) (io.Closer, IpConn, *http.Response, error) {
+// H3 exchange is bounded separately from UDP/QUIC establishment. Keep the
+// outer caller's deadline authoritative (in particular Auto's 3s budget).
+const defaultH3ExchangeTimeout = 5 * time.Second
+
+type h3ExchangeOptions struct {
+	timeout time.Duration
+	stage func(string)
+}
+
+func h3ExchangeTimeout(configured time.Duration) time.Duration {
+	if configured > 0 { return configured }
+	return defaultH3ExchangeTimeout
+}
+
+func connectTunnel(ctx context.Context, dialer N.Dialer, tlsConfig aTLS.Config, quicConfig *quic.Config, connectUri string, endpoint net.Addr, useHTTP2 bool, congestionControl func(conn *quic.Conn) congestion.CongestionControl, udpReady func(net.Addr), exchangeOptions ...h3ExchangeOptions) (io.Closer, IpConn, *http.Response, error) {
 	if useHTTP2 {
 		h2Endpoint, ok := endpoint.(*net.TCPAddr)
 		if !ok || h2Endpoint == nil {
@@ -89,6 +104,13 @@ func connectTunnel(ctx context.Context, dialer N.Dialer, tlsConfig aTLS.Config, 
 	if err != nil {
 		return nil, nil, nil, err
 	}
+	// Start the exchange budget only after authenticated QUIC is available.
+	var exchange h3ExchangeOptions
+	if len(exchangeOptions) > 0 { exchange = exchangeOptions[0] }
+	stage := func(s string) { if exchange.stage != nil { exchange.stage(s) } }
+	stage("QUIC ready")
+	ctx, cancel := context.WithTimeout(ctx, h3ExchangeTimeout(exchange.timeout))
+	defer cancel()
 	stop := context.AfterFunc(ctx, func() {
 		_ = conn.CloseWithError(0, "handshake canceled")
 	})
@@ -101,6 +123,28 @@ func connectTunnel(ctx context.Context, dialer N.Dialer, tlsConfig aTLS.Config, 
 	}
 	hconn := tr.NewClientConn(conn)
 
+	// Match the dependency's SETTINGS wait, but identify this phase separately.
+	// No request is sent until the peer's settings arrive.
+	stage("waiting HTTP/3 SETTINGS")
+	select {
+	case <-ctx.Done():
+		err = ctx.Err()
+	case <-hconn.Context().Done():
+		err = context.Cause(hconn.Context())
+	case <-hconn.ReceivedSettings():
+		if !hconn.Settings().EnableDatagrams {
+			err = errors.New("server did not enable HTTP/3 datagrams")
+		}
+	}
+	if err != nil {
+		stop()
+		_ = conn.CloseWithError(0, "HTTP/3 SETTINGS failed")
+		_ = tr.Close()
+		_ = udpConn.Close()
+		return nil, nil, nil, fmt.Errorf("MASQUE H3 HTTP/3 SETTINGS: %w", err)
+	}
+	stage("HTTP/3 SETTINGS ready")
+
 	template, err := uritemplate.New(connectUri)
 	if err != nil {
 		stop()
@@ -112,15 +156,17 @@ func connectTunnel(ctx context.Context, dialer N.Dialer, tlsConfig aTLS.Config, 
 	additionalHeaders := http.Header{
 		"User-Agent": []string{""},
 	}
+	stage("CONNECT-IP request/response")
 	ipConn, rsp, err := connectip.Dial(ctx, hconn, template, "cf-connect-ip", additionalHeaders, true)
 	if err != nil {
 		stop()
-		_ = tr.Close()
 		_ = conn.CloseWithError(0, "connect-ip dial failed")
+		_ = tr.Close()
 		_ = udpConn.Close()
 		if strings.Contains(err.Error(), "tls: access denied") {
 			return nil, nil, nil, errors.New("login failed! Please double-check if your tls key and cert is enrolled in the Cloudflare Access service")
 		}
+		if ctx.Err() != nil && rsp == nil { err = errors.Join(ctx.Err(), err) }
 		return nil, nil, rsp, fmt.Errorf("MASQUE H3 CONNECT-IP: %w", err)
 	}
 	if rsp == nil || rsp.StatusCode != http.StatusOK || ipConn == nil {
@@ -131,6 +177,7 @@ func connectTunnel(ctx context.Context, dialer N.Dialer, tlsConfig aTLS.Config, 
 		_ = udpConn.Close()
 		return nil, nil, rsp, errors.New("connect-ip: expected HTTP 200")
 	}
+	stage("CONNECT-IP HTTP 200; advertising routes")
 	err = ipConn.AdvertiseRoute(ctx, []connectip.IPRoute{
 		{
 			IPProtocol: 0,
@@ -161,6 +208,7 @@ func connectTunnel(ctx context.Context, dialer N.Dialer, tlsConfig aTLS.Config, 
 		return nil, nil, rsp, fmt.Errorf("MASQUE H3 route advertisement: %w", err)
 	}
 
+	stage("CONNECT-IP routes ready")
 	wrapped := newQuicIpConn(ipConn)
 	var closeOnce sync.Once
 	closer := closerFunc(func() error {

@@ -162,7 +162,9 @@ func TestNFMasqueH3LocalConnectIP(t *testing.T) {
 	go func(){_ = server.Serve(udp)}()
 	ctx,cancel:=context.WithTimeout(t.Context(),8*time.Second);defer cancel()
 	var local net.Addr
-	closer,conn,rsp,err:=connectTunnel(ctx,nfConnectedUDPDialer{},conf,DefaultQuicConfig(0,0),"https://localhost",udp.LocalAddr(),false,nil,func(addr net.Addr){local=addr})
+	var stages []string
+	closer,conn,rsp,err:=connectTunnel(ctx,nfConnectedUDPDialer{},conf,DefaultQuicConfig(0,0),"https://localhost",udp.LocalAddr(),false,nil,func(addr net.Addr){local=addr},h3ExchangeOptions{stage:func(s string){stages=append(stages,s)}})
+	if got:=strings.Join(stages,"|");got!="QUIC ready|waiting HTTP/3 SETTINGS|HTTP/3 SETTINGS ready|CONNECT-IP request/response|CONNECT-IP HTTP 200; advertising routes|CONNECT-IP routes ready"{t.Fatalf("H3 stages: %s",got)}
 	if a,ok:=local.(*net.UDPAddr); !ok || a.Port==0 { t.Fatalf("missing actual H3 UDP local endpoint: %v",local) }
 	if err!=nil||rsp.StatusCode!=200{t.Fatal("H3 connect failed",err)}
 	defer closer.Close();defer conn.Close()
@@ -238,4 +240,29 @@ func TestNFMasqueH2CancelBlockedPreface(t *testing.T) {
 	case <-time.After(2*time.Second):
 		t.Fatal("H2 setup failed to stop on cancellation")
 	}
+}
+
+func TestNFMasqueH3ExchangeTimeout(t *testing.T) {
+	if h3ExchangeTimeout(0)!=5*time.Second || h3ExchangeTimeout(7*time.Second)!=7*time.Second { t.Fatal("exchange budget policy") }
+	conf,cert:=nfTLS(t)
+	udp,err:=net.ListenUDP("udp4",&net.UDPAddr{IP:net.IPv4(127,0,0,1)})
+	if err!=nil{t.Fatal(err)}
+	defer udp.Close()
+	requestSeen:=make(chan struct{},1)
+	server:=http3.Server{TLSConfig:&tls.Config{Certificates:[]tls.Certificate{cert},ClientAuth:tls.RequireAnyClientCert},EnableDatagrams:true,
+		Handler:http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){
+			select{case requestSeen<-struct{}{}:default:}
+			<-r.Context().Done()
+		})}
+	defer server.Close()
+	go func(){_ = server.Serve(udp)}()
+	ctx,cancel:=context.WithTimeout(t.Context(),8*time.Second);defer cancel()
+	var stages []string
+	closer,ip,rsp,err:=connectTunnel(ctx,nfConnectedUDPDialer{},conf,DefaultQuicConfig(0,0),"https://localhost",udp.LocalAddr(),false,nil,nil,
+		h3ExchangeOptions{timeout:500*time.Millisecond,stage:func(s string){stages=append(stages,s)}})
+	if closer!=nil{_ = closer.Close()}
+	if ip!=nil{_ = ip.Close()}
+	if !errors.Is(err,context.DeadlineExceeded)||rsp!=nil||ctx.Err()!=nil{t.Fatalf("expected independent exchange timeout, got %v response=%v parent=%v",err,rsp,ctx.Err())}
+	if !strings.Contains(strings.Join(stages,"|"),"CONNECT-IP request/response"){t.Fatalf("wrong failure phase: %v",stages)}
+	select{case <-requestSeen:default:t.Fatal("server did not receive request")}
 }

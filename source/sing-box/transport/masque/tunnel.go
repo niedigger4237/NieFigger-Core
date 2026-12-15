@@ -78,7 +78,9 @@ func NewTunnel(ctx context.Context, logger logger.ContextLogger, options TunnelO
 				DefaultQuicConfig(options.UDPKeepalivePeriod, options.UDPInitialPacketSize),
 				"https://cloudflareaccess.com", endpoint, useHTTP2, options.CongestionControl, func(local net.Addr) {
 					logger.DebugContext(ctx, "MASQUE H3 UDP socket ready: local=", local, " remote=", endpoint, "; starting QUIC handshake")
-				})
+				}, h3ExchangeOptions{timeout: options.HandshakeTimeout, stage: func(stage string) {
+					logger.DebugContext(ctx, "MASQUE H3 ", stage, " after ", time.Since(start).Round(time.Millisecond))
+				}})
 			if rsp != nil {
 				logger.InfoContext(ctx, "MASQUE ", transport, " CONNECT status=", rsp.StatusCode)
 			}
