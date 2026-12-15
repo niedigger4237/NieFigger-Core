@@ -1,6 +1,7 @@
 package cachefile
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -65,7 +66,7 @@ func nfWindowsDNSPathParts(path string) (string, []string, error) {
 // FILE_OPEN_REPARSE_POINT opens the object itself instead of following a
 // final reparse target; the handle inspection below rejects reparse objects.
 // Keep parent handles without FILE_SHARE_DELETE until the file is opened.
-func nfWindowsDNSOpenRelative(parent windows.Handle, name string, directory bool) (windows.Handle, error) {
+func nfWindowsDNSOpenRelative(parent windows.Handle, name string, directory bool, create *windows.SECURITY_DESCRIPTOR) (windows.Handle, error) {
 	ntName, err := windows.NewNTUnicodeString(name)
 	if err != nil {
 		return 0, err
@@ -75,6 +76,7 @@ func nfWindowsDNSOpenRelative(parent windows.Handle, name string, directory bool
 		RootDirectory: parent,
 		ObjectName: ntName,
 		Attributes: windows.OBJ_CASE_INSENSITIVE,
+		SecurityDescriptor: create,
 	}
 	var iosb windows.IO_STATUS_BLOCK
 	var handle windows.Handle
@@ -85,8 +87,18 @@ func nfWindowsDNSOpenRelative(parent windows.Handle, name string, directory bool
 		access = windows.FILE_TRAVERSE | windows.FILE_READ_ATTRIBUTES | windows.READ_CONTROL | windows.SYNCHRONIZE
 		options = windows.FILE_DIRECTORY_FILE | windows.FILE_SYNCHRONOUS_IO_NONALERT | windows.FILE_OPEN_REPARSE_POINT
 	}
+	disposition := uint32(windows.FILE_OPEN)
+	if create != nil {
+		// Never use FILE_OPEN_IF or any overwrite disposition. A racing
+		// creator must not replace or repair an existing object.
+		disposition = windows.FILE_CREATE
+		if directory {
+			access |= windows.FILE_WRITE_DATA // FILE_ADD_FILE on a directory
+		}
+	}
 	err = windows.NtCreateFile(&handle, access, &oa, &iosb, nil, 0,
-		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE, windows.FILE_OPEN, options, 0, 0)
+		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE, disposition, options, 0, 0)
+	runtime.KeepAlive(create)
 	if err != nil {
 		return 0, err
 	}
@@ -181,6 +193,25 @@ func nfWindowsDNSCheckACL(handle windows.Handle, user *windows.SID) error {
 }
 
 func nfOpenPreparedWindowsDNSFile(path string, _ int, _ os.FileMode) (*os.File, error) {
+	return nfWindowsDNSWalk(path, false)
+}
+
+// nfPrepareWindowsDNSStorage is an explicit first-use provisioning
+// operation, separate from bbolt's open callback. It only creates the
+// dedicated directory and its empty file, never missing ancestors, never
+// a missing file in a pre-existing directory. A partial first creation
+// remains for explicit recovery rather than guessing whether data was lost.
+// The caller must supply an app-controlled parent and use the same process
+// identity for provisioning and opening. It is not wired into the CLI yet.
+func nfPrepareWindowsDNSStorage(path string) error {
+	file, err := nfWindowsDNSWalk(path, true)
+	if err != nil {
+		return err
+	}
+	return file.Close()
+}
+
+func nfWindowsDNSWalk(path string, prepare bool) (*os.File, error) {
 	root, parts, err := nfWindowsDNSPathParts(path)
 	if err != nil {
 		return nil, err
@@ -196,6 +227,14 @@ func nfOpenPreparedWindowsDNSFile(path string, _ int, _ os.FileMode) (*os.File, 
 	effective, err := windows.GetCurrentThreadEffectiveToken().GetTokenUser()
 	if err != nil || !effective.User.Sid.Equals(user.User.Sid) {
 		return nil, os.ErrPermission
+	}
+	var privateSD *windows.SECURITY_DESCRIPTOR
+	if prepare {
+		sid := user.User.Sid.String()
+		privateSD, err = windows.SecurityDescriptorFromString("O:"+sid+"D:P(A;;FA;;;"+sid+")(A;;FA;;;SY)")
+		if err != nil {
+			return nil, err
+		}
 	}
 	rootName, err := windows.UTF16PtrFromString(root)
 	if err != nil {
@@ -228,9 +267,19 @@ func nfOpenPreparedWindowsDNSFile(path string, _ int, _ os.FileMode) (*os.File, 
 		return nil, os.ErrPermission
 	}
 	parent := rootHandle
+	createdDirectory := false
 	for i, part := range parts {
 		directory := i < len(parts)-1
-		handle, err := nfWindowsDNSOpenRelative(parent, part, directory)
+		var handle windows.Handle
+		if prepare && !directory && createdDirectory {
+			handle, err = nfWindowsDNSOpenRelative(parent, part, false, privateSD)
+		} else {
+			handle, err = nfWindowsDNSOpenRelative(parent, part, directory, nil)
+			if prepare && i == len(parts)-2 && errors.Is(err, windows.STATUS_OBJECT_NAME_NOT_FOUND) {
+				handle, err = nfWindowsDNSOpenRelative(parent, part, true, privateSD)
+				createdDirectory = err == nil
+			}
+		}
 		if err != nil {
 			return nil, fmt.Errorf("open prepared Windows DNS component %d (directory=%t): %w", i, directory, err)
 		}

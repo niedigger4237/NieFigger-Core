@@ -178,3 +178,143 @@ func TestNFWindowsDNSStorageRejectsPathAliases(t *testing.T) {
 		}
 	}
 }
+
+
+func TestNFWindowsDNSStorageProvisionAndPreserve(t *testing.T) {
+	path := filepath.Join(t.TempDir(), nfWindowsDNSCacheDir, "cache.db")
+	if err := nfPrepareWindowsDNSStorage(path); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(path)
+	if err != nil || info.Size() != 0 {
+		t.Fatalf("provision must create only an empty file: %v", err)
+	}
+	db, err := nfOpenWindowsDNSDatabase(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cache := &CacheFile{DB: db, saveDNSCache: make(map[saveCacheKey]saveDNSCacheEntry)}
+	expires := time.Now().Add(time.Hour).Truncate(time.Second)
+	if err := cache.SaveDNSCache("fixture", "provision.test.", 1, []byte{7,8,9}, expires); err != nil {
+		_ = cache.closeDatabase()
+		t.Fatal(err)
+	}
+	if err := cache.closeDatabase(); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	identity, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := nfPrepareWindowsDNSStorage(path); err != nil {
+		t.Fatal(err)
+	}
+	after, err := os.ReadFile(path)
+	if err != nil || !bytes.Equal(before, after) {
+		t.Fatalf("repeat provision changed existing data: %v", err)
+	}
+	nextIdentity, err := os.Stat(path)
+	if err != nil || !os.SameFile(identity, nextIdentity) {
+		t.Fatalf("repeat provision replaced file: %v", err)
+	}
+	db, err = nfOpenWindowsDNSDatabase(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	next := &CacheFile{DB: db, saveDNSCache: make(map[saveCacheKey]saveDNSCacheEntry)}
+	defer next.closeDatabase()
+	raw, expiry, ok := next.LoadDNSCache("fixture", "provision.test.", 1)
+	if !ok || !bytes.Equal(raw, []byte{7,8,9}) || !expiry.Equal(expires) {
+		t.Fatal("provisioned database lost record")
+	}
+	t.Log("PASS native private storage provision, idempotency and record preservation")
+}
+
+func TestNFWindowsDNSStorageProvisionRejectsExistingUnsafeState(t *testing.T) {
+	t.Run("missing-in-existing-directory", func(t *testing.T) {
+		path := nfWindowsStorageFixture(t, "", "", false)
+		if err := nfPrepareWindowsDNSStorage(path); !errors.Is(err, windows.STATUS_OBJECT_NAME_NOT_FOUND) {
+			t.Fatalf("expected missing file refusal: %v", err)
+		}
+		if _, err := os.Stat(path); !os.IsNotExist(err) {
+			t.Fatal("provision recreated missing database")
+		}
+	})
+	t.Run("missing-parent", func(t *testing.T) {
+		parent := filepath.Join(t.TempDir(), "absent")
+		path := filepath.Join(parent, nfWindowsDNSCacheDir, "cache.db")
+		if err := nfPrepareWindowsDNSStorage(path); err == nil {
+			t.Fatal("unexpected provision success")
+		}
+		if _, err := os.Stat(parent); !os.IsNotExist(err) {
+			t.Fatal("provision created unapproved ancestor")
+		}
+	})
+	t.Run("public-directory", func(t *testing.T) {
+		path := nfWindowsStorageFixture(t, "(A;;FR;;;WD)", "", false)
+		if err := nfPrepareWindowsDNSStorage(path); !errors.Is(err, errNFWindowsDNSACL) {
+			t.Fatalf("expected exact ACL refusal: %v", err)
+		}
+		if _, err := os.Stat(path); !os.IsNotExist(err) {
+			t.Fatal("provision wrote in public directory")
+		}
+	})
+	t.Run("corrupt-existing-file", func(t *testing.T) {
+		path := nfWindowsStorageFixture(t, "", "", true)
+		raw := bytes.Repeat([]byte{0xA5}, 16384)
+		if err := os.WriteFile(path, raw, 0600); err != nil {
+			t.Fatal(err)
+		}
+		// Preparation verifies metadata only; opening must reject invalid DB.
+		if err := nfPrepareWindowsDNSStorage(path); err != nil {
+			t.Fatal(err)
+		}
+		if db, err := nfOpenWindowsDNSDatabase(path); err == nil {
+			db.Close()
+			t.Fatal("corrupt database admitted")
+		}
+		got, err := os.ReadFile(path)
+		if err != nil || !bytes.Equal(raw, got) {
+			t.Fatalf("corrupt database was modified: %v", err)
+		}
+	})
+}
+
+func TestNFWindowsDNSStorageRejectsDirectoryReparse(t *testing.T) {
+	for _, kind := range []string{"dedicated", "intermediate"} {
+		t.Run(kind, func(t *testing.T) {
+			target := t.TempDir()
+			base := t.TempDir()
+			var path, link, external string
+			if kind == "dedicated" {
+				link = filepath.Join(base, nfWindowsDNSCacheDir)
+				path = filepath.Join(link, "cache.db")
+				external = filepath.Join(target, "cache.db")
+			} else {
+				link = filepath.Join(base, "redirect")
+				path = filepath.Join(link, nfWindowsDNSCacheDir, "cache.db")
+				external = filepath.Join(target, nfWindowsDNSCacheDir)
+			}
+			if err := os.Symlink(target, link); err != nil {
+				t.Skipf("directory symlink unavailable: %v", err)
+			}
+			if err := nfPrepareWindowsDNSStorage(path); !errors.Is(err, errNFWindowsDNSReparse) {
+				t.Fatalf("provision did not reject directory reparse: %v", err)
+			}
+			if f, err := nfOpenPreparedWindowsDNSFile(path, 0, 0); err == nil {
+				f.Close()
+				t.Fatal("open followed directory reparse")
+			} else if !errors.Is(err, errNFWindowsDNSReparse) {
+				t.Fatalf("open rejected for wrong reason: %v", err)
+			}
+			if _, err := os.Stat(external); !os.IsNotExist(err) {
+				t.Fatal("external target modified")
+			}
+			t.Logf("PASS exact directory reparse rejection: %s", kind)
+		})
+	}
+}
