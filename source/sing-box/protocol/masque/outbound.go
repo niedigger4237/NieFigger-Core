@@ -55,7 +55,7 @@ type Outbound struct {
 
 // Static, already-enrolled WARP profiles authenticate the server by its
 // pinned ECDSA key. Preserve explicit names and all legacy enrollment defaults.
-const staticCloudflareServerName = "www.cloudflare.com"
+const staticCloudflareServerName = "microsoft.com"
 
 func masqueServerName(options option.MASQUEOutboundOptions) string {
 	if options.TLS != nil && options.TLS.ServerName != "" {
