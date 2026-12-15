@@ -34,6 +34,8 @@ type protonTCPBind struct {
 	counter *chainstats.Counter
 	// Assigned before Open; diagnostics never include payloads or raw dialer errors.
 	diagnostic func(...any)
+	// Optional outer transport upgrade, immutable after construction.
+	upgrade func(context.Context, net.Conn) (net.Conn, error)
 	mu sync.Mutex
 	session *protonTCPSession
 }
@@ -153,13 +155,30 @@ func (b *protonTCPBind) connect(s *protonTCPSession) (*protonTCPStream, error) {
 	started := time.Now()
 	if protonTCPDiagnosticSample(attempt) { b.logDiagnostic("dial start peer=", b.endpoint, " attempt=", attempt) }
 	raw, err := b.dialer.DialContext(ctx, N.NetworkTCP, M.SocksaddrFromNetIP(b.endpoint))
+	dialCtxErr := ctx.Err()
+	if b.upgrade != nil && raw != nil && err == nil && dialCtxErr == nil && s.ctx.Err() == nil {
+		b.logDiagnostic("tls start stream=", attempt)
+		upgradeCtx, upgradeCancel := context.WithTimeout(s.ctx, 5*time.Second)
+		upgraded, upgradeErr := b.upgrade(upgradeCtx, raw)
+		if upgradeErr == nil { upgradeErr = upgradeCtx.Err() }
+		upgradeCancel()
+		if upgradeErr != nil || upgraded == nil {
+			if upgradeErr == nil { upgradeErr = errors.New("proton stealth: missing TLS connection") }
+			b.logDiagnostic("tls failed stream=", attempt, " reason=", protonTCPDiagnosticError(upgradeErr))
+			if upgraded != nil { _ = upgraded.Close() }
+			err = upgradeErr
+		} else {
+			raw = upgraded
+			b.logDiagnostic("tls connected stream=", attempt)
+		}
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.ctx.Err() != nil || ctx.Err() != nil || err != nil || raw == nil {
+	if s.ctx.Err() != nil || dialCtxErr != nil || err != nil || raw == nil {
 		if raw != nil { _ = raw.Close() }
 		s.retryAt = time.Now().Add(protonTCPRetryDelay)
 		if s.ctx.Err() != nil { return nil, net.ErrClosed }
-		if err == nil { err = ctx.Err() }
+		if err == nil { err = dialCtxErr }
 		if err == nil { err = errors.New("proton tcp: dialer returned no connection") }
 		if protonTCPDiagnosticSample(attempt) { b.logDiagnostic("dial failed peer=", b.endpoint, " attempt=", attempt, " elapsed=", time.Since(started).Round(time.Millisecond), " reason=", protonTCPDiagnosticError(err)) }
 		return nil, err

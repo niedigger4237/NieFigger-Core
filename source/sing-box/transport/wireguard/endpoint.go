@@ -142,9 +142,14 @@ func NewEndpoint(options EndpointOptions) (*Endpoint, error) {
 // selectBind keeps native UDP recovery scoped to the native UDP bind.
 // TCP uses the regular outbound dialer and its own reconnect lifecycle.
 func (e *Endpoint) selectBind() (conn.Bind, bool, error) {
-	if e.options.Transport == TransportProtonTCP {
+	if isProtonStreamTransport(e.options.Transport) {
 		bind, err := newProtonTCPBind(e.options.Context, e.options.Dialer, e.peers[0].endpoint, e.options.ChainCounter)
-		if err == nil && e.options.Logger != nil { bind.diagnostic = e.options.Logger.Debug }
+		if err == nil {
+			if e.options.Logger != nil { bind.diagnostic = e.options.Logger.Debug }
+			if e.options.Transport == TransportProtonStealth {
+				bind.upgrade = newProtonStealthUpgrade(e.options.ProtonStealthServerName)
+			}
+		}
 		return bind, false, err
 	}
 	udpListener, isUDPListener := common.Cast[dialer.UDPListener](e.options.Dialer)
@@ -173,8 +178,8 @@ func (e *Endpoint) Start(postStart bool) error {
 	if err != nil {
 		return err
 	}
-	if e.options.Transport == TransportProtonTCP {
-		e.options.Logger.Info("WireGuard transport: proton_tcp")
+	if isProtonStreamTransport(e.options.Transport) {
+		e.options.Logger.Info("WireGuard transport: ", e.options.Transport)
 	}
 	err = e.tunDevice.Start()
 	if err != nil {
@@ -320,8 +325,8 @@ func (e *Endpoint) Start(postStart bool) error {
 	err = wgDevice.IpcSet(ipcConf.String())
 	if err != nil {
 		wgDevice.Close()
-		if e.options.Transport == TransportProtonTCP {
-			return E.New("setup proton tcp WireGuard failed") // Never expose IPC credentials.
+		if isProtonStreamTransport(e.options.Transport) {
+			return E.New("setup proton stream WireGuard failed") // Never expose IPC credentials.
 		}
 		return E.Cause(err, "setup wireguard: \n", ipcConf.String())
 	}
@@ -402,7 +407,7 @@ func (e *Endpoint) RestartAfterInterfaceChange() error {
 // Embedded Android VPN additionally requests a fresh ephemeral local port.
 // Explicit listen_port values and the native ROOT restart path are preserved.
 func (e *Endpoint) RestartAndroidAfterInterfaceChange() error {
-	return e.restartAfterInterfaceChange(e.options.ListenPort == 0 && e.options.Transport != TransportProtonTCP)
+	return e.restartAfterInterfaceChange(e.options.ListenPort == 0 && !isProtonStreamTransport(e.options.Transport))
 }
 
 func (e *Endpoint) restartAfterInterfaceChange(rotatePort bool) error {

@@ -1,19 +1,33 @@
 package wireguard
 
-import "errors"
+import (
+ "errors"
+ "net/netip"
+ "strings"
+)
 
 const (
 	TransportUDP = "udp"
 	TransportProtonTCP = "proton_tcp"
+	TransportProtonStealth = "proton_stealth"
 )
 
 // A TCP stream belongs to one fixed server. Do not silently accept options
 // whose semantics are specific to native UDP or Amnezia packet transforms.
+func isProtonStreamTransport(transport string) bool {
+ return transport == TransportProtonTCP || transport == TransportProtonStealth
+}
+
 func validateWireGuardTransport(options EndpointOptions) error {
+ if options.Transport != TransportProtonStealth && options.ProtonStealthServerName != "" { return errors.New("proton_stealth_server_name requires proton_stealth transport") }
 	switch options.Transport {
 	case "", TransportUDP:
 		return nil
-	case TransportProtonTCP:
+	case TransportProtonTCP, TransportProtonStealth:
+		if options.Transport == TransportProtonStealth {
+			if !protonStealthAvailable { return errors.New("proton stealth requires with_utls") }
+			if !validProtonStealthServerName(options.ProtonStealthServerName) { return errors.New("proton stealth: an explicit DNS server name is required") }
+		}
 		if options.Amnezia != nil {
 			return errors.New("proton tcp: Amnezia obfuscation is unsupported")
 		}
@@ -39,4 +53,16 @@ func validateWireGuardTransport(options EndpointOptions) error {
 	default:
 		return errors.New("wireguard: unsupported transport")
 	}
+}
+
+func validProtonStealthServerName(name string) bool {
+ if len(name) == 0 || len(name) > 253 || !strings.Contains(name, ".") { return false }
+ if _, err := netip.ParseAddr(name); err == nil { return false }
+ for _, label := range strings.Split(name, ".") {
+  if len(label) == 0 || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' { return false }
+  for _, ch := range label {
+   if !(ch >= 'a' && ch <= 'z' || ch >= 'A' && ch <= 'Z' || ch >= '0' && ch <= '9' || ch == '-') { return false }
+  }
+ }
+ return true
 }
