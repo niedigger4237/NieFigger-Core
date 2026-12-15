@@ -84,6 +84,7 @@ const defaultH3ExchangeTimeout = 5 * time.Second
 type h3ExchangeOptions struct {
 	timeout time.Duration
 	stage func(string)
+	diagnostic func(string)
 }
 
 func h3ExchangeTimeout(configured time.Duration) time.Duration {
@@ -100,13 +101,23 @@ func connectTunnel(ctx context.Context, dialer N.Dialer, tlsConfig aTLS.Config, 
 		return ConnectTunnelH2(ctx, dialer, tlsConfig, h2Endpoint, connectUri)
 	}
 
-	udpConn, conn, err := dialQUICWithMode(ctx, dialer, tlsConfig, quicConfig, endpoint, congestionControl, true, udpReady)
-	if err != nil {
-		return nil, nil, nil, err
-	}
-	// Start the exchange budget only after authenticated QUIC is available.
 	var exchange h3ExchangeOptions
 	if len(exchangeOptions) > 0 { exchange = exchangeOptions[0] }
+	var trace *h3SetupTrace
+	if exchange.diagnostic != nil {
+		quicConfig, trace = withH3SetupTrace(quicConfig)
+	}
+	udpConn, conn, err := dialQUICWithMode(ctx, dialer, tlsConfig, quicConfig, endpoint, congestionControl, true, udpReady)
+	report := func(phase string) {
+		if trace != nil { exchange.diagnostic(trace.summary(phase, conn)) }
+	}
+	if trace != nil { defer trace.stop() }
+	if err != nil {
+		report("quic_failed")
+		return nil, nil, nil, err
+	}
+	report("quic_ready")
+	// Start the exchange budget only after authenticated QUIC is available.
 	stage := func(s string) { if exchange.stage != nil { exchange.stage(s) } }
 	stage("QUIC ready")
 	ctx, cancel := context.WithTimeout(ctx, h3ExchangeTimeout(exchange.timeout))
@@ -137,12 +148,14 @@ func connectTunnel(ctx context.Context, dialer N.Dialer, tlsConfig aTLS.Config, 
 		}
 	}
 	if err != nil {
+		report("settings_failed")
 		stop()
 		_ = conn.CloseWithError(0, "HTTP/3 SETTINGS failed")
 		_ = tr.Close()
 		_ = udpConn.Close()
 		return nil, nil, nil, fmt.Errorf("MASQUE H3 HTTP/3 SETTINGS: %w", err)
 	}
+	report("settings_ready")
 	stage("HTTP/3 SETTINGS ready")
 
 	template, err := uritemplate.New(connectUri)
@@ -159,6 +172,7 @@ func connectTunnel(ctx context.Context, dialer N.Dialer, tlsConfig aTLS.Config, 
 	stage("CONNECT-IP request/response")
 	ipConn, rsp, err := connectip.Dial(ctx, hconn, template, "cf-connect-ip", additionalHeaders, true)
 	if err != nil {
+		report("connect_failed")
 		stop()
 		_ = conn.CloseWithError(0, "connect-ip dial failed")
 		_ = tr.Close()
@@ -208,6 +222,7 @@ func connectTunnel(ctx context.Context, dialer N.Dialer, tlsConfig aTLS.Config, 
 		return nil, nil, rsp, fmt.Errorf("MASQUE H3 route advertisement: %w", err)
 	}
 
+	report("connect_ready")
 	stage("CONNECT-IP routes ready")
 	wrapped := newQuicIpConn(ipConn)
 	var closeOnce sync.Once

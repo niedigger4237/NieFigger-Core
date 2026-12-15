@@ -84,6 +84,8 @@ func NewTunnel(ctx context.Context, logger logger.ContextLogger, options TunnelO
 					logger.DebugContext(ctx, "MASQUE H3 UDP socket ready: local=", local, " remote=", endpoint, "; starting QUIC handshake")
 				}, h3ExchangeOptions{timeout: options.HandshakeTimeout, stage: func(stage string) {
 					logger.DebugContext(ctx, "MASQUE H3 ", stage, " after ", time.Since(start).Round(time.Millisecond))
+				}, diagnostic: func(summary string) {
+					logger.DebugContext(ctx, "MASQUE H3 diagnostic: ", summary)
 				}})
 			if rsp != nil {
 				logger.InfoContext(ctx, "MASQUE ", transport, " CONNECT status=", rsp.StatusCode)
