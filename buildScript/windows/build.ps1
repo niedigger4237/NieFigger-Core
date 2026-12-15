@@ -8,7 +8,7 @@ $env:GOWORK = 'off'
 $env:GOOS = 'windows'
 $env:GOARCH = 'amd64'
 $env:CGO_ENABLED = '0'
-$tags = 'with_gvisor,with_quic,with_dhcp,with_wireguard,with_utls,with_clash_api,badlinkname,tfogo_checklinkname0'
+$tags = 'with_gvisor,with_quic,with_dhcp,with_wireguard,with_utls,with_clash_api,badlinkname,tfogo_checklinkname0,with_masque'
 function Invoke-Checked {
     param([scriptblock]$Command)
     & $Command
@@ -46,6 +46,7 @@ try {
     Invoke-Checked { go build -mod=readonly -trimpath -buildvcs=false "-tags=$tags" "-ldflags=$ldflags" -o $exe ./cmd/sing-box }
     $versionOutput = & $exe version
     if ($LASTEXITCODE -ne 0 -or ($versionOutput -join "`n") -notmatch 'windows/amd64') { throw 'Unexpected runtime version' }
+    if (($versionOutput -join "`n") -notmatch 'with_masque') { throw 'MASQUE build tag missing' }
     $versionOutput | Set-Content -Encoding utf8 (Join-Path $out 'version.txt')
     $metadata = go version -m $exe
     if ($LASTEXITCODE -ne 0) { throw 'Cannot inspect binary metadata' }
