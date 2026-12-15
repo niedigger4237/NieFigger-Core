@@ -22,3 +22,21 @@ Add TestNFWindowsDNSCacheBaseline in include: real Box lifecycle, private UDP DN
 5D — Wire opt-in Windows provider into CLI and DNS router; preserve static config and rule-set scope checks, isolate Android options. Real cold/warm restart and physical transition tests, split DNS, TTL, clear, unknown context, unavailable/locked/invalid storage and recovery. Define user-visible behavior with native/local DNS, DoH/DoT, and network handover separately. No GUI yet.
 
 References to verify during implementation: Microsoft GetAdaptersAddresses, GetBestRoute2, NotifyIpInterfaceChange, NotifyRouteChange2, Windows file security/reparse APIs; pinned sing-box/sing-tun source. No runtime code changed in 5A.
+
+
+## 5A result and upstream comparison
+
+General Windows CI 49476391485 succeeded (including uncached ./include package tests); Wintun CI 49476391479 all four jobs succeeded. Add explicit verbose DNS baseline step for per-test evidence.
+
+Compared official SagerNet/sing-box v1.14.6 and Extended ec8956ae07d2c0103b19d56b02f0c798e802a68b with NF Core: local.go, source_windows.go, systemconfig/config.go and network_environment_windows.go are identical. Pinned sing-tun adc31e26d330 monitor_windows.go and monitor.go are identical; shared monitor has NF scheduling/close fencing. Windows default-interface selection currently samples IPv4 routes; the existing environment uses FNV64a over gateway/SSID/gateway MAC, not complete scoped admission. Upstream cache uses disk or memory; NF scoped client supports both and clear/generation fences.
+
+## 5B.1 — Conservative identity model (pending CI)
+
+Add Windows-only canonical SHA-256 physical snapshot model with explicitly complete dual-family sampling, unambiguous selected routes, adapter and network GUIDs, gateway IP and unicast MAC, canonical subnet prefixes and ordered DNS servers. Reject incomplete, missing or ambiguous data, loopback and legacy site-local DNS placeholders. Preserve DNS order, normalize address zones only within an already validated adapter, avoid volatile host addresses and interface indices. Tests cover equivalent snapshots, changed identities, missing families and unsafe input. This is a candidate model only, not a live observer or a proof of physical identity: native sampler must verify adapter type/ownership, actual routes, compartment, DNS provenance and neighbor state, and handle notification races, address/DNS changes and startup/shutdown before any cache admission. No runtime wiring; existing DNS behavior unchanged. A strict policy may decline persistence on some legitimate Windows networks.
+
+References:
+- https://github.com/SagerNet/sing-box/blob/v1.14.6/route/network_environment_windows.go
+- https://github.com/SagerNet/sing-tun/blob/adc31e26d330/monitor_windows.go
+- https://learn.microsoft.com/en-us/windows/win32/api/iptypes/ns-iptypes-ip_adapter_addresses_lh
+- https://learn.microsoft.com/en-us/windows/win32/api/netioapi/nf-netioapi-getipforwardtable2
+- https://learn.microsoft.com/en-us/windows/win32/api/netioapi/nf-netioapi-notifyunicastipaddresschange
