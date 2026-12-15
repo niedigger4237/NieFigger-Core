@@ -108,3 +108,68 @@ func TestNFProtonTCPNewStreamHasNoCompressionState(t *testing.T) {
 	if err := fresh.WritePacket(&w, protonTestData(1, 1)); err != nil { t.Fatal(err) }
 	if binary.BigEndian.Uint16(w.Bytes()) != 48 { t.Fatal("fresh stream compressed first record") }
 }
+
+// Captures Write calls, rather than just the final byte stream. The golden
+// headers below are independent constants from Proton's normal/data format:
+// first two bits select full (00) or compressed (10), remaining bits are size.
+type protonRecordingWriter struct {
+	calls [][]byte
+}
+
+func (w *protonRecordingWriter) Write(p []byte) (int, error) {
+	w.calls = append(w.calls, append([]byte(nil), p...))
+	return len(p), nil
+}
+
+func TestNFProtonTCPReferenceFrameWriteBoundary(t *testing.T) {
+	var c protonTCPCodec
+	initiation := make([]byte, 148)
+	initiation[0] = 1
+	response := make([]byte, 92)
+	response[0] = 2
+	cookie := make([]byte, 64)
+	cookie[0] = 3
+	// Distinct deterministic contents expose offsets or accidental truncation;
+	// these are synthetic framing fixtures, not valid encrypted handshakes.
+	for _, packet := range [][]byte{initiation, response, cookie} {
+		for i := 4; i < len(packet); i++ { packet[i] = byte(i) }
+	}
+	firstData := protonTestData(23, 0)
+	secondData := protonTestData(23, 1)
+	afterControl := protonTestData(23, 2)
+	vectors := []struct {
+		packet []byte
+		header [2]byte
+		payload []byte
+	}{
+		{initiation, [2]byte{0x00, 0x94}, initiation},
+		{response, [2]byte{0x00, 0x5c}, response},
+		{cookie, [2]byte{0x00, 0x40}, cookie},
+		{firstData, [2]byte{0x00, 0x30}, firstData},
+		{secondData, [2]byte{0x80, 0x20}, secondData[16:]},
+		{initiation, [2]byte{0x00, 0x94}, initiation},
+		// Force a full data header after control traffic, deliberately more
+		// conservative than the reference sender and valid for its decoder.
+		{afterControl, [2]byte{0x00, 0x30}, afterControl},
+	}
+	var w protonRecordingWriter
+	for i, v := range vectors {
+		if err := c.WritePacket(&w, v.packet); err != nil { t.Fatal(err) }
+		if len(w.calls) != i+1 { t.Fatalf("frame %d: %d writes", i, len(w.calls)) }
+		want := append(append([]byte(nil), v.header[:]...), v.payload...)
+		if !bytes.Equal(w.calls[i], want) { t.Fatalf("frame %d mismatch", i) }
+	}
+}
+
+type protonPartialErrorWriter struct{}
+func (protonPartialErrorWriter) Write(p []byte) (int, error) {
+	return 1, io.ErrUnexpectedEOF
+}
+
+func TestNFProtonTCPReferencePartialWriteDoesNotCommit(t *testing.T) {
+	var c protonTCPCodec
+	if err := c.WritePacket(io.Discard, protonTestData(23, 0)); err != nil { t.Fatal(err) }
+	before := c.tx
+	if err := c.WritePacket(protonPartialErrorWriter{}, protonTestData(23, 1)); !errors.Is(err, io.ErrUnexpectedEOF) { t.Fatal(err) }
+	if c.tx != before { t.Fatal("state changed on partial write") }
+}

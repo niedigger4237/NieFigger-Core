@@ -30,6 +30,8 @@ type protonTCPState struct {
 type protonTCPCodec struct {
 	tx protonTCPState
 	rx protonTCPState
+	// Reused under the stream TX lock; independent of RX state.
+	txFrame []byte
 }
 
 func protonTCPIsData(p []byte) bool {
@@ -57,12 +59,18 @@ func (c *protonTCPCodec) WritePacket(w io.Writer, p []byte) error {
 		// traffic, so peer and sender cannot disagree about implicit counters.
 		next.valid = false
 	}
-	var header [2]byte
-	binary.BigEndian.PutUint16(header[:], kind<<14|uint16(len(payload)))
-	if err := protonTCPWriteAll(w, header[:]); err != nil {
-		return err
+	// Match Proton's normal write boundary: send the complete TunSafe record
+	// in one Write when possible. TCP may still split or coalesce segments.
+	// Keep the existing short-write loop and commit state only on success.
+	frameSize := 2 + len(payload)
+	if cap(c.txFrame) < frameSize {
+		c.txFrame = make([]byte, frameSize)
+	} else {
+		c.txFrame = c.txFrame[:frameSize]
 	}
-	if err := protonTCPWriteAll(w, payload); err != nil {
+	binary.BigEndian.PutUint16(c.txFrame[:2], kind<<14|uint16(len(payload)))
+	copy(c.txFrame[2:], payload)
+	if err := protonTCPWriteAll(w, c.txFrame); err != nil {
 		return err
 	}
 	c.tx = next
