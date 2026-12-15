@@ -1,4 +1,4 @@
-name: NF Core Proton TCP codec
+name: NF Core Proton TCP transport
 on:
   push:
     branches: [experiment/nf-core-proton-tcp]
@@ -26,3 +26,9 @@ jobs:
           GOTOOLCHAIN: local
           GOWORK: 'off'
         run: go test -race -count=20 -v nf_proton_tcp_codec.go nf_proton_tcp_codec_test.go
+      - name: Native TCP bind and WireGuard regressions
+        working-directory: source/sing-box
+        env:
+          GOTOOLCHAIN: local
+          GOWORK: 'off'
+        run: go test -mod=readonly -race -count=3 -timeout=5m -tags 'with_gvisor,with_quic,with_dhcp,with_wireguard,with_utls,with_clash_api,badlinkname,tfogo_checklinkname0' -run '^(TestNFProtonTCP|TestNFPatch0025)' -v ./transport/wireguard
