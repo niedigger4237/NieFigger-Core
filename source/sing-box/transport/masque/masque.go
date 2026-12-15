@@ -117,7 +117,7 @@ func ConnectTunnel(ctx context.Context, dialer N.Dialer, tlsConfig aTLS.Config, 
 		if strings.Contains(err.Error(), "tls: access denied") {
 			return nil, nil, nil, errors.New("login failed! Please double-check if your tls key and cert is enrolled in the Cloudflare Access service")
 		}
-		return nil, nil, rsp, fmt.Errorf("failed to dial connect-ip: %w", err)
+		return nil, nil, rsp, fmt.Errorf("MASQUE H3 CONNECT-IP: %w", err)
 	}
 	if rsp == nil || rsp.StatusCode != http.StatusOK || ipConn == nil {
 		stop()
@@ -154,7 +154,7 @@ func ConnectTunnel(ctx context.Context, dialer N.Dialer, tlsConfig aTLS.Config, 
 		_ = tr.Close()
 		_ = conn.CloseWithError(0, "CONNECT setup failed")
 		_ = udpConn.Close()
-		return nil, nil, rsp, err
+		return nil, nil, rsp, fmt.Errorf("MASQUE H3 route advertisement: %w", err)
 	}
 
 	wrapped := newQuicIpConn(ipConn)
@@ -187,7 +187,7 @@ func dialQUIC(ctx context.Context, dialer N.Dialer, tlsConfig aTLS.Config, quicC
 		),
 	)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, fmt.Errorf("MASQUE H3 UDP socket: %w", err)
 	}
 	tlsConfig = tlsConfig.Clone()
 	tlsConfig.SetNextProtos([]string{http3.NextProtoH3})
@@ -199,7 +199,7 @@ func dialQUIC(ctx context.Context, dialer N.Dialer, tlsConfig aTLS.Config, quicC
 	)
 	if err != nil {
 		_ = udpConn.Close()
-		return nil, nil, err
+		return nil, nil, fmt.Errorf("MASQUE H3 QUIC handshake: %w", err)
 	}
 	if conn.ConnectionState().TLS.NegotiatedProtocol != http3.NextProtoH3 {
 		_ = conn.CloseWithError(0, "invalid ALPN")

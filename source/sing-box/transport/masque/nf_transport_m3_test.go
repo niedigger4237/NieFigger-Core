@@ -14,6 +14,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -182,3 +183,51 @@ func TestNFMasqueTransportMismatch(t *testing.T) {
 // Keep the imports used by the peer verification and cancellation contracts.
 var _ = x509.ErrUnsupportedAlgorithm
 var _ = errors.Is
+
+type nfH2PipeDialer struct { nfLoopDialer; conn net.Conn }
+
+func (d nfH2PipeDialer) DialContext(context.Context, string, M.Socksaddr) (net.Conn, error) {
+	return d.conn, nil
+}
+
+// A peer may finish TLS but never consume the HTTP/2 preface. A net.Pipe
+// has no send buffer, so the preface write must be interrupted on cancellation.
+func TestNFMasqueH2CancelBlockedPreface(t *testing.T) {
+	conf, cert := nfTLS(t)
+	client, server := net.Pipe()
+	defer client.Close()
+	defer server.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	ready := make(chan error, 1)
+	go func() {
+		peer := tls.Server(server, &tls.Config{
+			Certificates: []tls.Certificate{cert}, ClientAuth: tls.RequireAnyClientCert,
+			NextProtos: []string{"h2"}, SessionTicketsDisabled: true,
+		})
+		ready <- peer.HandshakeContext(ctx)
+	}()
+	result := make(chan error, 1)
+	go func() {
+		c, ip, _, err := ConnectTunnelH2(ctx, nfH2PipeDialer{conn: client}, conf,
+			&net.TCPAddr{IP: net.IPv4(127,0,0,1), Port:443}, "https://localhost")
+		if c != nil { _ = c.Close() }
+		if ip != nil { _ = ip.Close() }
+		result <- err
+	}()
+	select {
+	case err := <-ready:
+		if err != nil { t.Fatal(err) }
+	case <-ctx.Done():
+		t.Fatal("TLS handshake did not complete")
+	}
+	cancel()
+	select {
+	case err := <-result:
+		if !errors.Is(err, context.Canceled) || !strings.Contains(err.Error(), "H2") {
+			t.Fatalf("expected staged cancellation, got %v", err)
+		}
+	case <-time.After(2*time.Second):
+		t.Fatal("H2 setup failed to stop on cancellation")
+	}
+}

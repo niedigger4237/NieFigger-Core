@@ -70,9 +70,22 @@ func NewTunnel(ctx context.Context, logger logger.ContextLogger, options TunnelO
 	t := &Tunnel{ctx:ctx, cancel:cancel, logger:logger, options:options, device:device}
 	dial := func(endpoint net.Addr, useHTTP2 bool) tunnelConnectFunc {
 		return func(ctx context.Context) (io.Closer, IpConn, *http.Response, error) {
-			return ConnectTunnel(ctx, options.Dialer, options.TLSConfig,
+			transport := "H3"
+			if useHTTP2 { transport = "H2" }
+			start := time.Now()
+			logger.InfoContext(ctx, "MASQUE ", transport, " attempt to ", endpoint)
+			closer, conn, rsp, err := ConnectTunnel(ctx, options.Dialer, options.TLSConfig,
 				DefaultQuicConfig(options.UDPKeepalivePeriod, options.UDPInitialPacketSize),
 				"https://cloudflareaccess.com", endpoint, useHTTP2, options.CongestionControl)
+			if rsp != nil {
+				logger.InfoContext(ctx, "MASQUE ", transport, " CONNECT status=", rsp.StatusCode)
+			}
+			if err != nil {
+				logger.DebugContext(ctx, "MASQUE ", transport, " setup failed after ", time.Since(start).Round(time.Millisecond))
+			} else {
+				logger.InfoContext(ctx, "MASQUE ", transport, " setup completed after ", time.Since(start).Round(time.Millisecond))
+			}
+			return closer, conn, rsp, err
 		}
 	}
 	t.connect = dial(options.Endpoint, options.UseHTTP2)

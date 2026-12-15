@@ -40,16 +40,21 @@ func ConnectTunnelH2(ctx context.Context, dialer N.Dialer, tlsConfig aTLS.Config
 
 	conn, err := dialer.DialContext(ctx, N.NetworkTCP, M.SocksaddrFromNetIP(endpoint.AddrPort()))
 	if err != nil {
-		return nil, nil, nil, err
+		return nil, nil, nil, fmt.Errorf("MASQUE H2 TCP dial: %w", err)
 	}
+	// Bound all setup I/O, including HTTP/2 client preface/SETTINGS writes.
+	// Detach the callback only after CONNECT succeeds; the session then owns conn.
+	stopClose := context.AfterFunc(ctx, func() { _ = conn.Close() })
+	defer stopClose()
 	tlsConn, err := tlsConfig.Client(conn)
 	if err != nil {
 		_ = conn.Close()
-		return nil, nil, nil, err
+		return nil, nil, nil, fmt.Errorf("MASQUE H2 TLS setup: %w", err)
 	}
 	if err = tlsConn.HandshakeContext(ctx); err != nil {
 		_ = conn.Close()
-		return nil, nil, nil, err
+		if ctx.Err() != nil { err = ctx.Err() }
+		return nil, nil, nil, fmt.Errorf("MASQUE H2 TLS handshake: %w", err)
 	}
 
 	if tlsConn.ConnectionState().NegotiatedProtocol != "h2" {
@@ -62,7 +67,8 @@ func ConnectTunnelH2(ctx context.Context, dialer N.Dialer, tlsConfig aTLS.Config
 	cc, err := tr.NewClientConn(tlsConn)
 	if err != nil {
 		_ = tlsConn.Close()
-		return nil, nil, nil, fmt.Errorf("connect-ip: failed to create client connection: %w", err)
+		if ctx.Err() != nil { err = ctx.Err() }
+		return nil, nil, nil, fmt.Errorf("MASQUE H2 HTTP/2 preface: %w", err)
 	}
 
 	additionalHeaders := http.Header{
@@ -90,6 +96,14 @@ func ConnectTunnelH2(ctx context.Context, dialer N.Dialer, tlsConfig aTLS.Config
 		return nil, nil, rsp, fmt.Errorf("failed to dial connect-ip: %v", rsp.Status)
 	}
 
+	stopped := stopClose()
+	if !stopped || ctx.Err() != nil {
+		_ = cc.Close()
+		_ = ipConn.Close()
+		err := ctx.Err()
+		if err == nil { err = context.Canceled }
+		return nil, nil, rsp, fmt.Errorf("MASQUE H2 CONNECT canceled: %w", err)
+	}
 	return cc, ipConn, rsp, nil
 }
 
