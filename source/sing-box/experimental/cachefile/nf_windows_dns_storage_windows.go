@@ -15,6 +15,14 @@ import (
 
 const nfWindowsDNSCacheDir = "nf-windows-dns-cache-v1"
 
+var (
+	errNFWindowsDNSReparse = fmt.Errorf("DNS storage reparse point: %w", os.ErrPermission)
+	errNFWindowsDNSHardLink = fmt.Errorf("DNS storage link count: %w", os.ErrPermission)
+	errNFWindowsDNSSize = fmt.Errorf("DNS storage exceeds size limit: %w", os.ErrInvalid)
+	errNFWindowsDNSTruncated = fmt.Errorf("DNS storage truncated: %w", os.ErrInvalid)
+	errNFWindowsDNSACL = fmt.Errorf("DNS storage ACL or owner rejected: %w", os.ErrPermission)
+)
+
 // This experimental storage backend only admits a pre-created, DNS-only
 // database. The eventual app/service owns preparation and recovery. Never
 // create, unlink, repair ACLs or replace a file from this open path.
@@ -70,7 +78,8 @@ func nfWindowsDNSOpenRelative(parent windows.Handle, name string, directory bool
 	}
 	var iosb windows.IO_STATUS_BLOCK
 	var handle windows.Handle
-	access := uint32(windows.GENERIC_READ | windows.GENERIC_WRITE | windows.READ_CONTROL)
+	// NtCreateFile requires SYNCHRONIZE explicitly for synchronous I/O.
+	access := uint32(windows.GENERIC_READ | windows.GENERIC_WRITE | windows.READ_CONTROL | windows.SYNCHRONIZE)
 	options := uint32(windows.FILE_NON_DIRECTORY_FILE | windows.FILE_SYNCHRONOUS_IO_NONALERT | windows.FILE_OPEN_REPARSE_POINT)
 	if directory {
 		access = windows.FILE_TRAVERSE | windows.FILE_READ_ATTRIBUTES | windows.READ_CONTROL | windows.SYNCHRONIZE
@@ -96,22 +105,24 @@ func nfWindowsDNSInspectHandle(handle windows.Handle, directory bool) (windows.B
 	if err := windows.GetFileInformationByHandle(handle, &info); err != nil {
 		return info, err
 	}
-	if info.FileAttributes&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0 ||
-		(info.FileAttributes&windows.FILE_ATTRIBUTE_DIRECTORY != 0) != directory {
+	if info.FileAttributes&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+		return info, errNFWindowsDNSReparse
+	}
+	if (info.FileAttributes&windows.FILE_ATTRIBUTE_DIRECTORY != 0) != directory {
 		return info, os.ErrPermission
 	}
 	if !directory {
 		if info.NumberOfLinks != 1 {
-			return info, os.ErrPermission
+			return info, errNFWindowsDNSHardLink
 		}
 		size := uint64(info.FileSizeHigh)<<32 | uint64(info.FileSizeLow)
 		if size > maxOptionalRootDNSFileBytes {
-			return info, os.ErrInvalid
+			return info, errNFWindowsDNSSize
 		}
 		// Empty pre-created files may be initialized by bbolt. Reject an
 		// obviously truncated nonempty file without writing anything.
 		if size != 0 && size < 4096 {
-			return info, os.ErrInvalid
+			return info, errNFWindowsDNSTruncated
 		}
 	}
 	return info, nil
@@ -127,19 +138,19 @@ func nfWindowsDNSCheckACL(handle windows.Handle, user *windows.SID) error {
 		return err
 	}
 	if sd == nil || !sd.IsValid() {
-		return os.ErrPermission
+		return errNFWindowsDNSACL
 	}
 	owner, _, err := sd.Owner()
 	if err != nil || owner == nil || !owner.Equals(user) {
-		return os.ErrPermission
+		return errNFWindowsDNSACL
 	}
 	control, _, err := sd.Control()
 	if err != nil || control&windows.SE_DACL_PROTECTED == 0 {
-		return os.ErrPermission
+		return errNFWindowsDNSACL
 	}
 	dacl, _, err := sd.DACL()
 	if err != nil || dacl == nil || dacl.AceCount == 0 {
-		return os.ErrPermission
+		return errNFWindowsDNSACL
 	}
 	userAllowed := false
 	for i := uint32(0); i < uint32(dacl.AceCount); i++ {
@@ -150,20 +161,20 @@ func nfWindowsDNSCheckACL(handle windows.Handle, user *windows.SID) error {
 		if ace == nil || ace.Header.AceType != windows.ACCESS_ALLOWED_ACE_TYPE ||
 			ace.Header.AceFlags&(windows.INHERITED_ACE|windows.INHERIT_ONLY_ACE) != 0 ||
 			ace.Header.AceSize < 16 {
-			return os.ErrPermission
+			return errNFWindowsDNSACL
 		}
 		sid := (*windows.SID)(unsafe.Pointer(&ace.SidStart))
 		if !sid.IsValid() {
-			return os.ErrPermission
+			return errNFWindowsDNSACL
 		}
 		if sid.Equals(user) {
 			userAllowed = true
 		} else if !sid.IsWellKnown(windows.WinLocalSystemSid) {
-			return os.ErrPermission
+			return errNFWindowsDNSACL
 		}
 	}
 	if !userAllowed {
-		return os.ErrPermission
+		return errNFWindowsDNSACL
 	}
 	runtime.KeepAlive(sd)
 	return nil
@@ -221,7 +232,7 @@ func nfOpenPreparedWindowsDNSFile(path string, _ int, _ os.FileMode) (*os.File, 
 		directory := i < len(parts)-1
 		handle, err := nfWindowsDNSOpenRelative(parent, part, directory)
 		if err != nil {
-			return nil, fmt.Errorf("open prepared Windows DNS component: %w", err)
+			return nil, fmt.Errorf("open prepared Windows DNS component %d (directory=%t): %w", i, directory, err)
 		}
 		handles = append(handles, handle)
 		if _, err := nfWindowsDNSInspectHandle(handle, directory); err != nil {

@@ -2,6 +2,7 @@ package cachefile
 
 import (
 	"bytes"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -112,14 +113,34 @@ func TestNFWindowsDNSStorageRejectsUnsafeFiles(t *testing.T) {
 			case "truncated":
 				if err := os.WriteFile(path, []byte("truncated"), 0600); err != nil { t.Fatal(err) }
 			}
+			var want error
+			switch kind {
+			case "public-dir", "public-file":
+				want = errNFWindowsDNSACL
+			case "hardlink":
+				want = errNFWindowsDNSHardLink
+			case "oversize":
+				want = errNFWindowsDNSSize
+			case "truncated":
+				want = errNFWindowsDNSTruncated
+			case "symlink":
+				want = errNFWindowsDNSReparse
+			case "missing":
+				want = windows.STATUS_OBJECT_NAME_NOT_FOUND
+			}
 			if file, err := nfOpenPreparedWindowsDNSFile(path, 0, 0); err == nil {
 				file.Close()
 				t.Fatal("unsafe file admitted")
+			} else if !errors.Is(err, want) {
+				t.Fatalf("file rejected for wrong reason: got %v, want %v", err, want)
 			}
 			if db, err := nfOpenWindowsDNSDatabase(path); err == nil {
 				db.Close()
 				t.Fatal("unsafe database admitted")
+			} else if !errors.Is(err, want) {
+				t.Fatalf("database rejected for wrong reason: got %v, want %v", err, want)
 			}
+			t.Logf("PASS exact storage rejection: %s", kind)
 			if kind == "missing" {
 				if _, err := os.Stat(path); !os.IsNotExist(err) {
 					t.Fatal("missing file created")
