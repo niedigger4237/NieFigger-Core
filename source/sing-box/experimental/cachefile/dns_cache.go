@@ -26,7 +26,8 @@ func (c *CacheFile) StoreDNS() bool {
 }
 
 func (c *CacheFile) LoadDNSCache(transportName string, qName string, qType uint16) (rawMessage []byte, expireAt time.Time, loaded bool) {
-	if c.optionalRootDNSFailed.Load() {
+	if c.optionalRootDNSFailed.Load() ||
+		(c.optionalWindowsDNSOpen != nil && !validOptionalWindowsDNSNamespace(transportName)) {
 		return nil, time.Time{}, false
 	}
 	c.saveDNSCacheAccess.RLock()
@@ -65,7 +66,11 @@ func (c *CacheFile) LoadDNSCache(transportName string, qName string, qType uint1
 }
 
 func (c *CacheFile) SaveDNSCache(transportName string, qName string, qType uint16, rawMessage []byte, expireAt time.Time) error {
-	if c.optionalRootDNS && c.optionalRootDNSFull.Load() {
+	if c.optionalWindowsDNSOpen != nil &&
+		(c.optionalRootDNSFailed.Load() || !validOptionalWindowsDNSNamespace(transportName)) {
+		return nil
+	}
+	if c.optionalDNSStorage() && c.optionalRootDNSFull.Load() {
 		return nil
 	}
 	err := c.batch(func(tx *bbolt.Tx) error {
@@ -106,7 +111,8 @@ func (c *CacheFile) SaveDNSCacheAsync(transportName string, qName string, qType 
 func (c *CacheFile) queueDNSCacheSave(saveKey saveCacheKey, rawMessage []byte, expireAt time.Time) (uint64, bool) {
 	c.saveDNSCacheAccess.Lock()
 	defer c.saveDNSCacheAccess.Unlock()
-	if c.dnsCacheClosed || c.optionalRootDNSFailed.Load() || c.optionalRootDNSFull.Load() {
+	if c.dnsCacheClosed || c.optionalRootDNSFailed.Load() || c.optionalRootDNSFull.Load() ||
+		(c.optionalWindowsDNSOpen != nil && !validOptionalWindowsDNSNamespace(saveKey.TransportName)) {
 		return c.dnsCacheEpoch, false
 	}
 	entry, exists := c.saveDNSCache[saveKey]
@@ -261,7 +267,8 @@ func (c *CacheFile) cleanupDNSCache() {
 		}
 		var emptyTransports [][]byte
 		err := bucket.ForEachBucket(func(transportName []byte) error {
-			if c.optionalRootDNS && !validOptionalRootDNSNamespace(string(transportName)) {
+			if (c.optionalRootDNS && !validOptionalRootDNSNamespace(string(transportName))) ||
+				(c.optionalWindowsDNSOpen != nil && !validOptionalWindowsDNSNamespace(string(transportName))) {
 				emptyTransports = append(emptyTransports, append([]byte(nil), transportName...))
 				return nil
 			}
@@ -397,11 +404,11 @@ func (c *CacheFile) cleanupRDRC() {
 // and stop admitting writes for this core lifetime. Existing TTL cleanup still
 // runs. The next start can reuse free pages without deleting the database.
 func (c *CacheFile) handleOptionalRootDNSWriteError(err error) error {
-	if !c.optionalRootDNS || !errors.Is(err, bboltErrors.ErrMaxSizeReached) {
+	if !c.optionalDNSStorage() || !errors.Is(err, bboltErrors.ErrMaxSizeReached) {
 		return err
 	}
 	if c.optionalRootDNSFull.CompareAndSwap(false, true) && c.logger != nil {
-		c.logger.Warn("ROOT persistent DNS size limit reached; new disk writes suspended")
+		c.logger.Warn(c.optionalDNSLabel(), " persistent DNS size limit reached; new disk writes suspended")
 	}
 	return nil
 }
@@ -409,7 +416,14 @@ func (c *CacheFile) handleOptionalRootDNSWriteError(err error) error {
 // Keep valid scoped buckets until their TTL/optimistic retention expires.
 // Switching networks must not erase a still-valid compatible disk cache.
 func validOptionalRootDNSNamespace(name string) bool {
-	const marker = "\x02nf-root-v1:"
+	return validOptionalDNSNamespace(name, "\x02nf-root-v1:")
+}
+
+func validOptionalWindowsDNSNamespace(name string) bool {
+	return validOptionalDNSNamespace(name, "\x02nf-windows-v1:")
+}
+
+func validOptionalDNSNamespace(name, marker string) bool {
 	index := strings.LastIndex(name, marker)
 	if index < 0 { return false }
 	fingerprint := name[index+len(marker):]

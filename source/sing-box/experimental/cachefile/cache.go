@@ -51,6 +51,8 @@ type CacheFile struct {
 	storeRDRC          bool
 	storeDNS           bool
 	optionalRootDNS    bool
+	// Non-nil only after explicit Windows DNS-only storage admission.
+	optionalWindowsDNSOpen func(string) (*bbolt.DB, error)
 	optionalRootDNSFailed atomic.Bool
 	optionalRootDNSFull atomic.Bool
 	storeWARPConfig    bool
@@ -157,12 +159,15 @@ func (c *CacheFile) Start(stage adapter.StartStage, scope *adapter.Scope) error 
 	case adapter.StartStateInitialize:
 		err := c.start()
 		if err != nil {
-			if !c.optionalRootDNS {
+			if !c.optionalDNSStorage() {
 				return err
 			}
 			c.storeDNS = false
+			if c.optionalWindowsDNSOpen != nil {
+				c.optionalRootDNSFailed.Store(true)
+			}
 			if c.logger != nil {
-				c.logger.Warn("ROOT persistent DNS database unavailable; using memory cache")
+				c.logger.Warn(c.optionalDNSLabel(), " persistent DNS database unavailable; using memory cache")
 			}
 			return nil
 		}
@@ -192,7 +197,26 @@ func (c *CacheFile) startCacheCleanup() {
 	}
 }
 
+func (c *CacheFile) optionalDNSStorage() bool {
+	return c.optionalRootDNS || c.optionalWindowsDNSOpen != nil
+}
+
+func (c *CacheFile) optionalDNSLabel() string {
+	if c.optionalWindowsDNSOpen != nil {
+		return "Windows"
+	}
+	return "ROOT"
+}
+
 func (c *CacheFile) start() error {
+	if c.optionalWindowsDNSOpen != nil {
+		db, err := c.optionalWindowsDNSOpen(c.path)
+		if err != nil {
+			return err
+		}
+		c.DB = db
+		return nil
+	}
 	if c.optionalRootDNS {
 		return c.startOptionalRootDNS()
 	}
@@ -334,14 +358,14 @@ func (c *CacheFile) resetDB(failedDB *bbolt.DB, reason any) {
 	if c.DB != failedDB {
 		return
 	}
-	if c.optionalRootDNS {
-		// Never unlink or recreate a ROOT cache from a runtime error.
+	if c.optionalDNSStorage() {
+		// Never unlink or recreate a private DNS cache from a runtime error.
 		// The next verified app preparation can decide how to recover it.
 		c.optionalRootDNSFailed.Store(true)
 		c.DB = nil
 		_ = failedDB.Close()
 		if c.logger != nil {
-			c.logger.Warn("ROOT persistent DNS database failed; disk cache bypassed")
+			c.logger.Warn(c.optionalDNSLabel(), " persistent DNS database failed; disk cache bypassed")
 		}
 		return
 	}

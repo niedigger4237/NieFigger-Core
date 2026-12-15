@@ -25,6 +25,22 @@ var (
 	errNFWindowsDNSCorrupt = fmt.Errorf("DNS storage read-only integrity check failed: %w", os.ErrInvalid)
 )
 
+// EnableOptionalWindowsDNS is an explicit pre-initialize admission step.
+// Callers must reject an error, never fall through to ordinary disk storage.
+// No JSON/Box/CLI caller is enabled until scoped DNS integration is ready.
+func (c *CacheFile) EnableOptionalWindowsDNS() error {
+	if c.optionalRootDNS || c.optionalWindowsDNSOpen != nil || !c.storeDNS ||
+		c.storeFakeIP || c.storeRDRC || c.storeWARPConfig || c.storeMASQUEConfig || c.storeSubscriptions ||
+		c.disableExpire || c.DB != nil {
+		return os.ErrPermission
+	}
+	if _, _, err := nfWindowsDNSPathParts(c.path); err != nil {
+		return err
+	}
+	c.optionalWindowsDNSOpen = nfOpenWindowsDNSDatabase
+	return nil
+}
+
 // This experimental storage backend only admits a pre-created, DNS-only
 // database. The eventual app/service owns preparation and recovery. Never
 // create, unlink, repair ACLs or replace a file from this open path.
