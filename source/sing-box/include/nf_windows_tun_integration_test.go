@@ -1034,3 +1034,284 @@ func TestNFWindowsStrictRouteIsolatedIPv6(t *testing.T) {
 		})
 	}
 }
+
+
+// The child is copied to a unique executable path so it is never covered by
+// the core's application permit. Only the fixed isolated fixture is accepted.
+func TestNFWindowsIsolatedDNSProbe(t *testing.T) {
+	target := os.Getenv("NF_ISOLATED_DNS_TARGET")
+	if target == "" {
+		t.Skip("internal isolated DNS probe")
+	}
+	if os.Getenv("NF_WINDOWS_ISOLATED_VM_TEST") != "I_HAVE_INDEPENDENT_CONSOLE_AND_SNAPSHOT" ||
+		os.Getenv("CI") != "" || os.Getenv("GITHUB_ACTIONS") != "" {
+		t.Fatal("isolated probe forbidden")
+	}
+	if target != "192.0.2.53" && target != "2001:db8::53" &&
+		target != "198.51.100.77" && target != "2001:db8:1::77" {
+		t.Fatal("invalid isolated DNS destination")
+	}
+	network := os.Getenv("NF_ISOLATED_DNS_NETWORK")
+	if network != "tcp" && network != "udp" {
+		t.Fatal("invalid isolated DNS transport")
+	}
+	req := new(mDNS.Msg)
+	req.SetQuestion("probe.nf-isolated.invalid.", mDNS.TypeA)
+	client := &mDNS.Client{Net: network, Timeout: 4 * time.Second}
+	reply, _, err := client.Exchange(req, net.JoinHostPort(target, "53"))
+	if errors.Is(err, windows.WSAEACCES) {
+		os.Exit(37)
+	}
+	var netErr net.Error
+	if errors.As(err, &netErr) && netErr.Timeout() {
+		os.Exit(38)
+	}
+	if err != nil || reply == nil || !reply.Response || reply.Id != req.Id ||
+		reply.Rcode != mDNS.RcodeSuccess || len(reply.Question) != 1 ||
+		reply.Question[0] != req.Question[0] || len(reply.Answer) != 1 {
+		t.Fatalf("invalid probe response: %v %v", reply, err)
+	}
+	answer, ok := reply.Answer[0].(*mDNS.A)
+	if !ok || answer.Hdr.Name != req.Question[0].Name {
+		t.Fatal("invalid A record")
+	}
+	fmt.Printf("NF_DNS_ANSWER=%s\n", answer.A)
+	os.Exit(0)
+}
+
+// Manual isolated VM only. The peer DNS servers are directly on-link, while
+// the synthetic HTTP/DNS destinations require a default route via Wintun.
+func TestNFWindowsStrictRouteIsolatedFullTunnelDNS(t *testing.T) {
+	if os.Getenv("NF_WINDOWS_ISOLATED_VM_TEST") != "I_HAVE_INDEPENDENT_CONSOLE_AND_SNAPSHOT" {
+		t.Skip("requires isolated disposable VM, independent console and snapshot")
+	}
+	if os.Getenv("GITHUB_ACTIONS") != "" || os.Getenv("CI") != "" {
+		t.Fatal("global Strict Route / full tunnel test is forbidden in CI")
+	}
+	curl, err := exec.LookPath("curl.exe")
+	if err != nil {
+		t.Fatal(err)
+	}
+	executable, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, stack := range []string{"system", "gvisor", "mixed"} {
+		t.Run(stack, func(t *testing.T) {
+			if err := tun.NFTestStrictRouteFiltersAbsent(); err != nil {
+				t.Fatal(err)
+			}
+			// Require an isolated fixture with no pre-existing default routes.
+			// Never redirect the control connection of a networked runner.
+			for _, prefix := range []string{"0.0.0.0/0", "::/0", "198.51.100.77/32", "2001:db8:1::77/128"} {
+				if routes := nfTunRouteAliases(t, prefix); routes != "" {
+					t.Fatalf("unexpected pre-existing route %s: %s", prefix, routes)
+				}
+			}
+			before := nfWindowsNetworkState(t)
+			defer func() {
+				if after := nfWindowsNetworkState(t); after != before {
+					t.Errorf("network state changed: before=%s after=%s", before, after)
+				}
+			}()
+			type probe struct {
+				path, peer, target, network, filter string
+				protocol uint8
+			}
+			var probes []probe
+			binary, err := os.ReadFile(executable)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, family := range []string{"ipv4", "ipv6"} {
+				for _, network := range []string{"tcp", "udp"} {
+					p := probe{path: t.TempDir() + "\\dns-probe.exe", network: network, protocol: 6, filter: "block "+family+" dns"}
+					if network == "udp" {
+						p.protocol = 17
+					}
+					if family == "ipv4" {
+						p.peer, p.target = "192.0.2.53", "198.51.100.77"
+					} else {
+						p.peer, p.target = "2001:db8::53", "2001:db8:1::77"
+					}
+					if err := os.WriteFile(p.path, binary, 0700); err != nil {
+						t.Fatal(err)
+					}
+					probes = append(probes, p)
+				}
+			}
+			runProbe := func(p probe, target string) ([]byte, error) {
+				ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+				defer cancel()
+				cmd := exec.CommandContext(ctx, p.path, "-test.run=^TestNFWindowsIsolatedDNSProbe$", "-test.timeout=10s")
+				cmd.Env = append(os.Environ(), "NF_ISOLATED_DNS_TARGET="+target, "NF_ISOLATED_DNS_NETWORK="+p.network)
+				return cmd.CombinedOutput()
+			}
+			requireAnswer := func(p probe, target, answer string) {
+				t.Helper()
+				out, err := runProbe(p, target)
+				if err != nil || !strings.Contains(string(out), "NF_DNS_ANSWER="+answer+"\n") {
+					t.Fatalf("DNS %s %s expected %s: %v %q", p.network, target, answer, err, out)
+				}
+			}
+			for _, p := range probes {
+				requireAnswer(p, p.peer, "192.0.2.99")
+			}
+
+			name := fmt.Sprintf("NF-Full-Isolated-%d-%s", os.Getpid(), stack)
+			listener, err := net.Listen("tcp4", "127.0.0.1:0")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer listener.Close()
+			httpServer := &http.Server{
+				Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					_, _ = io.WriteString(w, "nf-full-tunnel-fixture")
+				}),
+				ReadHeaderTimeout: 5*time.Second,
+			}
+			defer httpServer.Close()
+			go httpServer.Serve(listener)
+			dnsListener, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer dnsListener.Close()
+			var queries atomic.Int32
+			ready := make(chan struct{})
+			done := make(chan error, 1)
+			dnsServer := &mDNS.Server{
+				PacketConn: dnsListener,
+				NotifyStartedFunc: func() { close(ready) },
+				Handler: mDNS.HandlerFunc(func(w mDNS.ResponseWriter, req *mDNS.Msg) {
+					reply := new(mDNS.Msg)
+					reply.SetReply(req)
+					if len(req.Question) == 1 && req.Question[0].Name == "probe.nf-isolated.invalid." && req.Question[0].Qtype == mDNS.TypeA {
+						reply.Answer = []mDNS.RR{&mDNS.A{Hdr: mDNS.RR_Header{Name: req.Question[0].Name, Rrtype: mDNS.TypeA, Class: mDNS.ClassINET, Ttl: 60}, A: net.IPv4(192, 0, 2, 42)}}
+						queries.Add(1)
+					} else {
+						reply.Rcode = mDNS.RcodeRefused
+					}
+					_ = w.WriteMsg(reply)
+				}),
+			}
+			go func() { done <- dnsServer.ActivateAndServe() }()
+			select {
+			case <-ready:
+			case err := <-done:
+				t.Fatal(err)
+			case <-time.After(5*time.Second):
+				t.Fatal("DNS fixture not ready")
+			}
+			defer func() {
+				ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+				defer cancel()
+				if err := dnsServer.ShutdownContext(ctx); err != nil {
+					t.Error(err)
+				}
+			}()
+			// No route_address or exclusions: exercise the native default route
+			// generation and the original DNSModeHijack WFP policy together.
+			config := fmt.Sprintf(`{
+			  "log":{"level":"debug"},
+			  "inbounds":[{"type":"tun","tag":"tun","interface_name":%q,
+			    "address":["172.29.254.1/30","fd42:29:254::1/126"],"mtu":1400,"stack":%q,
+			    "auto_route":true,"strict_route":true,"dns_mode":"hijack"}],
+			  "dns":{"servers":[{"type":"udp","tag":"fixture","server":"127.0.0.1","server_port":%d,"detour":"local"}],"final":"fixture","disable_cache":true},
+			  "outbounds":[{"type":"direct","tag":"local","inet4_bind_address":"127.0.0.1"}],
+			  "route":{"rules":[
+			    {"inbound":["tun"],"port":[53],"action":"hijack-dns"},
+			    {"inbound":["tun"],"ip_cidr":["198.51.100.77/32","2001:db8:1::77/128"],"action":"route","outbound":"local","override_address":"127.0.0.1"},
+			    {"action":"reject"}
+			  ],"final":"local"}
+			}`, name, stack, dnsListener.LocalAddr().(*net.UDPAddr).Port)
+			ctx := Context(t.Context())
+			var opts option.Options
+			if err := json.UnmarshalContext(ctx, []byte(config), &opts); err != nil {
+				t.Fatal(err)
+			}
+			instance, err := box.New(box.Options{Context: ctx, Options: opts})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var cleanup func() error
+			defer func() {
+				if err := instance.Close(); err != nil {
+					t.Error(err)
+				}
+				if cleanup != nil {
+					if err := cleanup(); err != nil {
+						t.Error(err)
+					}
+				}
+				if err := tun.NFTestStrictRouteFiltersAbsent(); err != nil {
+					t.Error(err)
+				}
+				deadline := time.Now().Add(20*time.Second)
+				for {
+					_, ifaceErr := net.InterfaceByName(name)
+					if nfTunRouteAliases(t, "0.0.0.0/0") == "" && nfTunRouteAliases(t, "::/0") == "" && ifaceErr != nil {
+						break
+					}
+					if time.Now().After(deadline) {
+						t.Error("full tunnel routes or adapter retained")
+						break
+					}
+					time.Sleep(500*time.Millisecond)
+				}
+				for _, p := range probes {
+					requireAnswer(p, p.peer, "192.0.2.99")
+				}
+				t.Log("PASS direct DNS restored after full tunnel close")
+			}()
+			if err := instance.Start(); err != nil {
+				t.Fatal(err)
+			}
+			iface, err := net.InterfaceByName(name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			blocks, verify, err := tun.NFTestReadDNSLeakPolicy(uint32(iface.Index))
+			if err != nil {
+				t.Fatal(err)
+			}
+			cleanup = verify
+			for _, prefix := range []string{"0.0.0.0/0", "::/0"} {
+				if aliases := nfTunRouteAliases(t, prefix); !strings.EqualFold(aliases, name) {
+					t.Fatalf("default route %s not exclusively on Wintun: %q", prefix, aliases)
+				}
+			}
+			t.Log("PASS production dual-stack default routes and six WFP filters")
+			for _, p := range probes {
+				before := queries.Load()
+				out, err := runProbe(p, p.peer)
+				var exitErr *exec.ExitError
+				if !errors.As(err, &exitErr) || (exitErr.ExitCode() != 37 && (p.network != "udp" || exitErr.ExitCode() != 38)) {
+					t.Fatalf("direct DNS %s %s must be blocked: %v %q", p.network, p.peer, err, out)
+				}
+				if err := tun.NFTestWaitDNSAppDrop(blocks[p.filter], p.path, p.protocol); err != nil {
+					t.Fatal(err)
+				}
+				if queries.Load() != before {
+					t.Fatal("direct DNS unexpectedly reached the TUN resolver")
+				}
+				requireAnswer(p, p.target, "192.0.2.42")
+				if queries.Load() != before+1 {
+					t.Fatal("tunneled DNS did not reach the configured resolver exactly once")
+				}
+				t.Logf("PASS production DNS block and permitted tunnel %s %s", p.network, p.peer)
+			}
+			for _, target := range []string{"198.51.100.77", "2001:db8:1::77"} {
+				url := "http://" + net.JoinHostPort(target, fmt.Sprint(listener.Addr().(*net.TCPAddr).Port)) + "/"
+				ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+				out, err := exec.CommandContext(ctx, curl, "--noproxy", "*", "--fail", "--silent", "--show-error", "--max-time", "8", url).CombinedOutput()
+				cancel()
+				if err != nil || string(out) != "nf-full-tunnel-fixture" {
+					t.Fatalf("full tunnel HTTP %s: %v %q", target, err, out)
+				}
+				nfHalfClose(t, target)
+				t.Logf("PASS full tunnel routed TCP %s", target)
+			}
+		})
+	}
+}

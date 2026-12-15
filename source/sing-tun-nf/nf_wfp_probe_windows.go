@@ -273,22 +273,36 @@ func nfStrictSublayer(engine uintptr, key windows.GUID, absent bool) error {
 // policy, not a duplicate test policy. Return a fresh readback closure for
 // after NativeTun.Close; FWP enumeration handles are snapshot-based.
 func NFTestReadStrictRouteFilters(index uint32) (func() error, error) {
+	_, cleanup, err := nfTestReadDualStackStrictRoute(index, false)
+	return cleanup, err
+}
+
+func NFTestReadDNSLeakPolicy(index uint32) (map[string]uint64, func() error, error) {
+	return nfTestReadDualStackStrictRoute(index, true)
+}
+
+func nfTestReadDualStackStrictRoute(index uint32, dnsHijack bool) (map[string]uint64, func() error, error) {
 	if index == 0 {
-		return nil, fmt.Errorf("invalid Strict Route interface index")
+		return nil, nil, fmt.Errorf("invalid Strict Route interface index")
 	}
 	var key windows.GUID
+	blocks := make(map[string]uint64)
 	err := nfWFPReadSession(func(engine uintptr) error {
 		filters, err := nfReadStrictFilters(engine)
 		if err != nil {
 			return err
 		}
-		if len(filters) != 4 {
-			return fmt.Errorf("expected four production Strict Route permits, got %+v", filters)
+		expected := 4
+		if dnsHijack {
+			expected += 2
+		}
+		if len(filters) != expected {
+			return fmt.Errorf("expected %d production Strict Route filters, got %+v", expected, filters)
 		}
 		key = filters[0].sublayer
 		seen := make(map[string]bool)
 		for _, f := range filters {
-			if f.sublayer != key || f.action != winsys.FWP_ACTION_PERMIT ||
+			if f.id == 0 || f.sublayer != key ||
 				f.flags&(winsys.FWPM_FILTER_FLAG_PERSISTENT | winsys.FWPM_FILTER_FLAG_BOOTTIME | winsys.FWPM_FILTER_FLAG_DISABLED) != 0 ||
 				f.weightType != winsys.FWP_UINT8 || f.count != 1 || f.match != winsys.FWP_MATCH_EQUAL {
 				return fmt.Errorf("unexpected Strict Route filter: %+v", f)
@@ -299,9 +313,9 @@ func NFTestReadStrictRouteFilters(index uint32) (func() error, error) {
 			seen[f.description] = true
 			expectedLayer := winsys.FWPM_LAYER_ALE_AUTH_CONNECT_V4
 			switch f.description {
-			case "protect ipv6", "allow ipv6":
+			case "protect ipv6", "allow ipv6", "block ipv6 dns":
 				expectedLayer = winsys.FWPM_LAYER_ALE_AUTH_CONNECT_V6
-			case "protect ipv4", "allow ipv4":
+			case "protect ipv4", "allow ipv4", "block ipv4 dns":
 			default:
 				return fmt.Errorf("unexpected Strict Route filter description: %q", f.description)
 			}
@@ -310,25 +324,35 @@ func NFTestReadStrictRouteFilters(index uint32) (func() error, error) {
 			}
 			switch f.description {
 			case "protect ipv4", "protect ipv6":
-				if f.weight != 13 || f.field != winsys.FWPM_CONDITION_ALE_APP_ID ||
+				if f.action != winsys.FWP_ACTION_PERMIT || f.weight != 13 || f.field != winsys.FWPM_CONDITION_ALE_APP_ID ||
 					f.valueType != winsys.FWP_BYTE_BLOB_TYPE || !f.appMatches ||
 					f.flags&winsys.FWPM_FILTER_FLAG_CLEAR_ACTION_RIGHT == 0 {
 					return fmt.Errorf("wrong app permit: %+v", f)
 				}
 			case "allow ipv4", "allow ipv6":
-				if f.weight != 11 || f.field != winsys.FWPM_CONDITION_LOCAL_INTERFACE_INDEX ||
+				if f.action != winsys.FWP_ACTION_PERMIT || f.weight != 11 || f.field != winsys.FWPM_CONDITION_LOCAL_INTERFACE_INDEX ||
 					f.valueType != winsys.FWP_UINT32 || uint32(f.value) != index ||
 					f.flags&winsys.FWPM_FILTER_FLAG_CLEAR_ACTION_RIGHT != 0 {
 					return fmt.Errorf("wrong TUN permit: %+v", f)
 				}
+			case "block ipv4 dns", "block ipv6 dns":
+				if !dnsHijack || f.action != winsys.FWP_ACTION_BLOCK || f.weight != 10 ||
+					f.field != winsys.FWPM_CONDITION_IP_REMOTE_PORT || f.valueType != winsys.FWP_UINT16 ||
+					f.value != 53 || f.flags&winsys.FWPM_FILTER_FLAG_CLEAR_ACTION_RIGHT != 0 {
+					return fmt.Errorf("wrong native DNS block: %+v", f)
+				}
+				blocks[f.description] = f.id
 			}
+		}
+		if dnsHijack && len(blocks) != 2 {
+			return fmt.Errorf("missing native DNS block")
 		}
 		return nfStrictSublayer(engine, key, false)
 	})
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return func() error {
+	return blocks, func() error {
 		return nfWFPReadSession(func(engine uintptr) error {
 			filters, err := nfReadStrictFilters(engine)
 			if err != nil {
@@ -376,7 +400,7 @@ type nfWFPClassifyDrop0 struct {
 // Read-only enumeration. Never enable/disable diagnostic collection or alter
 // Windows firewall settings. A disabled/unavailable collector fails the test.
 // https://learn.microsoft.com/en-us/windows/win32/api/fwpmu/nf-fwpmu-fwpmneteventenum0
-func nfWFPHasClassifyDrop(engine uintptr, filterID uint64) (found bool, err error) {
+func nfWFPHasClassifyDrop(engine uintptr, filterID uint64, app *nfWFPBlob, protocol uint8) (found bool, err error) {
 	dll := windows.NewLazySystemDLL("fwpuclnt.dll")
 	create := dll.NewProc("FwpmNetEventCreateEnumHandle0")
 	enum := dll.NewProc("FwpmNetEventEnum0")
@@ -414,7 +438,8 @@ func nfWFPHasClassifyDrop(engine uintptr, filterID uint64) (found bool, err erro
 		if entries != nil {
 			for _, event := range unsafe.Slice(entries, int(count)) {
 				// FWPM_NET_EVENT_TYPE_CLASSIFY_DROP = 3.
-				if event != nil && event.kind == 3 && event.drop != nil && event.drop.filterID == filterID {
+				if event != nil && event.kind == 3 && event.drop != nil && event.drop.filterID == filterID &&
+					(app == nil || (event.header.ipProtocol == protocol && event.header.remotePort == 53 && nfWFPBlobEqual(&event.header.appID, app))) {
 					found = true
 					break
 				}
@@ -431,13 +456,35 @@ func nfWFPHasClassifyDrop(engine uintptr, filterID uint64) (found bool, err erro
 // Recreate the enumerator on every poll because it only exposes events
 // recorded before handle creation.
 func NFTestWaitClassifyDrop(filterID uint64) error {
+	return nfTestWaitClassifyDrop(filterID, nil, 0)
+}
+
+// A unique copied executable identifies each isolated DNS probe. Match the
+// production filter ID, application blob, protocol and remote DNS port.
+func NFTestWaitDNSAppDrop(filterID uint64, executable string, protocol uint8) error {
+	if protocol != 6 && protocol != 17 {
+		return fmt.Errorf("invalid DNS protocol")
+	}
+	path, err := windows.UTF16PtrFromString(executable)
+	if err != nil {
+		return err
+	}
+	var app *winsys.FWP_BYTE_BLOB
+	if err := winsys.FwpmGetAppIdFromFileName0(path, unsafe.Pointer(&app)); err != nil {
+		return err
+	}
+	defer winsys.FwpmFreeMemory0(unsafe.Pointer(&app))
+	return nfTestWaitClassifyDrop(filterID, (*nfWFPBlob)(unsafe.Pointer(app)), protocol)
+}
+
+func nfTestWaitClassifyDrop(filterID uint64, app *nfWFPBlob, protocol uint8) error {
 	if filterID == 0 {
 		return fmt.Errorf("invalid WFP filter ID")
 	}
 	return nfWFPReadSession(func(engine uintptr) error {
 		deadline := time.Now().Add(5 * time.Second)
 		for {
-			found, err := nfWFPHasClassifyDrop(engine, filterID)
+			found, err := nfWFPHasClassifyDrop(engine, filterID, app, protocol)
 			if err != nil {
 				return err
 			}
