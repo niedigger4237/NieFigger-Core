@@ -1,0 +1,115 @@
+name: NF Core MASQUE M1 Android
+on:
+  push:
+    branches: [experiment/nf-core-masque-android]
+    paths:
+      - '.github/workflows/nf-masque-m1.yml'
+      - 'buildScript/december/**'
+      - 'source/**'
+  workflow_dispatch:
+    inputs:
+      fast:
+        description: ARM64 only
+        type: boolean
+        default: true
+      native_naive:
+        description: Include Native NaiveProxy (Cronet)
+        type: boolean
+        default: true
+permissions:
+  contents: read
+concurrency:
+  group: nf-core-masque-android-build
+  cancel-in-progress: false
+jobs:
+  root:
+    if: github.ref == 'refs/heads/experiment/nf-core-masque-android'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.26.4'
+          cache: false
+      - name: MASQUE registry and host transport compilation
+        working-directory: source/sing-box
+        env:
+          GOTOOLCHAIN: local
+          GOWORK: 'off'
+        run: |
+          go test -mod=readonly -count=1 -timeout=3m -tags 'with_gvisor,with_quic,with_dhcp,with_wireguard,with_utls,with_clash_api,badlinkname,tfogo_checklinkname0,with_masque' -ldflags "$(cat release/LDFLAGS)" -run '^TestNFMasqueRegistryAndConfig
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Bootstrap Android SDK command-line tools
+        uses: android-actions/setup-android@v4.0.3
+        with:
+          cmdline-tools-version: '11076708'
+          packages: ''
+          log-accepted-android-sdk-licenses: false
+      - name: Install pinned Android toolchain
+        run: |
+          set -euo pipefail
+          command -v sdkmanager
+          sdkmanager --version
+          sdkmanager 'ndk;28.0.13004108' 'platforms;android-36' 'build-tools;36.0.0'
+          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          test -n "$SDK"
+          test -f "$SDK/ndk/28.0.13004108/source.properties"
+          test -f "$SDK/platforms/android-36/android.jar"
+          test -x "$SDK/build-tools/36.0.0/d8"
+      - name: Build standalone NF-Core from snapshot
+        env:
+          ROOTCORE_ABIS: ${{ (github.event_name == 'push' || inputs.fast) && 'arm64-v8a' || 'arm64-v8a armeabi-v7a x86_64' }}
+          NATIVE_NAIVE: ${{ (github.event_name == 'push' || inputs.native_naive) && '1' || '0' }}
+        run: |
+          set -euo pipefail
+          # Hosted runners may already export a different NDK revision.
+          export ANDROID_NDK_HOME="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}/ndk/28.0.13004108"
+          export ANDROID_NDK_ROOT="$ANDROID_NDK_HOME" NDK="$ANDROID_NDK_HOME"
+          bash buildScript/december/build-root.sh
+      - uses: actions/upload-artifact@v6
+        with:
+          name: nf-core-masque-android-arm64
+          path: dist/nf-core-december/
+          if-no-files-found: error
+ -v ./include ./protocol/masque ./transport/masque
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Bootstrap Android SDK command-line tools
+        uses: android-actions/setup-android@v4.0.3
+        with:
+          cmdline-tools-version: '11076708'
+          packages: ''
+          log-accepted-android-sdk-licenses: false
+      - name: Install pinned Android toolchain
+        run: |
+          set -euo pipefail
+          command -v sdkmanager
+          sdkmanager --version
+          sdkmanager 'ndk;28.0.13004108' 'platforms;android-36' 'build-tools;36.0.0'
+          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          test -n "$SDK"
+          test -f "$SDK/ndk/28.0.13004108/source.properties"
+          test -f "$SDK/platforms/android-36/android.jar"
+          test -x "$SDK/build-tools/36.0.0/d8"
+      - name: Build standalone NF-Core from snapshot
+        env:
+          ROOTCORE_ABIS: ${{ (github.event_name == 'push' || inputs.fast) && 'arm64-v8a' || 'arm64-v8a armeabi-v7a x86_64' }}
+          NATIVE_NAIVE: ${{ (github.event_name == 'push' || inputs.native_naive) && '1' || '0' }}
+        run: |
+          set -euo pipefail
+          # Hosted runners may already export a different NDK revision.
+          export ANDROID_NDK_HOME="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}/ndk/28.0.13004108"
+          export ANDROID_NDK_ROOT="$ANDROID_NDK_HOME" NDK="$ANDROID_NDK_HOME"
+          bash buildScript/december/build-root.sh
+      - uses: actions/upload-artifact@v6
+        with:
+          name: nf-core-december-root
+          path: dist/nf-core-december/
+          if-no-files-found: error
