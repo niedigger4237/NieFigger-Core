@@ -54,6 +54,7 @@ type Tunnel struct {
 	stateMu sync.Mutex
 	session *tunnelSession
 	nextAttempt time.Time
+	setupFailures uint8 // protected by stateMu
 }
 
 func NewTunnel(ctx context.Context, logger logger.ContextLogger, options TunnelOptions) (*Tunnel, error) {
@@ -167,6 +168,20 @@ func (e *Tunnel) retryDelay() time.Duration {
 	return max(e.options.ReconnectDelay,250*time.Millisecond)
 }
 
+// setupRetryDelay backs off consecutive failed CONNECT attempts, preserving
+// the configured initial delay (including explicitly longer delays).
+func (e *Tunnel) setupRetryDelay(failures uint8) time.Duration {
+	delay := e.retryDelay()
+	limit := max(delay, 30*time.Second)
+	for i := uint8(1); i < failures && delay < limit; i++ {
+		if delay > limit/2 {
+			return limit
+		}
+		delay *= 2
+	}
+	return delay
+}
+
 func (e *Tunnel) handshakeTimeout() time.Duration {
 	if e.options.HandshakeTimeout<=0{return 20*time.Second}
 	return e.options.HandshakeTimeout
@@ -267,6 +282,8 @@ func (e *Tunnel) getSession() (*tunnelSession,error){
 			e.stateMu.Lock()
 			if e.ctx.Err()==nil{
 				e.session=s
+				e.setupFailures=0
+				e.nextAttempt=time.Time{}
 				e.stateMu.Unlock()
 				e.logger.NoticeContext(e.ctx,"MASQUE CONNECT-IP session established")
 				return s,nil
@@ -278,10 +295,14 @@ func (e *Tunnel) getSession() (*tunnelSession,error){
 		if closer!=nil{_ = closer.Close()}
 		if conn!=nil{_ = conn.Close()}
 		if e.ctx.Err()!=nil{return nil,e.ctx.Err()}
-		e.logger.ErrorContext(e.ctx,"MASQUE connection attempt failed: ",err)
 		e.stateMu.Lock()
-		e.nextAttempt=time.Now().Add(e.retryDelay())
+		if e.setupFailures < 8 {
+			e.setupFailures++
+		}
+		delay := e.setupRetryDelay(e.setupFailures)
+		e.nextAttempt=time.Now().Add(delay)
 		e.stateMu.Unlock()
+		e.logger.ErrorContext(e.ctx,"MASQUE connection attempt failed; retry in ",delay,": ",err)
 	}
 }
 
