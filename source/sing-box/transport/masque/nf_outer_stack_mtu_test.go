@@ -24,7 +24,9 @@ import (
 func TestNFMasqueOuterStackMTUBudget(t *testing.T) {
 	for _, transport := range []string{"masque", "wireguard"} {
 		for _, family := range []string{"ipv4", "ipv6"} {
-			for _, size := range []int{1200, 1440} {
+			sizes := []int{1200, 1252, 1253, 1312, 1440}
+			if family == "ipv6" { sizes = []int{1200, 1232, 1233, 1312, 1440} }
+			for _, size := range sizes {
 				t.Run(fmt.Sprintf("%s/%s/%d", transport, family, size), func(t *testing.T) {
 					nfTestOuterStackDatagram(t, transport, family, size)
 				})
@@ -68,6 +70,11 @@ func nfTestOuterStackDatagram(t *testing.T, transport, family string, size int) 
 	if err := recv.SetReadDeadline(time.Now().Add(3*time.Second)); err != nil { t.Fatal(err) }
 	if err := send.SetWriteDeadline(time.Now().Add(3*time.Second)); err != nil { t.Fatal(err) }
 
+	// UDP header (8) plus base IP header (20 or 40).
+	budget := int(connectIPMTU) - 28
+	if family == "ipv6" { budget = int(connectIPMTU) - 48 }
+	expectedPackets := 1
+	if size > budget { expectedPackets = 2 }
 	payload := make([]byte, size)
 	for i := range payload { payload[i] = byte(i % 251) }
 	n, err := send.WriteTo(payload, target)
@@ -75,7 +82,7 @@ func nfTestOuterStackDatagram(t *testing.T, transport, family string, size int) 
 		// A deliberate PMTU rejection is distinguishable from a silent drop.
 		// Do not assume all gVisor versions fragment oversized UDP on both IP families.
 		msg := strings.ToLower(err.Error())
-		if size == 1440 && n == 0 && (errors.Is(err, syscall.EMSGSIZE) || strings.Contains(msg, "message too long")) {
+		if size > budget && n == 0 && (errors.Is(err, syscall.EMSGSIZE) || strings.Contains(msg, "message too long")) {
 			t.Logf("oversized datagram explicitly rejected: %v", err)
 			return
 		}
@@ -106,7 +113,7 @@ func nfTestOuterStackDatagram(t *testing.T, transport, family string, size int) 
 			if _, err := receiver.Write([][]byte{packet}, 0); err != nil { pumped <- result{count, err}; return }
 			// A datagram fitting the MTU needs one packet; an oversized UDP
 			// datagram must be fragmented into at least two IP packets.
-			if size <= 1200 || count >= 2 { pumped <- result{count, nil}; return }
+			if count >= expectedPackets { pumped <- result{count, nil}; return }
 			select { case <-stop: return; default: }
 		}
 	}()
@@ -125,6 +132,7 @@ func nfTestOuterStackDatagram(t *testing.T, transport, family string, size int) 
 	select {
 	case p := <-pumped:
 		if p.err != nil { t.Fatal(p.err) }
+		if p.packets != expectedPackets { t.Fatalf("packet count: got %d want %d", p.packets, expectedPackets) }
 		t.Logf("delivered %d UDP bytes in %d IP packet(s)", size, p.packets)
 	case <-ctx.Done():
 		t.Fatal("packet forwarding did not finish")
