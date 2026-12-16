@@ -385,7 +385,7 @@ func (w *Endpoint) NewDNSPacket(payload []byte, source M.Socksaddr, destination 
 }
 
 func (w *Endpoint) WritePackets(packets [][]byte) error {
-	if !w.started.Load() {
+	if !w.endpoint.TransportReady() {
 		return E.New("WireGuard is not ready yet")
 	}
 	return w.endpoint.WritePackets(packets)
@@ -442,7 +442,7 @@ func (w *Endpoint) DialContext(ctx context.Context, network string, destination 
 	case N.NetworkUDP:
 		w.logger.InfoContext(ctx, "outbound packet connection to ", destination)
 	}
-	if !w.started.Load() {
+	if !w.endpoint.TransportReady() {
 		return nil, E.New("WireGuard is not ready yet")
 	}
 	if destination.IsDomain() {
@@ -459,7 +459,7 @@ func (w *Endpoint) DialContext(ctx context.Context, network string, destination 
 
 func (w *Endpoint) ListenPacketWithDestination(ctx context.Context, destination M.Socksaddr) (net.PacketConn, netip.Addr, error) {
 	w.logger.InfoContext(ctx, "outbound packet connection to ", destination)
-	if !w.started.Load() {
+	if !w.endpoint.TransportReady() {
 		return nil, netip.Addr{}, E.New("WireGuard is not ready yet")
 	}
 	if destination.IsDomain() {
@@ -499,7 +499,7 @@ func (w *Endpoint) PreferredDomain(metadata *adapter.InboundContext, domain stri
 }
 
 func (w *Endpoint) PreferredAddress(metadata *adapter.InboundContext, address netip.Addr) bool {
-	if !w.started.Load() {
+	if !w.endpoint.TransportReady() {
 		return false
 	}
 	return w.endpoint.Lookup(address) != nil

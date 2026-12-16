@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/sagernet/sing-box/common/chainstats"
 	"github.com/sagernet/sing-box/common/dialer"
@@ -44,6 +45,7 @@ type Endpoint struct {
 	pause          pause.Manager
 	pauseCallback  *list.Element[pause.Callback]
 	stateAccess    sync.Mutex
+	transportReady atomic.Bool
 }
 
 func NewEndpoint(options EndpointOptions) (*Endpoint, error) {
@@ -169,13 +171,31 @@ func (e *Endpoint) selectBind() (conn.Bind, bool, error) {
 	}
 }
 
+// TransportReady describes the local data plane, not an authenticated remote
+// session. Numeric peers start during Start; domain peers defer to PostStart.
+func (e *Endpoint) TransportReady() bool {
+	return e.transportReady.Load()
+}
+
 func (e *Endpoint) Start(postStart bool) error {
+	return e.startForStage(postStart, e.startTransport)
+}
+
+func (e *Endpoint) startForStage(postStart bool, start func() error) error {
 	hasDomainPeer := common.Any(e.peers, func(peer peerConfig) bool {
 		return peer.destination.IsDomain()
 	})
 	if postStart != hasDomainPeer {
 		return nil
 	}
+	if err := start(); err != nil {
+		return err
+	}
+	e.transportReady.Store(true)
+	return nil
+}
+
+func (e *Endpoint) startTransport() error {
 	bind, isUDPListener, err := e.selectBind()
 	if err != nil {
 		return err
@@ -363,6 +383,7 @@ func (e *Endpoint) ListenPacket(ctx context.Context, destination M.Socksaddr) (n
 }
 
 func (e *Endpoint) Close() error {
+	e.transportReady.Store(false)
 	if e.pauseCallback != nil {
 		e.pause.UnregisterCallback(e.pauseCallback)
 		e.pauseCallback = nil
