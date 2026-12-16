@@ -195,6 +195,8 @@ func (e *Endpoint) Start(postStart bool) error {
 	if e.options.Amnezia != nil {
 		// Observe session transitions before IpcSet starts any peers.
 		wgDevice.SetSessionStateFunc(nfAWGSessionLogger(e.options.Logger))
+	} else if _, ok := bind.(*ClientBind); ok {
+		wgDevice.SetSessionStateFunc(nfClientBindSessionLogger(e.options.Logger))
 	}
 	e.tunDevice.SetDevice(wgDevice)
 	domainPeers := make(map[device.NoisePublicKey]*peerConfig)

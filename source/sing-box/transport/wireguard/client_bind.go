@@ -71,11 +71,19 @@ func (c *ClientBind) connect() (*wireConn, error) {
 	if err != nil {
 		return nil, err
 	}
+	reopening := serverConn != nil
 	serverConn = &wireConn{
 		PacketConn: bufio.NewPacketConn(udpConn),
 		done:       make(chan struct{}),
 	}
 	c.conn.Store(serverConn)
+	if c.logger != nil {
+		if reopening {
+			c.logger.Info("WireGuard client bind: socket reopened; awaiting authenticated session or traffic")
+		} else {
+			c.logger.Info("WireGuard client bind: socket opened")
+		}
+	}
 	return serverConn, nil
 }
 
@@ -107,7 +115,7 @@ func (c *ClientBind) receive(packets [][]byte, sizes []int, eps []conn.Endpoint)
 	}
 	n, addr, err := udpConn.ReadFrom(packets[0])
 	if err != nil {
-		udpConn.Close()
+		c.retireFailedSocket(udpConn, "read")
 		select {
 		case <-c.done:
 		default:
@@ -165,11 +173,24 @@ func (c *ClientBind) Send(bufs [][]byte, ep conn.Endpoint, offset int) error {
 			c.chainCounter.AddTX(int64(n))
 		}
 		if err != nil {
-			udpConn.Close()
+			c.retireFailedSocket(udpConn, "write")
 			return err
 		}
 	}
 	return nil
+}
+
+// Report retirement once, not on every concurrent failure of the same socket.
+func (c *ClientBind) retireFailedSocket(socket *wireConn, stage string) {
+	if socket.Close() != nil || c.logger == nil {
+		return
+	}
+	select {
+	case <-c.done:
+		return
+	default:
+	}
+	c.logger.Info("WireGuard client bind: socket retired after ", stage, " failure")
 }
 
 func (c *ClientBind) ParseEndpoint(s string) (conn.Endpoint, error) {
