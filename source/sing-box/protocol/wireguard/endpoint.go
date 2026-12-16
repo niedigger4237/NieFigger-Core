@@ -246,12 +246,20 @@ func (w *Endpoint) MultiplexEnabled() bool {
 	return true
 }
 
-func (w *Endpoint) InterfaceUpdated(ctx context.Context) {
-	// The embedded core handles these explicitly, once per endpoint, after resetting other connections.
-	if _, ok := adapter.AndroidNetworkRefreshFromContext(ctx); ok && w.nfVPNRestart {
-		return
+// A DNS-only refresh must not interrupt a WireGuard bind, including detours.
+// Eligible native VPN endpoints handle physical refresh synchronously elsewhere.
+func (w *Endpoint) shouldUpdateInterfaceBind(ctx context.Context) bool {
+	if ctx.Err() != nil || !w.started.Load() {
+		return false
 	}
-	if !w.started.Load() {
+	if refresh, ok := adapter.AndroidNetworkRefreshFromContext(ctx); ok {
+		return refresh.PhysicalChanged && !w.nfVPNRestart
+	}
+	return true
+}
+
+func (w *Endpoint) InterfaceUpdated(ctx context.Context) {
+	if !w.shouldUpdateInterfaceBind(ctx) {
 		return
 	}
 	go w.updateBind(ctx)
