@@ -39,6 +39,72 @@ jobs:
           GOTOOLCHAIN: local
           GOWORK: 'off'
         run: go test -mod=readonly -race -count=3 -timeout=5m -tags 'with_gvisor,with_quic,with_dhcp,with_wireguard,with_utls,with_clash_api,badlinkname,tfogo_checklinkname0' -run '^(TestNFProtonTCP|TestNFPatch002[025]|TestNFPatchZZRecoveryActivation)' -v ./transport/wireguard ./protocol/wireguard ./option
+      - name: ClientBind packet-path allocation benchmark
+        working-directory: source/sing-box
+        env:
+          GOTOOLCHAIN: local
+          GOWORK: 'off'
+        run: go test -mod=readonly -timeout=5m -tags 'with_gvisor,with_quic,with_dhcp,with_wireguard,with_utls,with_clash_api,badlinkname,tfogo_checklinkname0' -run '^
+        working-directory: source/sing-box
+        env:
+          GOTOOLCHAIN: local
+          GOWORK: 'off'
+        run: go test -mod=readonly -race -count=3 -timeout=5m -tags 'with_gvisor,with_quic,with_wireguard,with_utls,badlinkname,tfogo_checklinkname0' -run '^TestNFChainFailClosed' -v ./common/dialer
+      - name: MASQUE regression and registry integration
+        working-directory: source/sing-box
+        env:
+          GOTOOLCHAIN: local
+          GOWORK: 'off'
+        run: go test -mod=readonly -count=1 -timeout=5m -tags 'with_gvisor,with_quic,with_dhcp,with_wireguard,with_utls,with_clash_api,badlinkname,tfogo_checklinkname0,with_masque' -ldflags "$(cat release/LDFLAGS)" -run '^TestNFMasque' -v ./include ./protocol/masque ./transport/masque
+  android:
+    needs: codec
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.26.4'
+          cache: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Bootstrap Android SDK command-line tools
+        uses: android-actions/setup-android@v4.0.3
+        with:
+          cmdline-tools-version: '11076708'
+          packages: ''
+          log-accepted-android-sdk-licenses: false
+      - name: Install pinned Android toolchain
+        run: |
+          set -euo pipefail
+          command -v sdkmanager
+          sdkmanager --version
+          sdkmanager 'ndk;28.0.13004108' 'platforms;android-36' 'build-tools;36.0.0'
+          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          test -n "$SDK"
+          test -f "$SDK/ndk/28.0.13004108/source.properties"
+          test -f "$SDK/platforms/android-36/android.jar"
+          test -x "$SDK/build-tools/36.0.0/d8"
+      - name: Build standalone NF-Core from snapshot
+        env:
+          ROOTCORE_ABIS: 'arm64-v8a'
+          NATIVE_NAIVE: '1'
+        run: |
+          set -euo pipefail
+          # Hosted runners may already export a different NDK revision.
+          export ANDROID_NDK_HOME="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}/ndk/28.0.13004108"
+          export ANDROID_NDK_ROOT="$ANDROID_NDK_HOME" NDK="$ANDROID_NDK_HOME"
+          bash buildScript/december/build-root.sh
+      - uses: actions/upload-artifact@v6
+        with:
+          name: nf-core-proton-tcp-android-arm64
+          path: dist/nf-core-december/
+          if-no-files-found: error
+ -bench '^BenchmarkNFClientBind' -benchmem -benchtime=1s -count=3 ./transport/wireguard
       - name: Generic chain fail-closed regressions
         working-directory: source/sing-box
         env:

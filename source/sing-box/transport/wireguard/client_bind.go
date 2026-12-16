@@ -2,6 +2,7 @@ package wireguard
 
 import (
 	"context"
+	"io"
 	"net"
 	"net/netip"
 	"sync"
@@ -162,15 +163,19 @@ func (c *ClientBind) Send(bufs [][]byte, ep conn.Endpoint, offset int) error {
 		}
 		return err
 	}
-	destination := netip.AddrPort(ep.(remoteEndpoint))
+	// All datagrams in this call use the same destination.
+	destination := M.SocksaddrFromNetIP(netip.AddrPort(ep.(remoteEndpoint))).UDPAddr()
 	for _, buf := range bufs {
 		if offset > 0 {
 			buf = buf[offset:]
 		}
 		var n int
-		n, err = udpConn.WriteTo(buf, M.SocksaddrFromNetIP(destination).UDPAddr())
+		n, err = udpConn.WriteTo(buf, destination)
 		if c.chainCounter != nil {
 			c.chainCounter.AddTX(int64(n))
+		}
+		if err == nil && n != len(buf) {
+			err = io.ErrShortWrite
 		}
 		if err != nil {
 			c.retireFailedSocket(udpConn, "write")
