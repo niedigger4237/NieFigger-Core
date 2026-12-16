@@ -5,6 +5,7 @@ on:
     paths:
       - '.github/workflows/nf-proton-tcp.yml'
       - 'source/sing-box/transport/wireguard/**'
+      - 'source/sing-box/common/dialer/**'
       - 'source/sing-box/protocol/wireguard/**'
       - 'source/sing-box/option/wireguard.go'
       - 'buildScript/december/**'
@@ -38,6 +39,12 @@ jobs:
           GOTOOLCHAIN: local
           GOWORK: 'off'
         run: go test -mod=readonly -race -count=3 -timeout=5m -tags 'with_gvisor,with_quic,with_dhcp,with_wireguard,with_utls,with_clash_api,badlinkname,tfogo_checklinkname0' -run '^(TestNFProtonTCP|TestNFPatch002[025]|TestNFPatchZZRecoveryActivation)' -v ./transport/wireguard ./protocol/wireguard ./option
+      - name: Generic chain fail-closed regressions
+        working-directory: source/sing-box
+        env:
+          GOTOOLCHAIN: local
+          GOWORK: 'off'
+        run: go test -mod=readonly -race -count=3 -timeout=5m -tags 'with_gvisor,with_quic,with_wireguard,with_utls,badlinkname,tfogo_checklinkname0' -run '^TestNFChainFailClosed' -v ./common/dialer
       - name: MASQUE regression and registry integration
         working-directory: source/sing-box
         env:
