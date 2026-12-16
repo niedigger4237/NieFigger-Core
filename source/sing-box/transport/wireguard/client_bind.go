@@ -147,7 +147,11 @@ func (c *ClientBind) SetMark(mark uint32) error {
 func (c *ClientBind) Send(bufs [][]byte, ep conn.Endpoint, offset int) error {
 	udpConn, err := c.connect()
 	if err != nil {
-		time.Sleep(time.Second)
+		// Stop retry throttling promptly when the bind is closed.
+		select {
+		case <-c.done:
+		case <-time.After(time.Second):
+		}
 		return err
 	}
 	destination := netip.AddrPort(ep.(remoteEndpoint))
