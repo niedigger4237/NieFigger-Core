@@ -262,6 +262,26 @@ func (w *Outbound) Start(stage adapter.StartStage, scope *adapter.Scope) error {
 	return nil
 }
 
+// The network manager invokes this after a physical interface change.
+func (w *Outbound) InterfaceUpdated(ctx context.Context) {
+	if ctx.Err() != nil {
+		return
+	}
+	if refresh, ok := adapter.AndroidNetworkRefreshFromContext(ctx); ok && !refresh.PhysicalChanged {
+		return
+	}
+	// await is closed after client publication. Never block network reset on
+	// registration or startup, or attempt to restart a closed outbound.
+	select {
+	case <-w.await:
+	default:
+		return
+	}
+	if tunnel, ok := w.client.(interface{ ResetNetwork() }); ok {
+		tunnel.ResetNetwork()
+	}
+}
+
 func (w *Outbound) DialContext(ctx context.Context, network string, destination M.Socksaddr) (net.Conn, error) {
 	if err := w.isTunnelInitialized(ctx); err != nil {
 		return nil, err

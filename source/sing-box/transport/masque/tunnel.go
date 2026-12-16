@@ -55,6 +55,8 @@ type Tunnel struct {
 	session *tunnelSession
 	nextAttempt time.Time
 	setupFailures uint8 // protected by stateMu
+	networkCtx context.Context // protected by stateMu
+	networkCancel context.CancelFunc
 }
 
 func NewTunnel(ctx context.Context, logger logger.ContextLogger, options TunnelOptions) (*Tunnel, error) {
@@ -163,6 +165,29 @@ func (e *Tunnel) Close() error {
 	return e.closeErr
 }
 
+// ResetNetwork retires only the outer CONNECT session, preserving the inner
+// virtual device. Cancel pending setup and backoff from the old underlay.
+func (e *Tunnel) ResetNetwork() {
+	e.stateMu.Lock()
+	if e.ctx.Err() != nil {
+		e.stateMu.Unlock()
+		return
+	}
+	if e.networkCancel != nil {
+		e.networkCancel()
+	}
+	e.networkCtx, e.networkCancel = nil, nil
+	session := e.session
+	e.session = nil
+	e.setupFailures = 0
+	e.nextAttempt = time.Time{}
+	e.stateMu.Unlock()
+	if session != nil {
+		_ = session.close()
+	}
+	e.logger.DebugContext(e.ctx, "MASQUE outer session reset for network change")
+}
+
 func (e *Tunnel) retryDelay() time.Duration {
 	if e.options.ReconnectDelay<=0{return time.Second}
 	return max(e.options.ReconnectDelay,250*time.Millisecond)
@@ -258,18 +283,30 @@ func (e *Tunnel) getSession() (*tunnelSession,error){
 	for {
 		if err:=e.ctx.Err();err!=nil{return nil,err}
 		e.stateMu.Lock()
+		if e.networkCtx == nil {
+			e.networkCtx, e.networkCancel = context.WithCancel(e.ctx)
+		}
+		networkCtx := e.networkCtx
 		current,when:=e.session,e.nextAttempt
 		e.stateMu.Unlock()
 		if current!=nil{return current,nil}
-		if err:=e.waitUntil(when);err!=nil{return nil,err}
+		if delay := time.Until(when); delay > 0 {
+			timer := time.NewTimer(delay)
+			select {
+			case <-networkCtx.Done():
+			case <-timer.C:
+			}
+			timer.Stop()
+		}
+		if networkCtx.Err() != nil { continue }
 		// In auto mode each transport has its own bounded handshake. Do not
 		// let the primary consume the fallback's time budget.
 		var connectCtx context.Context
 		var cancel context.CancelFunc
 		if e.options.HTTP2Fallback != nil {
-			connectCtx, cancel = context.WithCancel(e.ctx)
+			connectCtx, cancel = context.WithCancel(networkCtx)
 		} else {
-			connectCtx, cancel = context.WithTimeout(e.ctx, e.handshakeTimeout())
+			connectCtx, cancel = context.WithTimeout(networkCtx, e.handshakeTimeout())
 		}
 		closer,conn,rsp,err:=e.connect(connectCtx)
 		if err==nil&&connectCtx.Err()!=nil{err=connectCtx.Err()}
@@ -280,7 +317,7 @@ func (e *Tunnel) getSession() (*tunnelSession,error){
 		if err==nil{
 			s:=&tunnelSession{conn:conn,closer:closer}
 			e.stateMu.Lock()
-			if e.ctx.Err()==nil{
+			if e.ctx.Err()==nil && networkCtx.Err()==nil{
 				e.session=s
 				e.setupFailures=0
 				e.nextAttempt=time.Time{}
@@ -290,12 +327,17 @@ func (e *Tunnel) getSession() (*tunnelSession,error){
 			}
 			e.stateMu.Unlock()
 			_ = s.close()
-			return nil,e.ctx.Err()
+			if e.ctx.Err()!=nil{return nil,e.ctx.Err()}
+			continue
 		}
 		if closer!=nil{_ = closer.Close()}
 		if conn!=nil{_ = conn.Close()}
 		if e.ctx.Err()!=nil{return nil,e.ctx.Err()}
 		e.stateMu.Lock()
+		if networkCtx.Err()!=nil {
+			e.stateMu.Unlock()
+			continue
+		}
 		if e.setupFailures < 8 {
 			e.setupFailures++
 		}
