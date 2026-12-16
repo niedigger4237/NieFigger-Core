@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/netip"
 	"os"
+	"sync"
 
 	"github.com/sagernet/sing-box/adapter"
 	"github.com/sagernet/sing-box/adapter/outbound"
@@ -34,6 +35,7 @@ type Outbound struct {
 	dialer    N.Dialer
 	logger    log.ContextLogger
 	options   option.MieruOutboundOptions
+	clientMu  sync.RWMutex
 	client    mieruclient.Client
 }
 
@@ -83,14 +85,39 @@ func (o *Outbound) Start(stage adapter.StartStage, scope *adapter.Scope) error {
 		return fmt.Errorf("failed to start mieru client: %w", err)
 	}
 	o.logger.NoticeContext(o.ctx, "mieru client is started")
+	o.clientMu.Lock()
 	o.client = c
+	o.clientMu.Unlock()
 	scope.Add(func() error {
-		return common.Close(o.client)
+		o.clientMu.Lock()
+		o.client = nil
+		o.clientMu.Unlock()
+		return common.Close(c)
 	})
 	return nil
 }
 
+// Do not wait for PostStart here: a dependent transport may call this
+// during an earlier startup stage. Return an ordinary retryable error
+// rather than panic or block the lifecycle.
+func (o *Outbound) readyClient(ctx context.Context) (mieruclient.Client, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	o.clientMu.RLock()
+	client := o.client
+	o.clientMu.RUnlock()
+	if client == nil {
+		return nil, E.New("Mieru is not ready yet")
+	}
+	return client, nil
+}
+
 func (o *Outbound) DialContext(ctx context.Context, network string, destination M.Socksaddr) (net.Conn, error) {
+	client, err := o.readyClient(ctx)
+	if err != nil {
+		return nil, err
+	}
 	ctx, metadata := adapter.ExtendContext(ctx)
 	metadata.Outbound = o.Tag()
 	metadata.Destination = destination
@@ -101,14 +128,14 @@ func (o *Outbound) DialContext(ctx context.Context, network string, destination 
 		if err != nil {
 			return nil, E.Cause(err, "failed to convert destination address")
 		}
-		return o.client.DialContext(ctx, d)
+		return client.DialContext(ctx, d)
 	case N.NetworkUDP:
 		o.logger.InfoContext(ctx, "outbound UoT packet connection to ", destination)
 		d, err := socksAddrToNetAddrSpec(destination, "udp")
 		if err != nil {
 			return nil, E.Cause(err, "failed to convert destination address")
 		}
-		streamConn, err := o.client.DialContext(ctx, d)
+		streamConn, err := client.DialContext(ctx, d)
 		if err != nil {
 			return nil, err
 		}
@@ -122,6 +149,10 @@ func (o *Outbound) DialContext(ctx context.Context, network string, destination 
 }
 
 func (o *Outbound) ListenPacket(ctx context.Context, destination M.Socksaddr) (net.PacketConn, error) {
+	client, err := o.readyClient(ctx)
+	if err != nil {
+		return nil, err
+	}
 	ctx, metadata := adapter.ExtendContext(ctx)
 	metadata.Outbound = o.Tag()
 	metadata.Destination = destination
@@ -130,7 +161,7 @@ func (o *Outbound) ListenPacket(ctx context.Context, destination M.Socksaddr) (n
 	if err != nil {
 		return nil, E.Cause(err, "failed to convert destination address")
 	}
-	streamConn, err := o.client.DialContext(ctx, d)
+	streamConn, err := client.DialContext(ctx, d)
 	if err != nil {
 		return nil, err
 	}
