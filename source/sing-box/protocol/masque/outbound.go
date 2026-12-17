@@ -282,6 +282,34 @@ func (w *Outbound) InterfaceUpdated(ctx context.Context) {
 	}
 }
 
+// RecoverNetwork resets the published local tunnel only. It never waits for
+// registration or a remote CONNECT session. Unpublished or unsupported clients
+// are explicit errors, not evidence of local completion.
+func (w *Outbound) RecoverNetwork(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if refresh, ok := adapter.AndroidNetworkRefreshFromContext(ctx); ok && !refresh.PhysicalChanged {
+		return nil
+	}
+	select {
+	case <-w.await:
+	default:
+		return adapter.ErrNativeRecoveryNotReady
+	}
+	if w.ctx.Err() != nil {
+		return w.ctx.Err()
+	}
+	tunnel, ok := w.client.(interface{ ResetNetwork() })
+	if !ok {
+		return adapter.ErrNativeRecoveryUnsupported
+	}
+	tunnel.ResetNetwork()
+	return ctx.Err()
+}
+
+var _ adapter.NativeNetworkRecovery = (*Outbound)(nil)
+
 func (w *Outbound) DialContext(ctx context.Context, network string, destination M.Socksaddr) (net.Conn, error) {
 	if err := w.isTunnelInitialized(ctx); err != nil {
 		return nil, err

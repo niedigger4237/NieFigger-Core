@@ -3,15 +3,16 @@ package outbound
 import (
 	"context"
 	"errors"
+	"reflect"
+	"slices"
 
 	"github.com/sagernet/sing-box/adapter"
 )
 
 // RecoveryProgress is a single-generation, single-owner state machine. It
-// retains no transport objects. Pass must be serialized by its caller, and
-// used only with the same graph while a lifetime lease is held. Do not keep
-// a graph across manager mutation or scope shutdown. A future runtime owner
-// must validate topology identity before continuing across leases.
+// retains a frozen graph for identity comparison only; never invokes its old
+// objects after a lease ends. Pass must be serialized by its caller and called
+// with a fresh lifetime-protected graph. Discard the progress on shutdown.
 type RecoveryProgress struct {
 	ctx context.Context
 	started map[string]bool
@@ -19,6 +20,7 @@ type RecoveryProgress struct {
 	observed map[string]bool
 	routerDirty bool
 	failed error
+	identity *RecoveryGraph
 }
 
 // RecoveryProgressHooks separate dispatch from local completion. Start may
@@ -62,6 +64,16 @@ func (p *RecoveryProgress) Pass(g *RecoveryGraph, h RecoveryProgressHooks) (resu
 	}
 	if g == nil || h.Start == nil || h.Poll == nil || h.IsObserver == nil || h.ResetRouter == nil || h.Observe == nil {
 		return result, errors.New("incomplete recovery progress contract")
+	}
+	if p.identity == nil {
+		for _, node := range g.ordered {
+			if !reflect.ValueOf(node.Outbound).Comparable() {
+				return result, ErrRecoveryTopologyChanged
+			}
+		}
+		p.identity = g
+	} else if !sameRecoveryTopology(p.identity, g) {
+		return result, ErrRecoveryTopologyChanged
 	}
 	var observers []*recoveryGraphNode
 	for _, node := range g.ordered {
@@ -127,4 +139,22 @@ func (p *RecoveryProgress) Pass(g *RecoveryGraph, h RecoveryProgressHooks) (resu
 		result.Observed++
 	}
 	return result, p.ctx.Err()
+}
+
+// ErrRecoveryTopologyChanged requires the owner to discard this generation.
+// Even a replacement with identical tags and dependencies is a new instance.
+var ErrRecoveryTopologyChanged = errors.New("recovery topology changed")
+
+func sameRecoveryTopology(a, b *RecoveryGraph) bool {
+	if len(a.ordered) != len(b.ordered) {
+		return false
+	}
+	for _, old := range a.ordered {
+		next, ok := b.byTag[old.tag]
+		if !ok || !reflect.ValueOf(next.Outbound).Comparable() ||
+			old.Outbound != next.Outbound || !slices.Equal(old.deps, next.deps) {
+			return false
+		}
+	}
+	return true
 }

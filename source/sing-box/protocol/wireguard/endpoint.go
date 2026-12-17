@@ -265,21 +265,25 @@ func (w *Endpoint) InterfaceUpdated(ctx context.Context) {
 	go w.updateBind(ctx)
 }
 
-func (w *Endpoint) updateBind(ctx context.Context) {
+func (w *Endpoint) updateBind(ctx context.Context) error {
 	w.bindAccess.Lock()
 	defer w.bindAccess.Unlock()
-	if ctx.Err() != nil || !w.started.Load() {
-		return
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if !w.started.Load() {
+		return net.ErrClosed
 	}
 	if !w.nfRootRebind {
 		if err := w.endpoint.BindUpdate(); err != nil {
 			w.logger.Error(E.Cause(err, "update bind"))
+			return err
 		}
-		return
+		return ctx.Err()
 	}
 	network := w.nfCurrentBindNetwork()
 	if !nfRootBindNeedsReset(w.nfRootNetwork, network, w.nfRootDirty) {
-		return
+		return ctx.Err()
 	}
 	start := time.Now()
 	// Native handover owns priority while routes settle and retries run.
@@ -293,17 +297,45 @@ func (w *Endpoint) updateBind(ctx context.Context) {
 		}
 		return w.endpoint.RestartAfterInterfaceChange()
 	}, nfRootBindWait)
-	if ctx.Err() != nil || !w.started.Load() {
-		return
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if !w.started.Load() {
+		return net.ErrClosed
 	}
 	if err != nil {
 		w.logger.Error(E.Cause(err, "ROOT WireGuard restart failed after ", attempts, " attempts"))
-		return
+		return err
 	}
 	w.nfRootNetwork = network
 	w.nfRootDirty = false
 	w.logger.Info("ROOT WireGuard restart: device restarted; handshake requested; attempts=", attempts, " elapsed=", time.Since(start))
+	return ctx.Err()
 }
+
+// RecoverNetwork is the synchronous native-owner entry for a future recovery
+// coordinator. Invoke instead of InterfaceUpdated/RefreshAndroidNetwork, never
+// in addition to them. The caller owns scheduling and instance lifetime.
+// Success means local bind work completed, not a remote handshake.
+func (w *Endpoint) RecoverNetwork(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if !w.started.Load() {
+		return net.ErrClosed
+	}
+	if refresh, ok := adapter.AndroidNetworkRefreshFromContext(ctx); ok {
+		if !refresh.PhysicalChanged {
+			return nil
+		}
+		if w.nfVPNRestart {
+			return w.RefreshAndroidNetwork(ctx)
+		}
+	}
+	return w.updateBind(ctx)
+}
+
+var _ adapter.NativeNetworkRecovery = (*Endpoint)(nil)
 
 // RefreshAndroidNetwork is called synchronously by the embedded core, whose platform monitor
 // has no default interface. A DNS-only refresh must not tear down the WireGuard session.

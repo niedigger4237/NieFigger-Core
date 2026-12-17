@@ -17,6 +17,7 @@ on:
       - 'source/sing-box/adapter/outbound/**'
       - 'source/sing-box/adapter/endpoint/**'
       - 'source/sing-box/adapter/lifecycle.go'
+      - 'source/sing-box/adapter/nf_native_recovery.go'
       - 'source/sing-box/box.go'
       - 'source/sing-box/nf_recovery_shutdown_test.go'
       - 'source/sing-box/route/**'
@@ -46,7 +47,7 @@ jobs:
         env:
           GOTOOLCHAIN: local
           GOWORK: 'off'
-        run: go test -mod=readonly -race -count=3 -timeout=5m -tags 'with_gvisor,with_quic,with_dhcp,with_wireguard,with_utls,with_clash_api,badlinkname,tfogo_checklinkname0' -run '^(TestNFProtonTCP|TestNFPatch002[025]|TestNFPatchZZRecoveryActivation)' -v ./transport/wireguard ./protocol/wireguard ./option
+        run: go test -mod=readonly -race -count=3 -timeout=5m -tags 'with_gvisor,with_quic,with_dhcp,with_wireguard,with_utls,with_clash_api,badlinkname,tfogo_checklinkname0' -run '^(TestNFProtonTCP|TestNFPatch002[025]|TestNFPatchZZRecoveryActivation|TestNFRecoveryNativeWireGuard)' -v ./transport/wireguard ./protocol/wireguard ./option
       - name: ClientBind packet-path allocation benchmark
         working-directory: source/sing-box
         env:
