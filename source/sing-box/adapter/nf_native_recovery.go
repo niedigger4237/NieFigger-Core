@@ -17,3 +17,12 @@ var (
 	ErrNativeRecoveryNotReady = errors.New("native recovery not ready")
 	ErrNativeRecoveryUnsupported = errors.New("native recovery unsupported")
 )
+
+// AsyncNativeNetworkRecovery transfers one local operation to the transport's
+// existing lifecycle owner. Complete must be called exactly once, must not
+// block, and carries the result for this request only. Callers must not invoke
+// the legacy hook for an admitted operation.
+type AsyncNativeNetworkRecovery interface {
+	CanBeginNetworkRecovery() bool
+	BeginNetworkRecovery(context.Context, func(error))
+}

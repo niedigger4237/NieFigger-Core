@@ -67,6 +67,7 @@ type NetworkManager struct {
 	networkResetPending     bool
 	resetRunAccess          sync.Mutex
 	recoveryStopping        atomic.Bool
+	coordinatedCancel       context.CancelFunc
 	powerUpdateAccess       sync.Mutex
 	powerUpdateCancel       context.CancelFunc
 }
@@ -537,6 +538,9 @@ func (r *NetworkManager) resetNetworkLocked(ctx context.Context) {
 func (r *NetworkManager) StopRecovery() {
 	r.recoveryStopping.Store(true)
 	r.interfaceUpdateAccess.Lock()
+	if r.coordinatedCancel != nil {
+		r.coordinatedCancel()
+	}
 	if r.interfaceUpdateCancel != nil {
 		r.interfaceUpdateCancel()
 		r.interfaceUpdateCancel = nil

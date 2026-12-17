@@ -75,3 +75,56 @@ func TestNFRecoveryResetCoordinatedRuntime(t *testing.T) {
 		})
 	}
 }
+
+type nfAsyncRecoveryEndpoint struct {
+	adapter.Endpoint
+	record func(string)
+	fail bool
+}
+
+func (e *nfAsyncRecoveryEndpoint) Type() string { return C.TypeWireGuard }
+func (e *nfAsyncRecoveryEndpoint) Tag() string { return "wg" }
+func (e *nfAsyncRecoveryEndpoint) Dependencies() []string { return []string{"base"} }
+func (e *nfAsyncRecoveryEndpoint) CanBeginNetworkRecovery() bool { return true }
+func (e *nfAsyncRecoveryEndpoint) BeginNetworkRecovery(_ context.Context, complete func(error)) {
+	e.record("native:wg")
+	go func() {
+		if e.fail { complete(errors.New("native failed")); return }
+		complete(nil)
+	}()
+}
+func (e *nfAsyncRecoveryEndpoint) InterfaceUpdated(context.Context) { e.record("legacy:wg") }
+
+type nfAsyncRecoveryRegistry struct { adapter.EndpointRegistry }
+
+func (nfAsyncRecoveryRegistry) Create(_ context.Context, _ adapter.Router, _ log.ContextLogger, _, _ string, options any) (adapter.Endpoint, error) {
+	return options.(adapter.Endpoint), nil
+}
+
+func TestNFRecoveryResetCoordinatedAsyncBridge(t *testing.T) {
+	for _, fail := range []bool{false, true} {
+		var events []string
+		record := func(s string) { events = append(events, s) }
+		ep := endpoint.NewManager(nfAsyncRecoveryRegistry{})
+		if err := ep.Create(t.Context(), nil, nil, "wg", C.TypeWireGuard, &nfAsyncRecoveryEndpoint{record:record, fail:fail}); err != nil { t.Fatal(err) }
+		m := outboundmanager.NewManager(nfLocalRecoveryRegistry{}, ep, "")
+		for _, node := range []*nfLocalRecoveryNode{
+			{tag:"consumer", kind:C.TypeVLESS, deps:[]string{"wg"}, record:record},
+			{tag:"base", kind:C.TypeDirect, record:record},
+		} {
+			if err := m.Create(t.Context(), nil, nil, node.tag, node.kind, node); err != nil { t.Fatal(err) }
+		}
+		r := nfRecoveryResetManager(t.Context())
+		r.endpoint = ep
+		r.outbound = m
+		r.connectionManager = &nfRecoveryPhaseConnection{record:record}
+		r.router = &nfRecoveryResetRouter{reset:func(){record("router")}}
+		ctx := adapter.WithAndroidNetworkRefresh(t.Context(), adapter.AndroidNetworkRefresh{PhysicalChanged:true})
+		handled, err := r.TryCoordinatedAndroidRefresh(ctx)
+		want := []string{"connections","legacy:base","native:wg","router"}
+		if !fail { want = append(want, "legacy:consumer","router") }
+		if !handled || (err != nil) != fail || !slices.Equal(events,want) {
+			t.Fatalf("fail=%v handled=%v err=%v events=%v want=%v",fail,handled,err,events,want)
+		}
+	}
+}

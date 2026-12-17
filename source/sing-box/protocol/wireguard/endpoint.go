@@ -557,3 +557,16 @@ func nfTakeChainCounter(ctx context.Context, options *option.DialerOptions) (*ch
 func nfHandshakeRecoveryPolicy(peers int, disablePauses,root,vpn,binder bool) bool {
 	return peers==1 && !disablePauses && (root || (vpn && binder))
 }
+
+// CanBeginNetworkRecovery is local admission, not handshake readiness.
+func (w *Endpoint) CanBeginNetworkRecovery() bool {
+	return w.started.Load() && w.endpoint != nil && w.endpoint.TransportReady()
+}
+
+// BeginNetworkRecovery uses the same native work as the legacy async hook or
+// explicit VPN refresh. bindAccess and started protect endpoint shutdown.
+func (w *Endpoint) BeginNetworkRecovery(ctx context.Context, complete func(error)) {
+	go func() { complete(w.RecoverNetwork(ctx)) }()
+}
+
+var _ adapter.AsyncNativeNetworkRecovery = (*Endpoint)(nil)
