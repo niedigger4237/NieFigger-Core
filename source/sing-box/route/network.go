@@ -483,9 +483,14 @@ func (r *NetworkManager) resetNetworkLocked(ctx context.Context) {
 	// Keep DNS/HTTP/router cache invalidation, but do not tear down
 	// established proxy connections or trigger transport/group recovery.
 	// The embedded bridge retains its explicit DNS ClearCache call.
-	if refresh, ok := adapter.AndroidNetworkRefreshFromContext(ctx); ok && !refresh.PhysicalChanged {
-		r.router.ResetNetwork()
-		return
+	if refresh, ok := adapter.AndroidNetworkRefreshFromContext(ctx); ok {
+		if !refresh.PhysicalChanged {
+			r.router.ResetNetwork()
+			return
+		}
+		if r.tryCoordinatedResetLocked(ctx) {
+			return
+		}
 	}
 	if r.connectionManager != nil {
 		r.connectionManager.CloseAll()

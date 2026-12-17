@@ -37,6 +37,12 @@ func (c *RecoveryCoordinator) Begin() (uint64, error) {
 // The caller must arrange a bounded, event-driven retry. The visitor cannot
 // wait for a mutator or dispatch a blocking native operation under the lease.
 func (c *RecoveryCoordinator) TryAdvance(id uint64, manager *Manager, hooks RecoveryProgressHooks) (RecoveryPhaseResult, error) {
+	return c.TryAdvanceChecked(id, manager, nil, hooks)
+}
+
+// TryAdvanceChecked admits a fresh leased graph before any progress effects.
+// An admission rejection does not advance the generation.
+func (c *RecoveryCoordinator) TryAdvanceChecked(id uint64, manager *Manager, admit func(*RecoveryGraph) error, hooks RecoveryProgressHooks) (RecoveryPhaseResult, error) {
 	var result RecoveryPhaseResult
 	if !c.run.TryLock() {
 		return result, ErrRecoveryGraphBusy
@@ -50,6 +56,11 @@ func (c *RecoveryCoordinator) TryAdvance(id uint64, manager *Manager, hooks Reco
 		return result, context.Canceled
 	}
 	err := manager.TryWithRecoveryGraph(p.ctx, func(graph *RecoveryGraph) error {
+		if admit != nil {
+			if err := admit(graph); err != nil {
+				return err
+			}
+		}
 		var err error
 		result, err = p.Pass(graph, hooks)
 		return err

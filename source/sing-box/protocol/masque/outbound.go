@@ -282,6 +282,21 @@ func (w *Outbound) InterfaceUpdated(ctx context.Context) {
 	}
 }
 
+// CanRecoverNetworkLocally checks publication only, without dialing.
+// Called under the registered lifetime/mutation barrier.
+func (w *Outbound) CanRecoverNetworkLocally() bool {
+	select {
+	case <-w.await:
+	default:
+		return false
+	}
+	if w.ctx == nil || w.ctx.Err() != nil {
+		return false
+	}
+	_, ok := w.client.(interface{ ResetNetwork() })
+	return ok
+}
+
 // RecoverNetwork resets the published local tunnel only. It never waits for
 // registration or a remote CONNECT session. Unpublished or unsupported clients
 // are explicit errors, not evidence of local completion.
