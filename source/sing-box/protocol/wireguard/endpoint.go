@@ -282,6 +282,9 @@ func (w *Endpoint) updateBind(ctx context.Context) error {
 		return ctx.Err()
 	}
 	network := w.nfCurrentBindNetwork()
+	if network.name == "" || network.index <= 0 {
+		return tun.ErrNoRoute
+	}
 	if !nfRootBindNeedsReset(w.nfRootNetwork, network, w.nfRootDirty) {
 		return ctx.Err()
 	}

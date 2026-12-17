@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/sagernet/sing-box/adapter"
+	"github.com/sagernet/sing-tun"
 )
 
 func TestNFRecoveryNativeWireGuardAdmission(t *testing.T) {
@@ -18,4 +19,12 @@ func TestNFRecoveryNativeWireGuardAdmission(t *testing.T) {
 	w.started.Store(true)
 	ctx = adapter.WithAndroidNetworkRefresh(t.Context(), adapter.AndroidNetworkRefresh{})
 	if err := w.RecoverNetwork(ctx); err != nil { t.Fatal(err) }
+}
+
+func TestNFRecoveryNativeWireGuardNoDefaultRoute(t *testing.T) {
+	w := &Endpoint{ctx: t.Context(), nfRootRebind: true}
+	w.started.Store(true)
+	if err := w.RecoverNetwork(t.Context()); !errors.Is(err, tun.ErrNoRoute) {
+		t.Fatalf("missing default interface reported local readiness: %v", err)
+	}
 }

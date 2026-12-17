@@ -68,6 +68,7 @@ type NetworkManager struct {
 	resetRunAccess          sync.Mutex
 	recoveryStopping        atomic.Bool
 	coordinatedCancel       context.CancelFunc
+	coordinatedObserverCancel context.CancelFunc
 	powerUpdateAccess       sync.Mutex
 	powerUpdateCancel       context.CancelFunc
 }
@@ -540,6 +541,10 @@ func (r *NetworkManager) StopRecovery() {
 	r.interfaceUpdateAccess.Lock()
 	if r.coordinatedCancel != nil {
 		r.coordinatedCancel()
+	}
+	if r.coordinatedObserverCancel != nil {
+		r.coordinatedObserverCancel()
+		r.coordinatedObserverCancel = nil
 	}
 	if r.interfaceUpdateCancel != nil {
 		r.interfaceUpdateCancel()

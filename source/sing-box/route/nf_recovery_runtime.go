@@ -95,10 +95,17 @@ func (r *NetworkManager) tryCoordinatedResetLocked(ctx context.Context) bool {
 // Run under resetRunAccess, but release the graph lease between completion
 // events. Pending native workers own their endpoint lifecycle; no stale
 // graph callback is invoked after replacement. No background polling.
-func (r *NetworkManager) runCoordinatedResetLocked(ctx context.Context, allowEndpoints bool) (bool, error) {
+func (r *NetworkManager) runCoordinatedResetLocked(ctx context.Context, allowEndpoints bool) (handled bool, runErr error) {
 	if r.recoveryStopping.Load() || ctx.Err() != nil {
 		return true, context.Canceled
 	}
+	// Supersede observers even if the new topology takes the legacy path.
+	r.interfaceUpdateAccess.Lock()
+	if r.coordinatedObserverCancel != nil {
+		r.coordinatedObserverCancel()
+		r.coordinatedObserverCancel = nil
+	}
+	r.interfaceUpdateAccess.Unlock()
 	manager, ok := r.outbound.(*outboundmanager.Manager)
 	if !ok {
 		return false, nil
@@ -115,18 +122,26 @@ func (r *NetworkManager) runCoordinatedResetLocked(ctx context.Context, allowEnd
 	}
 	// Observers have their own lifetime and must not inherit the short
 	// coordinator deadline or its unconditional cancellation on success.
-	eventCtx := ctx
+	eventCtx, observerCancel := context.WithCancel(ctx)
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	r.interfaceUpdateAccess.Lock()
 	if r.recoveryStopping.Load() || (r.startedCtx != nil && r.startedCtx.Err() != nil) {
 		r.interfaceUpdateAccess.Unlock()
 		cancel()
+		observerCancel()
 		return true, context.Canceled
 	}
 	r.coordinatedCancel = cancel
+	r.coordinatedObserverCancel = observerCancel
 	var stop func() bool
 	if r.startedCtx != nil {
 		stop = context.AfterFunc(r.startedCtx, cancel)
+		// The observer may outlive the short phase context, but never Box.
+		stopObserver := context.AfterFunc(r.startedCtx, observerCancel)
+		r.coordinatedObserverCancel = func() {
+			stopObserver()
+			observerCancel()
+		}
 	}
 	r.interfaceUpdateAccess.Unlock()
 	defer func() {
@@ -136,6 +151,12 @@ func (r *NetworkManager) runCoordinatedResetLocked(ctx context.Context, allowEnd
 		}
 		r.interfaceUpdateAccess.Lock()
 		r.coordinatedCancel = nil
+		if !handled || runErr != nil {
+			if r.coordinatedObserverCancel != nil {
+				r.coordinatedObserverCancel()
+				r.coordinatedObserverCancel = nil
+			}
+		}
 		r.interfaceUpdateAccess.Unlock()
 	}()
 	c := outboundmanager.NewRecoveryCoordinator(ctx)
