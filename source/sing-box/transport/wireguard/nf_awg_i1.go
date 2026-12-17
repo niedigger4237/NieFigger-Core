@@ -8,7 +8,8 @@ import (
 )
 
 // nfAWGI1 translates opt-in declarative profiles into the existing CPS engine.
-// Empty means retain the explicit I1 (if any). No network activity here.
+// Empty means retain the explicit I1 (if any), or use the QUIC packet factory.
+// No network activity here.
 // DNS and STUN use fresh per-packet transaction IDs via the engine's <r> tag.
 func nfAWGI1(protocol, domain, browser, explicit string) (string, error) {
 	if protocol == "" && domain == "" && browser == "" {
@@ -44,10 +45,16 @@ func nfAWGI1(protocol, domain, browser, explicit string) (string, error) {
 		}
 		// RFC 8489 Binding Request, no attributes, 96-bit transaction ID.
 		return "<b 0x000100002112a442><r 12>", nil
-	case "quic", "sip":
+	case "quic":
+		if _, err := nfAWGDNSName(domain); err != nil {
+			return "", err
+		}
+		// A QUIC Initial must be regenerated and encrypted together, not a static CPS.
+		return "", nil
+	case "sip":
 		return "", errors.New("amnezia: selected I1 profile is not implemented yet")
 	default:
-		return "", errors.New("amnezia: ip must select a supported I1 profile (dns or stun)")
+		return "", errors.New("amnezia: ip must select a supported I1 profile (dns, stun or quic)")
 	}
 }
 

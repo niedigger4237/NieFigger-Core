@@ -449,6 +449,9 @@ func (device *Device) handleDeviceLine(ipcDev *ipcSetDevice, key, value string) 
 		ipcDev.headers.transport = rang
 
 	case "i1":
+		if value != "" && device.nfAWGInitial.Load() != nil {
+			return ipcErrorf(ipc.IpcErrorInvalid, "explicit I1 conflicts with dynamic I1")
+		}
 		chain, err := newObfChain(value)
 		if err != nil {
 			return ipcErrorf(ipc.IpcErrorInvalid, "failed to parse I1: %w", err)

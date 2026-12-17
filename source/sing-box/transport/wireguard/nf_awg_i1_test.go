@@ -33,7 +33,7 @@ func TestNFAWGI1Admission(t *testing.T) {
 		{"dns", "", "", ""}, {"", "example.com", "", ""},
 		{"dns", "example.com", "", "<r 64>"},
 		{"dns", "example.com", "chrome", ""},
-		{"quic", "example.com", "", ""}, {"sip", "example.com", "", ""},
+		{"quic", "", "", ""}, {"quic", "example.com", "chrome", ""}, {"sip", "example.com", "", ""},
 		{"unknown", "", "", ""}, {"stun", "x\r\ny", "", ""},
 		{"dns", "127.0.0.1", "", ""}, {"dns", "a..b", "", ""},
 		{"dns", "-x.com", "", ""}, {"dns", "x-.com", "", ""},

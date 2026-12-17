@@ -203,6 +203,13 @@ func (peer *Peer) SendHandshakeInitiation(isRetry bool) error {
 
 	peer.device.log.Verbosef("%v - Sending handshake initiation", peer)
 
+	// Generate the complete I1 before creating or sending a real initiation.
+	// On failure, do not silently downgrade to an unmasked handshake.
+	initial, err := peer.device.nfAWGInitialBuffer()
+	if err != nil {
+		peer.device.log.Errorf("AWG: dynamic I1 generation failed")
+		return err
+	}
 	candidates := peer.resolveEndpoints()
 
 	msg, err := peer.device.CreateMessageInitiation(peer)
@@ -213,7 +220,13 @@ func (peer *Peer) SendHandshakeInitiation(isRetry bool) error {
 
 	var sendBuffer [][]byte
 
-	for _, ipacket := range peer.device.ipackets {
+	if initial != nil {
+		sendBuffer = append(sendBuffer, initial)
+	}
+	for i, ipacket := range peer.device.ipackets {
+		if i == 0 && initial != nil {
+			continue
+		}
 		if ipacket != nil {
 			buffer := make([]byte, MessageEncapsulatingTransportSize+ipacket.ObfuscatedLen(0))
 			buf := buffer[MessageEncapsulatingTransportSize:]

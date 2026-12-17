@@ -30,6 +30,7 @@ import (
 )
 
 type Endpoint struct {
+	nfAWGInitialGenerator func() ([]byte, error)
 	nfPeerCounterRegistry *chainstats.Registry
 	nfPeerCounterReader *chainstats.Reader
 	options        EndpointOptions
@@ -52,10 +53,19 @@ func NewEndpoint(options EndpointOptions) (*Endpoint, error) {
 	if err := validateWireGuardTransport(options); err != nil {
 		return nil, err
 	}
+	var initialGenerator func() ([]byte, error)
 	if options.Amnezia != nil {
 		generated, err := nfAWGI1(options.Amnezia.IP, options.Amnezia.ID, options.Amnezia.IB, options.Amnezia.I1)
 		if err != nil {
 			return nil, err
+		}
+		if strings.EqualFold(strings.TrimSpace(options.Amnezia.IP), "quic") {
+			domain := strings.TrimSuffix(options.Amnezia.ID, ".")
+			initialGenerator = func() ([]byte, error) { return nfAWGQUICInitial(domain) }
+			// Reject an invalid or oversized ClientHello during endpoint admission.
+			if _, err := initialGenerator(); err != nil {
+				return nil, err
+			}
 		}
 		if generated != "" {
 			// Keep the caller-owned options and explicit legacy CPS unchanged.
@@ -144,6 +154,7 @@ func NewEndpoint(options EndpointOptions) (*Endpoint, error) {
 		return nil, E.Cause(err, "create WireGuard device")
 	}
 	return &Endpoint{
+		nfAWGInitialGenerator: initialGenerator,
 		options:        options,
 		reserved:       reserved,
 		peers:          peers,
@@ -222,6 +233,9 @@ func (e *Endpoint) startTransport() error {
 	logger := newNFDeviceLogger(e.options.Logger, e.options.Amnezia != nil)
 	wgDevice := device.NewDevice(e.nfRecoveryContext(isUDPListener), e.returnDevice, bind, logger, e.options.Workers, e.options.PreallocatedBuffersPerPool, e.options.DisablePauses)
 	wgDevice.SetNieFiggerReserved(e.reserved)
+	if e.nfAWGInitialGenerator != nil {
+		wgDevice.SetNieFiggerAWGInitialGenerator(e.nfAWGInitialGenerator)
+	}
 	recoveryEnabled := e.nfRecoveryEnabled(isUDPListener)
 	wgDevice.EnableNieFiggerHandshakeDetection(e.options.NFHandshakeDetection && isUDPListener)
 	if e.options.Amnezia != nil {

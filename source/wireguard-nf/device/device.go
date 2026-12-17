@@ -150,6 +150,7 @@ type Device struct {
 	}
 
 	ipackets [5]*obfChain
+	nfAWGInitial atomic.Pointer[nfAWGInitialGenerator]
 
 	headerProtection struct {
 		sync.RWMutex

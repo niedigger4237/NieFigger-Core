@@ -22,3 +22,20 @@ for WARP. No claim of bypass success.
 
 CI: standalone packet vectors/admission with race detector; tagged WireGuard/Proton/recovery
 regressions and Android arm64 build on the experimental branch.
+
+## S11A.2 — generic QUIC Initial
+
+Opt-in ip=quic requires id and rejects ib until browser-specific profiles are implemented.
+Use standard-library TLS 1.3 QUICClient, X25519, h3 ALPN and source CID transport parameter.
+A complete ClientHello is carried in a single authenticated 1200-byte QUIC v1 Initial,
+with RFC 9001 client key derivation and header protection. No sockets or completed TLS session.
+The endpoint validates generation before creating the device and installs an atomic per-device
+I1 callback before IPC starts peers. Each handshake attempt builds new CIDs, random and ephemeral
+key share; I2–I5 and existing junk are untouched. Dynamic generation failure returns an error,
+not a silent legacy/clear handshake. Explicit I1 conflicts are rejected at admission and IPC.
+The callback is preserved with the existing device during recovery; no S10 scheduling changes.
+
+Tests: RFC 9001 key vectors, decrypt and parse via independent standard TLS server, packet size,
+randomness and input bounds, device buffer/failure/concurrency. Existing Android/transport CI
+must pass. This is generic QUIC, not a Chrome/Firefox/cURL fingerprint; no real-network claims.
+Reference: RFC 9000, RFC 9001, RFC 8446; LxBox d5b7200f as design reference only.
