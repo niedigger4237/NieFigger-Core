@@ -453,7 +453,27 @@ func (r *NetworkManager) UpdateWIFIState(ctx context.Context) {
 	r.onWIFIStateChanged(state)
 }
 
+// ResetNetwork is the public reset entry point. Monitor paths already holding
+// resetRunAccess must use resetNetworkLocked instead.
 func (r *NetworkManager) ResetNetwork(ctx context.Context) {
+	r.resetRunAccess.Lock()
+	defer r.resetRunAccess.Unlock()
+	r.resetNetworkLocked(ctx)
+}
+
+// resetNetworkLocked keeps the existing transport and observer ordering.
+// Cancellation is checked at admission, not between individual legacy hooks:
+// interrupting a partially completed reset needs a separate phase contract.
+func (r *NetworkManager) resetNetworkLocked(ctx context.Context) {
+	if ctx.Err() != nil {
+		return
+	}
+	r.interfaceUpdateAccess.Lock()
+	startedCtx := r.startedCtx
+	r.interfaceUpdateAccess.Unlock()
+	if startedCtx != nil && startedCtx.Err() != nil {
+		return
+	}
 	if r.connectionManager != nil {
 		r.connectionManager.CloseAll()
 	}
@@ -588,7 +608,7 @@ func (r *NetworkManager) updateInterface(ctx context.Context, defaultInterface *
 	}
 	r.interfaceUpdateAccess.Unlock()
 	if resetNetwork {
-		r.ResetNetwork(ctx)
+		r.resetNetworkLocked(ctx)
 	}
 }
 
@@ -619,7 +639,7 @@ func (r *NetworkManager) notifyWindowsPowerEvent(event int) {
 			if updateContext.Err() != nil {
 				return
 			}
-			r.ResetNetwork(updateContext)
+			r.resetNetworkLocked(updateContext)
 		}()
 	}
 }
