@@ -2,6 +2,7 @@ package wireguard
 
 import (
 	"context"
+	"io"
 	"net"
 	"net/netip"
 	"sync"
@@ -71,11 +72,19 @@ func (c *ClientBind) connect() (*wireConn, error) {
 	if err != nil {
 		return nil, err
 	}
+	reopening := serverConn != nil
 	serverConn = &wireConn{
 		PacketConn: bufio.NewPacketConn(udpConn),
 		done:       make(chan struct{}),
 	}
 	c.conn.Store(serverConn)
+	if c.logger != nil {
+		if reopening {
+			c.logger.Info("WireGuard client bind: socket reopened; awaiting authenticated session or traffic")
+		} else {
+			c.logger.Info("WireGuard client bind: socket opened")
+		}
+	}
 	return serverConn, nil
 }
 
@@ -107,7 +116,7 @@ func (c *ClientBind) receive(packets [][]byte, sizes []int, eps []conn.Endpoint)
 	}
 	n, addr, err := udpConn.ReadFrom(packets[0])
 	if err != nil {
-		udpConn.Close()
+		c.retireFailedSocket(udpConn, "read")
 		select {
 		case <-c.done:
 		default:
@@ -147,25 +156,46 @@ func (c *ClientBind) SetMark(mark uint32) error {
 func (c *ClientBind) Send(bufs [][]byte, ep conn.Endpoint, offset int) error {
 	udpConn, err := c.connect()
 	if err != nil {
-		time.Sleep(time.Second)
+		// Stop retry throttling promptly when the bind is closed.
+		select {
+		case <-c.done:
+		case <-time.After(time.Second):
+		}
 		return err
 	}
-	destination := netip.AddrPort(ep.(remoteEndpoint))
+	// All datagrams in this call use the same destination.
+	destination := M.SocksaddrFromNetIP(netip.AddrPort(ep.(remoteEndpoint))).UDPAddr()
 	for _, buf := range bufs {
 		if offset > 0 {
 			buf = buf[offset:]
 		}
 		var n int
-		n, err = udpConn.WriteTo(buf, M.SocksaddrFromNetIP(destination).UDPAddr())
+		n, err = udpConn.WriteTo(buf, destination)
 		if c.chainCounter != nil {
 			c.chainCounter.AddTX(int64(n))
 		}
+		if err == nil && n != len(buf) {
+			err = io.ErrShortWrite
+		}
 		if err != nil {
-			udpConn.Close()
+			c.retireFailedSocket(udpConn, "write")
 			return err
 		}
 	}
 	return nil
+}
+
+// Report retirement once, not on every concurrent failure of the same socket.
+func (c *ClientBind) retireFailedSocket(socket *wireConn, stage string) {
+	if socket.Close() != nil || c.logger == nil {
+		return
+	}
+	select {
+	case <-c.done:
+		return
+	default:
+	}
+	c.logger.Info("WireGuard client bind: socket retired after ", stage, " failure")
 }
 
 func (c *ClientBind) ParseEndpoint(s string) (conn.Endpoint, error) {

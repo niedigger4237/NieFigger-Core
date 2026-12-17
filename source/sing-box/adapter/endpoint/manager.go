@@ -2,6 +2,7 @@ package endpoint
 
 import (
 	"context"
+	"slices"
 	"sync"
 
 	"github.com/sagernet/sing-box/adapter"
@@ -54,7 +55,7 @@ func (m *Manager) StartEndpoint(endpoint adapter.Endpoint) error {
 func (m *Manager) Endpoints() []adapter.Endpoint {
 	m.access.Lock()
 	defer m.access.Unlock()
-	return m.endpoints
+	return slices.Clone(m.endpoints)
 }
 
 func (m *Manager) Get(tag string) (adapter.Endpoint, bool) {

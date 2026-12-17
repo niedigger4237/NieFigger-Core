@@ -3,7 +3,9 @@ package option
 import (
 	"math/big"
 	"net/http"
+	"net/url"
 	"reflect"
+	"strconv"
 	"strings"
 
 	"github.com/sagernet/sing-box/common/xray/utils"
@@ -81,6 +83,17 @@ func (o *V2RayTransportOptions) UnmarshalJSON(bytes []byte) error {
 	if err != nil {
 		return err
 	}
+	if a := o.GRPCOptions.Authority; o.Type == C.V2RayTransportTypeGRPC && a != "" {
+		u, err := url.Parse("https://" + a)
+		if err != nil || len(a) > 261 || u.Host != a || u.Hostname() == "" || strings.HasSuffix(a, ":") || strings.ContainsAny(a, "%/?#@") {
+			return E.New("invalid gRPC authority")
+		}
+		if port := u.Port(); port != "" {
+			if n, err := strconv.ParseUint(port, 10, 16); err != nil || n == 0 {
+				return E.New("invalid gRPC authority port")
+			}
+		}
+	}
 	return nil
 }
 
@@ -115,6 +128,7 @@ type V2RayWebsocketOptions struct {
 type V2RayQUICOptions struct{}
 
 type V2RayGRPCOptions struct {
+	Authority           string             `json:"authority,omitempty"`
 	ServiceName         string             `json:"service_name,omitempty"`
 	IdleTimeout         badoption.Duration `json:"idle_timeout,omitempty"`
 	PingTimeout         badoption.Duration `json:"ping_timeout,omitempty"`

@@ -50,6 +50,7 @@ type URLTest struct {
 	idleTimeout                  time.Duration
 	group                        *URLTestGroup
 	checkAccess                  sync.Mutex
+	recoveryCtx                  context.Context
 	interruptExternalConnections bool
 
 	provider       adapter.ProviderManager
@@ -136,6 +137,7 @@ func (s *URLTest) Start(stage adapter.StartStage, scope *adapter.Scope) error {
 		}
 		s.group = group
 	case adapter.StartStateStarted:
+		s.recoveryCtx = scope.Context()
 		s.group.PostStart()
 		scope.Add(s.group.Close)
 	}
@@ -655,4 +657,47 @@ func (g *URLTestGroup) performUpdateCheck() bool {
 		g.interruptGroup.Interrupt(g.interruptExternalConnections)
 	}
 	return selected
+}
+
+// CanCoordinateRecovery excludes provider membership (not represented by the
+// registered dependency graph) and stale cached instances.
+func (s *URLTest) CanCoordinateRecovery() bool {
+	if s.useAllProviders || len(s.providerTags) != 0 || s.group == nil ||
+		s.recoveryCtx == nil || s.recoveryCtx.Err() != nil ||
+		!s.group.started.Load() || s.group.closed.Load() {
+		return false
+	}
+	if len(s.group.outbounds) == 0 {
+		return false
+	}
+	for _, member := range s.group.outbounds {
+		current, ok := s.outbound.Outbound(member.Tag())
+		if !ok || current != member {
+			return false
+		}
+	}
+	return true
+}
+
+// ObserveNetworkRecovery is the existing forced check, tied both to the
+// physical event and the group scope rather than the coordinator's deadline.
+func (s *URLTest) ObserveNetworkRecovery(ctx context.Context) {
+	if ctx.Err() != nil || !s.CanCoordinateRecovery() {
+		return
+	}
+	group := s.group
+	if group.pause.IsDevicePaused() || group.pause.IsNetworkPaused() {
+		return
+	}
+	checkCtx, cancel := context.WithCancel(ctx)
+	stop := context.AfterFunc(s.recoveryCtx, cancel)
+	go func() {
+		defer cancel()
+		defer stop()
+		s.checkAccess.Lock()
+		defer s.checkAccess.Unlock()
+		if checkCtx.Err() == nil && !group.closed.Load() {
+			group.CheckOutbounds(checkCtx, true)
+		}
+	}()
 }

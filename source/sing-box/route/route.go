@@ -152,7 +152,7 @@ func (r *Router) routeConnection(ctx context.Context, conn net.Conn, metadata ad
 	if selectedRule == nil {
 		selectedOutbound = r.defaultOutbound
 	}
-	chain, err := resolveOutbound(selectedOutbound, N.NetworkTCP)
+	chain, err := resolveOutbound(ctx, selectedOutbound, N.NetworkTCP, false)
 	if err != nil {
 		buf.ReleaseMulti(buffers)
 		return err
@@ -179,14 +179,27 @@ func (r *Router) routeConnection(ctx context.Context, conn net.Conn, metadata ad
 	return nil
 }
 
-func resolveOutbound(outbound adapter.Outbound, network string) ([]adapter.Outbound, error) {
+func resolveOutbound(ctx context.Context, outbound adapter.Outbound, network string, preMatch bool) ([]adapter.Outbound, error) {
 	chain := []adapter.Outbound{outbound}
 	for {
 		group, isGroup := outbound.(adapter.OutboundGroup)
 		if !isGroup || outbound.Type() == C.TypeFallback {
 			break
 		}
-		outbound = group.Selected(network)
+		if dynamic, ok := group.(adapter.PerConnectionGroup); ok {
+			// A speculative match can be followed by normal routing. Leave
+			// dynamic groups for that path so selection happens exactly once.
+			if preMatch {
+				return chain, nil
+			}
+			var err error
+			outbound, err = dynamic.SelectForConnection(ctx, network)
+			if err != nil {
+				return nil, err
+			}
+		} else {
+			outbound = group.Selected(network)
+		}
 		if outbound == nil {
 			return nil, E.New(strings.ToUpper(network), " is not supported by outbound: ", group.Tag())
 		}
@@ -317,7 +330,7 @@ func (r *Router) routePacketConnection(ctx context.Context, conn N.PacketConn, m
 	if selectedRule == nil || selectReturn {
 		selectedOutbound = r.defaultOutbound
 	}
-	chain, err := resolveOutbound(selectedOutbound, N.NetworkUDP)
+	chain, err := resolveOutbound(ctx, selectedOutbound, N.NetworkUDP, false)
 	if err != nil {
 		N.ReleaseMultiPacketBuffer(packetBuffers)
 		return err
@@ -488,7 +501,7 @@ func (r *Router) preMatchFlow(ctx context.Context, metadata *adapter.InboundCont
 			return continueResult
 		}
 	}
-	chain, err := resolveOutbound(outbound, metadata.Network)
+	chain, err := resolveOutbound(ctx, outbound, metadata.Network, true)
 	if err != nil {
 		return continueResult
 	}

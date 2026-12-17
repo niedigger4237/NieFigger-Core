@@ -166,7 +166,12 @@ func (h *Outbound) Start(stage adapter.StartStage, scope *adapter.Scope) error {
 	return nil
 }
 
-func (h *Outbound) InterfaceUpdated() {
+var _ adapter.InterfaceUpdateListener = (*Outbound)(nil)
+
+func (h *Outbound) InterfaceUpdated(ctx context.Context) {
+	if ctx.Err() != nil {
+		return
+	}
 	err := h.client.ResetConnections()
 	if err != nil {
 		h.logger.Error(E.Cause(err, "reset connections"))

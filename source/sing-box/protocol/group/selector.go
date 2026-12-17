@@ -204,7 +204,7 @@ func (s *Selector) ListenPacket(ctx context.Context, destination M.Socksaddr) (n
 func RealTag(detour adapter.Outbound, network string) string {
 	for {
 		group, isGroup := detour.(adapter.OutboundGroup)
-		if !isGroup {
+		if _, dynamic := detour.(adapter.PerConnectionGroup); !isGroup || dynamic {
 			return detour.Tag()
 		}
 		detour = group.Selected(network)
@@ -286,4 +286,19 @@ func (s *Selector) outboundSelect() (adapter.Outbound, error) {
 	}
 
 	return s.outbounds[s.tags[0]], nil
+}
+
+// CanCoordinateRecovery excludes dynamic provider membership and stale cached
+// instances. Called under the outbound manager's mutation lease.
+func (s *Selector) CanCoordinateRecovery() bool {
+	if s.useAllProviders || len(s.providerTags) != 0 || len(s.tags) == 0 || s.selected.Load() == nil {
+		return false
+	}
+	for _, tag := range s.tags {
+		current, ok := s.outbound.Outbound(tag)
+		if !ok || current != s.outbounds[tag] {
+			return false
+		}
+	}
+	return true
 }

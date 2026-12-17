@@ -42,11 +42,13 @@ type Client struct {
 }
 
 func NewClient(ctx context.Context, dialer N.Dialer, serverAddr M.Socksaddr, options option.V2RayGRPCOptions, tlsConfig tls.Config) adapter.V2RayClientTransport {
-	var host string
-	if tlsConfig != nil && tlsConfig.ServerName() != "" {
-		host = M.ParseSocksaddrHostPort(tlsConfig.ServerName(), serverAddr.Port).String()
-	} else {
-		host = serverAddr.String()
+	host := options.Authority
+	if host == "" {
+		if tlsConfig != nil && tlsConfig.ServerName() != "" {
+			host = M.ParseSocksaddrHostPort(tlsConfig.ServerName(), serverAddr.Port).String()
+		} else {
+			host = serverAddr.String()
+		}
 	}
 	client := &Client{
 		ctx:        ctx,

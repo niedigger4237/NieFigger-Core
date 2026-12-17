@@ -78,8 +78,9 @@ type DialerOptionsWrapper interface {
 }
 
 type DialerOptions struct {
-	Detour string `json:"detour,omitempty" reference:"outbound"`
-	NFChainCounter string `json:"nf_chain_counter,omitempty"`
+	NFPublicServerOnly bool   `json:"nf_public_server_only,omitempty"`
+	Detour             string `json:"detour,omitempty" reference:"outbound"`
+	NFChainCounter     string `json:"nf_chain_counter,omitempty"`
 	AbstractDialerOptions
 }
 

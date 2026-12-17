@@ -138,6 +138,13 @@ func NewEndpoint(ctx context.Context, router adapter.Router, logger log.ContextL
 	}
 	recoveryPolicy := nfHandshakeRecoveryPolicy(len(options.Peers),options.DisablePauses,ep.nfRootRebind,ep.nfVPNRestart,androidSocketControl != nil)
 	wgEndpoint, err := wireguard.NewEndpoint(wireguard.EndpointOptions{
+		Transport: options.Transport,
+		ProtonStealthServerName: options.ProtonStealthServerName,
+		ProtonStealthRecordFragment: options.ProtonStealthRecordFragment,
+		ProtonStealthPadding: options.ProtonStealthPadding,
+		ProtonStealthFragment: options.ProtonStealthFragment,
+		ProtonStealthFingerprint: options.ProtonStealthFingerprint,
+		ProtonStealthTimeout: options.ProtonStealthTimeout,
 		NFChainPeerCounter: options.NFChainPeerCounter,
 		NFRootHandoverPending: ep.nfRootHandover.Load,
 		Context:         ctx,
@@ -239,32 +246,47 @@ func (w *Endpoint) MultiplexEnabled() bool {
 	return true
 }
 
-func (w *Endpoint) InterfaceUpdated(ctx context.Context) {
-	// The embedded core handles these explicitly, once per endpoint, after resetting other connections.
-	if _, ok := adapter.AndroidNetworkRefreshFromContext(ctx); ok && w.nfVPNRestart {
-		return
+// A DNS-only refresh must not interrupt a WireGuard bind, including detours.
+// Eligible native VPN endpoints handle physical refresh synchronously elsewhere.
+func (w *Endpoint) shouldUpdateInterfaceBind(ctx context.Context) bool {
+	if ctx.Err() != nil || !w.started.Load() {
+		return false
 	}
-	if !w.started.Load() {
+	if refresh, ok := adapter.AndroidNetworkRefreshFromContext(ctx); ok {
+		return refresh.PhysicalChanged && !w.nfVPNRestart
+	}
+	return true
+}
+
+func (w *Endpoint) InterfaceUpdated(ctx context.Context) {
+	if !w.shouldUpdateInterfaceBind(ctx) {
 		return
 	}
 	go w.updateBind(ctx)
 }
 
-func (w *Endpoint) updateBind(ctx context.Context) {
+func (w *Endpoint) updateBind(ctx context.Context) error {
 	w.bindAccess.Lock()
 	defer w.bindAccess.Unlock()
-	if ctx.Err() != nil || !w.started.Load() {
-		return
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if !w.started.Load() {
+		return net.ErrClosed
 	}
 	if !w.nfRootRebind {
 		if err := w.endpoint.BindUpdate(); err != nil {
 			w.logger.Error(E.Cause(err, "update bind"))
+			return err
 		}
-		return
+		return ctx.Err()
 	}
 	network := w.nfCurrentBindNetwork()
+	if network.name == "" || network.index <= 0 {
+		return tun.ErrNoRoute
+	}
 	if !nfRootBindNeedsReset(w.nfRootNetwork, network, w.nfRootDirty) {
-		return
+		return ctx.Err()
 	}
 	start := time.Now()
 	// Native handover owns priority while routes settle and retries run.
@@ -278,17 +300,45 @@ func (w *Endpoint) updateBind(ctx context.Context) {
 		}
 		return w.endpoint.RestartAfterInterfaceChange()
 	}, nfRootBindWait)
-	if ctx.Err() != nil || !w.started.Load() {
-		return
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if !w.started.Load() {
+		return net.ErrClosed
 	}
 	if err != nil {
 		w.logger.Error(E.Cause(err, "ROOT WireGuard restart failed after ", attempts, " attempts"))
-		return
+		return err
 	}
 	w.nfRootNetwork = network
 	w.nfRootDirty = false
 	w.logger.Info("ROOT WireGuard restart: device restarted; handshake requested; attempts=", attempts, " elapsed=", time.Since(start))
+	return ctx.Err()
 }
+
+// RecoverNetwork is the synchronous native-owner entry for a future recovery
+// coordinator. Invoke instead of InterfaceUpdated/RefreshAndroidNetwork, never
+// in addition to them. The caller owns scheduling and instance lifetime.
+// Success means local bind work completed, not a remote handshake.
+func (w *Endpoint) RecoverNetwork(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if !w.started.Load() {
+		return net.ErrClosed
+	}
+	if refresh, ok := adapter.AndroidNetworkRefreshFromContext(ctx); ok {
+		if !refresh.PhysicalChanged {
+			return nil
+		}
+		if w.nfVPNRestart {
+			return w.RefreshAndroidNetwork(ctx)
+		}
+	}
+	return w.updateBind(ctx)
+}
+
+var _ adapter.NativeNetworkRecovery = (*Endpoint)(nil)
 
 // RefreshAndroidNetwork is called synchronously by the embedded core, whose platform monitor
 // has no default interface. A DNS-only refresh must not tear down the WireGuard session.
@@ -370,7 +420,7 @@ func (w *Endpoint) NewDNSPacket(payload []byte, source M.Socksaddr, destination 
 }
 
 func (w *Endpoint) WritePackets(packets [][]byte) error {
-	if !w.started.Load() {
+	if !w.endpoint.TransportReady() {
 		return E.New("WireGuard is not ready yet")
 	}
 	return w.endpoint.WritePackets(packets)
@@ -427,7 +477,7 @@ func (w *Endpoint) DialContext(ctx context.Context, network string, destination 
 	case N.NetworkUDP:
 		w.logger.InfoContext(ctx, "outbound packet connection to ", destination)
 	}
-	if !w.started.Load() {
+	if !w.endpoint.TransportReady() {
 		return nil, E.New("WireGuard is not ready yet")
 	}
 	if destination.IsDomain() {
@@ -444,7 +494,7 @@ func (w *Endpoint) DialContext(ctx context.Context, network string, destination 
 
 func (w *Endpoint) ListenPacketWithDestination(ctx context.Context, destination M.Socksaddr) (net.PacketConn, netip.Addr, error) {
 	w.logger.InfoContext(ctx, "outbound packet connection to ", destination)
-	if !w.started.Load() {
+	if !w.endpoint.TransportReady() {
 		return nil, netip.Addr{}, E.New("WireGuard is not ready yet")
 	}
 	if destination.IsDomain() {
@@ -484,7 +534,7 @@ func (w *Endpoint) PreferredDomain(metadata *adapter.InboundContext, domain stri
 }
 
 func (w *Endpoint) PreferredAddress(metadata *adapter.InboundContext, address netip.Addr) bool {
-	if !w.started.Load() {
+	if !w.endpoint.TransportReady() {
 		return false
 	}
 	return w.endpoint.Lookup(address) != nil
@@ -510,3 +560,16 @@ func nfTakeChainCounter(ctx context.Context, options *option.DialerOptions) (*ch
 func nfHandshakeRecoveryPolicy(peers int, disablePauses,root,vpn,binder bool) bool {
 	return peers==1 && !disablePauses && (root || (vpn && binder))
 }
+
+// CanBeginNetworkRecovery is local admission, not handshake readiness.
+func (w *Endpoint) CanBeginNetworkRecovery() bool {
+	return w.started.Load() && w.endpoint != nil && w.endpoint.TransportReady()
+}
+
+// BeginNetworkRecovery uses the same native work as the legacy async hook or
+// explicit VPN refresh. bindAccess and started protect endpoint shutdown.
+func (w *Endpoint) BeginNetworkRecovery(ctx context.Context, complete func(error)) {
+	go func() { complete(w.RecoverNetwork(ctx)) }()
+}
+
+var _ adapter.AsyncNativeNetworkRecovery = (*Endpoint)(nil)

@@ -66,10 +66,17 @@ func (s *SbStatsService) routedOutboundTag(outbound adapter.Outbound, network st
 	return tag
 }
 
+func (s *SbStatsService) chainOutboundTag(chain []adapter.Outbound, outbound adapter.Outbound, network string) string {
+	if tag, dynamic := adapter.PerConnectionCounterTag(chain, s.outbounds); dynamic {
+		return tag
+	}
+	return s.routedOutboundTag(outbound, network)
+}
+
 func (s *SbStatsService) RoutedConnection(ctx context.Context, conn net.Conn, metadata adapter.InboundContext, matchedRule adapter.Rule, matchOutbound adapter.Outbound) net.Conn {
 	inbound := metadata.Inbound
 	user := metadata.User
-	outbound := s.routedOutboundTag(matchOutbound, N.NetworkTCP)
+	outbound := s.chainOutboundTag(metadata.OutboundChain, matchOutbound, N.NetworkTCP)
 	return s.RoutedConnectionInternal(inbound, outbound, user, conn, true)
 }
 
@@ -107,7 +114,7 @@ func (s *SbStatsService) RoutedConnectionInternal(inbound string, outbound strin
 func (s *SbStatsService) RoutedPacketConnection(ctx context.Context, conn N.PacketConn, metadata adapter.InboundContext, matchedRule adapter.Rule, matchOutbound adapter.Outbound) N.PacketConn {
 	inbound := metadata.Inbound
 	user := metadata.User
-	outbound := s.routedOutboundTag(matchOutbound, N.NetworkUDP)
+	outbound := s.chainOutboundTag(metadata.OutboundChain, matchOutbound, N.NetworkUDP)
 	var readCounter []*atomic.Int64
 	var writeCounter []*atomic.Int64
 	countInbound := inbound != "" && s.inbounds[inbound]
@@ -168,7 +175,7 @@ func (s *SbStatsService) loadOrCreateCounter(name string) *atomic.Int64 {
 func (s *SbStatsService) RoutedFlow(ctx context.Context, metadata adapter.InboundContext, matchedRule adapter.Rule, matchOutbound adapter.Outbound) tun.FlowTracker {
 	inbound := metadata.Inbound
 	user := metadata.User
-	outbound := s.routedOutboundTag(matchOutbound, metadata.Network)
+	outbound := s.chainOutboundTag(metadata.OutboundChain, matchOutbound, metadata.Network)
 	var uplinkCounter []*atomic.Int64
 	var downlinkCounter []*atomic.Int64
 	countInbound := inbound != "" && s.inbounds[inbound]

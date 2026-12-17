@@ -7,6 +7,13 @@ import (
 )
 
 type WireGuardEndpointOptions struct {
+	Transport string `json:"transport,omitempty"`
+	ProtonStealthServerName string `json:"proton_stealth_server_name,omitempty"`
+	ProtonStealthRecordFragment bool `json:"proton_stealth_record_fragment,omitempty"`
+	ProtonStealthPadding uint16 `json:"proton_stealth_padding,omitempty"`
+	ProtonStealthFragment bool `json:"proton_stealth_fragment,omitempty"`
+	ProtonStealthFingerprint string `json:"proton_stealth_fingerprint,omitempty"`
+	ProtonStealthTimeout uint16 `json:"proton_stealth_timeout,omitempty"`
 	NFChainPeerCounter string `json:"nf_chain_peer_counter,omitempty"`
 	System                     bool                             `json:"system,omitempty"`
 	Name                       string                           `json:"name,omitempty"`

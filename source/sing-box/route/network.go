@@ -9,6 +9,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -65,6 +66,9 @@ type NetworkManager struct {
 	interfaceUpdateCancel   context.CancelFunc
 	networkResetPending     bool
 	resetRunAccess          sync.Mutex
+	recoveryStopping        atomic.Bool
+	coordinatedCancel       context.CancelFunc
+	coordinatedObserverCancel context.CancelFunc
 	powerUpdateAccess       sync.Mutex
 	powerUpdateCancel       context.CancelFunc
 }
@@ -453,7 +457,43 @@ func (r *NetworkManager) UpdateWIFIState(ctx context.Context) {
 	r.onWIFIStateChanged(state)
 }
 
+// ResetNetwork is the public reset entry point. Monitor paths already holding
+// resetRunAccess must use resetNetworkLocked instead.
 func (r *NetworkManager) ResetNetwork(ctx context.Context) {
+	if r.recoveryStopping.Load() {
+		return
+	}
+	r.resetRunAccess.Lock()
+	defer r.resetRunAccess.Unlock()
+	r.resetNetworkLocked(ctx)
+}
+
+// resetNetworkLocked keeps the existing transport and observer ordering.
+// Cancellation is checked at admission, not between individual legacy hooks:
+// interrupting a partially completed reset needs a separate phase contract.
+func (r *NetworkManager) resetNetworkLocked(ctx context.Context) {
+	if r.recoveryStopping.Load() || ctx.Err() != nil {
+		return
+	}
+	r.interfaceUpdateAccess.Lock()
+	startedCtx := r.startedCtx
+	r.interfaceUpdateAccess.Unlock()
+	if startedCtx != nil && startedCtx.Err() != nil {
+		return
+	}
+	// Only explicit Android metadata can classify a DNS-only refresh.
+	// Keep DNS/HTTP/router cache invalidation, but do not tear down
+	// established proxy connections or trigger transport/group recovery.
+	// The embedded bridge retains its explicit DNS ClearCache call.
+	if refresh, ok := adapter.AndroidNetworkRefreshFromContext(ctx); ok {
+		if !refresh.PhysicalChanged {
+			r.router.ResetNetwork()
+			return
+		}
+		if r.tryCoordinatedResetLocked(ctx) {
+			return
+		}
+	}
 	if r.connectionManager != nil {
 		r.connectionManager.CloseAll()
 	}
@@ -472,14 +512,49 @@ func (r *NetworkManager) ResetNetwork(ctx context.Context) {
 		}
 	}
 
+	var observers []adapter.InterfaceUpdateListener
 	for _, outbound := range r.outbound.Outbounds() {
 		listener, isListener := outbound.(adapter.InterfaceUpdateListener)
 		if isListener {
+			if _, dynamic := outbound.(adapter.PerConnectionGroup); dynamic {
+				observers = append(observers, listener)
+				continue
+			}
 			listener.InterfaceUpdated(ctx)
 		}
 	}
 
 	r.router.ResetNetwork()
+	// Start new checks only after all transports and DNS have reset,
+	// regardless of the declaration order in the configuration.
+	for _, observer := range observers {
+		observer.InterfaceUpdated(ctx)
+	}
+}
+
+// StopRecovery permanently closes synchronous reset admission and drains the
+// current reset before Box starts closing transport scopes. The Box lifetime
+// must be canceled first so context-aware hooks can finish. Never call this
+// from a reset hook. Native asynchronous workers retain their own lifecycle.
+func (r *NetworkManager) StopRecovery() {
+	r.recoveryStopping.Store(true)
+	r.interfaceUpdateAccess.Lock()
+	if r.coordinatedCancel != nil {
+		r.coordinatedCancel()
+	}
+	if r.coordinatedObserverCancel != nil {
+		r.coordinatedObserverCancel()
+		r.coordinatedObserverCancel = nil
+	}
+	if r.interfaceUpdateCancel != nil {
+		r.interfaceUpdateCancel()
+		r.interfaceUpdateCancel = nil
+	}
+	r.networkResetPending = false
+	r.interfaceUpdateAccess.Unlock()
+	r.cancelPowerUpdate()
+	r.resetRunAccess.Lock()
+	r.resetRunAccess.Unlock()
 }
 
 func (r *NetworkManager) FlushSystemDNSCache() {
@@ -498,9 +573,15 @@ func (r *NetworkManager) FlushSystemDNSCache() {
 }
 
 func (r *NetworkManager) notifyInterfaceUpdate(_ *control.Interface, _ int) {
+	if r.recoveryStopping.Load() {
+		return
+	}
 	r.dnsContextCandidate.invalidate()
 	r.interfaceUpdateAccess.Lock()
 	defer r.interfaceUpdateAccess.Unlock()
+	if r.recoveryStopping.Load() {
+		return
+	}
 	r.networkResetPending = true
 	if r.startedCtx != nil {
 		r.dispatchInterfaceUpdateLocked()
@@ -508,6 +589,9 @@ func (r *NetworkManager) notifyInterfaceUpdate(_ *control.Interface, _ int) {
 }
 
 func (r *NetworkManager) dispatchInterfaceUpdateLocked() {
+	if r.recoveryStopping.Load() {
+		return
+	}
 	defaultInterface := r.interfaceMonitor.DefaultInterface()
 	if defaultInterface == nil {
 		// Cancel an update for the interface that just disappeared.
@@ -536,7 +620,7 @@ func (r *NetworkManager) dispatchInterfaceUpdateLocked() {
 func (r *NetworkManager) updateInterface(ctx context.Context, defaultInterface *control.Interface) {
 	r.resetRunAccess.Lock()
 	defer r.resetRunAccess.Unlock()
-	if ctx.Err() != nil {
+	if r.recoveryStopping.Load() || ctx.Err() != nil {
 		return
 	}
 	var options []string
@@ -578,11 +662,18 @@ func (r *NetworkManager) updateInterface(ctx context.Context, defaultInterface *
 	}
 	r.interfaceUpdateAccess.Unlock()
 	if resetNetwork {
-		r.ResetNetwork(ctx)
+		if C.IsAndroid && r.platformInterface == nil {
+			r.resetNativeInterfaceLocked(ctx)
+		} else {
+			r.resetNetworkLocked(ctx)
+		}
 	}
 }
 
 func (r *NetworkManager) notifyWindowsPowerEvent(event int) {
+	if r.recoveryStopping.Load() {
+		return
+	}
 	switch event {
 	case winpowrprof.EVENT_SUSPEND:
 		r.pauseManager.DevicePause()
@@ -609,7 +700,7 @@ func (r *NetworkManager) notifyWindowsPowerEvent(event int) {
 			if updateContext.Err() != nil {
 				return
 			}
-			r.ResetNetwork(updateContext)
+			r.resetNetworkLocked(updateContext)
 		}()
 	}
 }

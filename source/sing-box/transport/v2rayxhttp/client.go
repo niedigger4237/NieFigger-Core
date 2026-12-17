@@ -127,6 +127,9 @@ func NewClient(ctx context.Context, logger log.ContextLogger, dialer N.Dialer, s
 }
 
 func (c *Client) DialContext(ctx context.Context) (net.Conn, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	options := c.options
 	mode := c.options.Mode
 	sessionId := ""
@@ -160,6 +163,16 @@ func (c *Client) DialContext(ctx context.Context) (net.Conn, error) {
 		},
 	}
 	var err error
+	defer func() {
+		if err != nil {
+			reader.Close()
+			writer.Close()
+			if conn.reader != nil {
+				conn.reader.Close()
+			}
+			conn.onClose()
+		}
+	}()
 	if mode == "stream-one" {
 		requestURL.Path = options.GetNormalizedPath()
 		if xmuxClient != nil {

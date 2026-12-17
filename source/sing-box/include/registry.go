@@ -115,6 +115,7 @@ func OutboundRegistry() *outbound.Registry {
 	group.RegisterFallback(registry)
 	group.RegisterSelector(registry)
 	group.RegisterURLTest(registry)
+	group.RegisterAutoSelect(registry)
 
 	socks.RegisterOutbound(registry)
 	http.RegisterOutbound(registry)

@@ -45,6 +45,9 @@ func NewWithOptions(options Options) (N.Dialer, error) {
 		err    error
 	)
 	hasDetour := dialOptions.Detour != "" || options.DefaultOutbound
+	if hasDetour && dialOptions.NFPublicServerOnly {
+		return nil, errServerScope
+	}
 	if dialOptions.Detour != "" {
 		outboundManager := service.FromContext[adapter.OutboundManager](options.Context)
 		if outboundManager == nil {
@@ -73,6 +76,9 @@ func NewWithOptions(options Options) (N.Dialer, error) {
 		if err != nil {
 			return nil, err
 		}
+	}
+	if dialOptions.NFPublicServerOnly {
+		dialer = &publicServerDialer{dialer.(ParallelNetworkDialer)}
 	}
 	if options.RemoteIsDomain && (!hasDetour || options.ResolverOnDetour || dialOptions.DomainResolver != nil && dialOptions.DomainResolver.Server != "") {
 		var (

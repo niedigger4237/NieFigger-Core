@@ -140,6 +140,20 @@ func DefaultQuicConfig(keepalivePeriod time.Duration, initialPacketSize uint16) 
 	return cfg
 }
 
+// CONNECT-IP uses a fixed inner MTU. Size the initial QUIC datagram budget
+// for a full inner packet plus encapsulation overhead, as in LX SPEC 120.
+// Keep PMTUD enabled for the derived default; preserve explicit overrides
+// and the historical L4 proxy configuration.
+const connectIPMTU = 1280
+
+func tunnelQUICConfig(keepalive time.Duration, configured uint16) *quic.Config {
+	cfg := DefaultQuicConfig(keepalive, configured)
+	if configured == 0 {
+		cfg.InitialPacketSize = uint16(min(1452, max(1200, connectIPMTU+51)))
+	}
+	return cfg
+}
+
 // parsePortMapping is an internal helper function that parses a port mapping string into its components.
 //
 // It handles IPv6 addresses enclosed in brackets and various format edge cases.

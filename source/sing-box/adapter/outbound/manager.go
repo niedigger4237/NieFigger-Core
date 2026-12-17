@@ -101,7 +101,7 @@ func (m *Manager) Start(stage adapter.StartStage, scope *adapter.Scope) error {
 func (m *Manager) Outbounds() []adapter.Outbound {
 	m.access.RLock()
 	defer m.access.RUnlock()
-	return m.outbounds
+	return slices.Clone(m.outbounds)
 }
 
 func (m *Manager) Outbound(tag string) (adapter.Outbound, bool) {
@@ -120,6 +120,20 @@ func (m *Manager) Default() adapter.Outbound {
 	return m.defaultOutbound
 }
 
+// Some groups bind a validated dependency graph for their entire lifetime.
+// A lazy detour must not resolve to a replacement that escaped validation.
+// Called under access and startAccess before changing a live binding.
+func (m *Manager) checkPinned(tag string) error {
+	if m.scope != nil {
+		for _, out := range m.outbounds {
+			if guard, ok := out.(interface{ PinsOutbound(string) bool }); ok && guard.PinsOutbound(tag) {
+				return E.New("outbound[", tag, "] is bound to group[", out.Tag(), "]")
+			}
+		}
+	}
+	return nil
+}
+
 func (m *Manager) Remove(tag string) error {
 	m.startAccess.Lock()
 	defer m.startAccess.Unlock()
@@ -128,6 +142,10 @@ func (m *Manager) Remove(tag string) error {
 	if !found {
 		m.access.Unlock()
 		return os.ErrInvalid
+	}
+	if err := m.checkPinned(tag); err != nil {
+		m.access.Unlock()
+		return err
 	}
 	dependBy := m.dependByTag[tag]
 	if len(dependBy) > 0 {
@@ -168,7 +186,11 @@ func (m *Manager) Create(ctx context.Context, router adapter.Router, logger log.
 	m.access.RLock()
 	scope := m.scope
 	stage := m.stage
+	err = m.checkPinned(tag)
 	m.access.RUnlock()
+	if err != nil {
+		return err
+	}
 	lifecycle, isLifecycle := outbound.(adapter.Lifecycle)
 	if scope != nil && isLifecycle {
 		name := "outbound/" + outbound.Type() + "[" + outbound.Tag() + "]"

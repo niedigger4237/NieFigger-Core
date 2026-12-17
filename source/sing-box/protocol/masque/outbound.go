@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net"
 	"net/netip"
+	"sync"
 	"time"
 
 	"github.com/sagernet/sing-box/adapter"
@@ -44,13 +45,39 @@ type Outbound struct {
 	dnsRouter    adapter.DNSRouter
 	logger       logger.ContextLogger
 	options      option.MASQUEOutboundOptions
+	static       *Config
 	client       tunnelClient
-	startHandler func()
+	startHandler func(context.Context)
+	startOnce sync.Once
 
 	await chan struct{}
 }
 
+// Static, already-enrolled WARP profiles authenticate the server by its
+// pinned ECDSA key. Preserve explicit names and all legacy enrollment defaults.
+const staticCloudflareServerName = "www.microsoft.com"
+
+func masqueServerName(options option.MASQUEOutboundOptions) string {
+	if options.TLS != nil && options.TLS.ServerName != "" {
+		return options.TLS.ServerName
+	}
+	if options.UseL4Proxy {
+		return cloudflare.L4ConnectSNI
+	}
+	if options.Credentials != nil {
+		return staticCloudflareServerName
+	}
+	return cloudflare.ConnectSNI
+}
+
 func NewOutbound(ctx context.Context, router adapter.Router, logger log.ContextLogger, tag string, options option.MASQUEOutboundOptions) (adapter.Outbound, error) {
+	if err := validateAutoHTTP2(options); err != nil {
+		return nil, err
+	}
+	static, err := staticConfig(options)
+	if err != nil {
+		return nil, err
+	}
 	networks := []string{N.NetworkTCP, N.NetworkUDP}
 	if options.UseL4Proxy {
 		networks = []string{N.NetworkTCP}
@@ -61,40 +88,15 @@ func NewOutbound(ctx context.Context, router adapter.Router, logger log.ContextL
 		dnsRouter: service.FromContext[adapter.DNSRouter](ctx),
 		logger:    logger,
 		options:   options,
+		static:    static,
 		await:     make(chan struct{}),
 	}
-	outbound.startHandler = func() {
+	outbound.startHandler = func(ctx context.Context) {
 		defer close(outbound.await)
-		cacheFile := service.FromContext[adapter.CacheFile](ctx)
-		var appConfig *Config
-		var err error
-		if !options.Profile.Recreate && cacheFile != nil && cacheFile.StoreMASQUEConfig() {
-			savedProfile := cacheFile.LoadMASQUEConfig(tag)
-			if savedProfile != nil {
-				if err = json.Unmarshal(savedProfile.Content, &appConfig); err != nil {
-					logger.ErrorContext(ctx, err)
-					return
-				}
-			}
-		}
-		if appConfig == nil {
-			appConfig, err = outbound.createConfig()
-			if err != nil {
-				logger.ErrorContext(ctx, err)
-				return
-			}
-			if cacheFile != nil && cacheFile.StoreMASQUEConfig() {
-				content, err := json.Marshal(appConfig)
-				if err != nil {
-					logger.ErrorContext(ctx, err)
-					return
-				}
-				cacheFile.SaveMASQUEConfig(tag, &adapter.SavedBinary{
-					LastUpdated: time.Now(),
-					Content:     content,
-					LastEtag:    "",
-				})
-			}
+		appConfig, err := outbound.loadConfig(ctx)
+		if err != nil {
+			logger.ErrorContext(ctx, err)
+			return
 		}
 		privKey, err := appConfig.GetEcPrivateKey()
 		if err != nil {
@@ -111,13 +113,8 @@ func NewOutbound(ctx context.Context, router adapter.Router, logger log.ContextL
 			logger.ErrorContext(ctx, E.New("failed to generate cert: ", err))
 			return
 		}
-		serverName := cloudflare.ConnectSNI
-		if options.UseL4Proxy {
-			serverName = cloudflare.L4ConnectSNI
-		}
-		if options.TLS != nil && options.TLS.ServerName != "" {
-			serverName = options.TLS.ServerName
-		}
+		serverName := masqueServerName(options)
+		logger.InfoContext(ctx, "MASQUE TLS server name: ", serverName)
 		tlsConfig, err := tls.NewMASQUEClient(ctx, logger, serverName, cert, privKey, peerPubKey, common.PtrValueOrDefault(options.TLS))
 		if err != nil {
 			logger.ErrorContext(ctx, E.New("failed to prepare TLS config: ", err))
@@ -159,9 +156,16 @@ func NewOutbound(ctx context.Context, router adapter.Router, logger log.ContextL
 		} else {
 			udpKeepalivePeriod = time.Second * 30
 		}
+		outerDialerOptions := options.DialerOptions
+		// CONNECT-IP H3 may traverse paths with a smaller outer MTU.
+		// Match LX's default for this transport only; explicit udp_fragment
+		// still wins in the shared dialer. Do not change H2-only or L4.
+		if !options.UseL4Proxy && !useHTTP2 {
+			outerDialerOptions.UDPFragmentDefault = true
+		}
 		outboundDialer, err := dialer.NewWithOptions(dialer.Options{
 			Context:          ctx,
-			Options:          options.DialerOptions,
+			Options:          outerDialerOptions,
 			RemoteIsDomain:   false,
 			ResolverOnDetour: true,
 		})
@@ -190,6 +194,11 @@ func NewOutbound(ctx context.Context, router adapter.Router, logger log.ContextL
 			})
 			return
 		}
+		addresses, err := appConfig.interfacePrefixes()
+		if err != nil {
+			logger.ErrorContext(ctx, err)
+			return
+		}
 		tunnel, err := masque.NewTunnel(
 			ctx,
 			logger,
@@ -204,14 +213,12 @@ func NewOutbound(ctx context.Context, router adapter.Router, logger log.ContextL
 					}))
 				},
 				Dialer: outboundDialer,
-				Address: []netip.Prefix{
-					netip.MustParsePrefix(appConfig.IPv4 + "/32"),
-					netip.MustParsePrefix(appConfig.IPv6 + "/128"),
-				},
+				Address:               addresses,
 				AllowedAddress:       options.AllowedIPs,
 				Endpoint:             endpoint,
 				TLSConfig:            tlsConfig,
 				UseHTTP2:             options.UseHTTP2,
+				HTTP2Fallback:        autoHTTP2Endpoint(options),
 				UDPTimeout:           udpTimeout,
 				UDPKeepalivePeriod:   udpKeepalivePeriod,
 				UDPInitialPacketSize: options.UDPInitialPacketSize,
@@ -224,15 +231,12 @@ func NewOutbound(ctx context.Context, router adapter.Router, logger log.ContextL
 			logger.ErrorContext(ctx, err)
 			return
 		}
-		outbound.client = tunnel
-		if err = tunnel.Start(false); err != nil {
-			logger.ErrorContext(ctx, err)
-			return
-		}
 		if err = tunnel.Start(true); err != nil {
+			_ = tunnel.Close()
 			logger.ErrorContext(ctx, err)
 			return
 		}
+		outbound.client = tunnel
 	}
 	return outbound, nil
 }
@@ -241,15 +245,85 @@ func (w *Outbound) Start(stage adapter.StartStage, scope *adapter.Scope) error {
 	if stage != adapter.StartStatePostStart {
 		return nil
 	}
-	scope.Add(func() error {
-		if err := w.isTunnelInitialized(w.ctx); err != nil {
-			return err
-		}
-		return w.client.Close()
+	w.startOnce.Do(func() {
+		ctx, cancel := context.WithCancel(w.ctx)
+		stop := context.AfterFunc(scope.Context(), cancel)
+		scope.Add(func() error {
+			stop()
+			cancel()
+			<-w.await
+			if w.client != nil {
+				return w.client.Close()
+			}
+			return nil
+		})
+		go w.startHandler(ctx)
 	})
-	go w.startHandler()
 	return nil
 }
+
+// The network manager invokes this after a physical interface change.
+func (w *Outbound) InterfaceUpdated(ctx context.Context) {
+	if ctx.Err() != nil {
+		return
+	}
+	if refresh, ok := adapter.AndroidNetworkRefreshFromContext(ctx); ok && !refresh.PhysicalChanged {
+		return
+	}
+	// await is closed after client publication. Never block network reset on
+	// registration or startup, or attempt to restart a closed outbound.
+	select {
+	case <-w.await:
+	default:
+		return
+	}
+	if tunnel, ok := w.client.(interface{ ResetNetwork() }); ok {
+		tunnel.ResetNetwork()
+	}
+}
+
+// CanRecoverNetworkLocally checks publication only, without dialing.
+// Called under the registered lifetime/mutation barrier.
+func (w *Outbound) CanRecoverNetworkLocally() bool {
+	select {
+	case <-w.await:
+	default:
+		return false
+	}
+	if w.ctx == nil || w.ctx.Err() != nil {
+		return false
+	}
+	_, ok := w.client.(interface{ ResetNetwork() })
+	return ok
+}
+
+// RecoverNetwork resets the published local tunnel only. It never waits for
+// registration or a remote CONNECT session. Unpublished or unsupported clients
+// are explicit errors, not evidence of local completion.
+func (w *Outbound) RecoverNetwork(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if refresh, ok := adapter.AndroidNetworkRefreshFromContext(ctx); ok && !refresh.PhysicalChanged {
+		return nil
+	}
+	select {
+	case <-w.await:
+	default:
+		return adapter.ErrNativeRecoveryNotReady
+	}
+	if w.ctx.Err() != nil {
+		return w.ctx.Err()
+	}
+	tunnel, ok := w.client.(interface{ ResetNetwork() })
+	if !ok {
+		return adapter.ErrNativeRecoveryUnsupported
+	}
+	tunnel.ResetNetwork()
+	return ctx.Err()
+}
+
+var _ adapter.NativeNetworkRecovery = (*Outbound)(nil)
 
 func (w *Outbound) DialContext(ctx context.Context, network string, destination M.Socksaddr) (net.Conn, error) {
 	if err := w.isTunnelInitialized(ctx); err != nil {
@@ -318,10 +392,52 @@ func (w *Outbound) isTunnelInitialized(ctx context.Context) error {
 	return nil
 }
 
-func (w *Outbound) createConfig() (*Config, error) {
+// Static configuration is selected before consulting any profile cache or
+// registration API. A failed static import must never fall back to enrollment.
+func (w *Outbound) loadConfig(ctx context.Context) (*Config, error) {
+	if w.static != nil {
+		return w.static, nil
+	}
+	if w.options.Credentials != nil {
+		return nil, E.New("MASQUE static credentials unavailable")
+	}
+	cacheFile := service.FromContext[adapter.CacheFile](ctx)
+	if !w.options.Profile.Recreate && cacheFile != nil && cacheFile.StoreMASQUEConfig() {
+		if saved := cacheFile.LoadMASQUEConfig(w.Tag()); saved != nil {
+			var config *Config
+			if err := json.Unmarshal(saved.Content, &config); err != nil {
+				return nil, err
+			}
+			if config != nil {
+				return config, nil
+			}
+		}
+	}
+	config, err := w.createConfig(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if cacheFile != nil && cacheFile.StoreMASQUEConfig() {
+		content, err := json.Marshal(config)
+		if err != nil {
+			return nil, err
+		}
+		cacheFile.SaveMASQUEConfig(w.Tag(), &adapter.SavedBinary{
+			LastUpdated: time.Now(),
+			Content: content,
+			LastEtag: "",
+		})
+	}
+	return config, nil
+}
+
+func (w *Outbound) createConfig(ctx context.Context) (*Config, error) {
+	if w.options.Credentials != nil || w.static != nil {
+		return nil, E.New("MASQUE static credentials cannot be re-enrolled")
+	}
 	opts := make([]cloudflare.CloudflareApiOption, 0, 1)
 	if w.options.Profile.Detour != "" {
-		detour, ok := service.FromContext[adapter.OutboundManager](w.ctx).Outbound(w.options.Profile.Detour)
+		detour, ok := service.FromContext[adapter.OutboundManager](ctx).Outbound(w.options.Profile.Detour)
 		if !ok {
 			return nil, E.New("outbound detour not found: ", w.options.Profile.Detour)
 		}
@@ -333,7 +449,7 @@ func (w *Outbound) createConfig() (*Config, error) {
 	var profile *cloudflare.CloudflareProfile
 	var err error
 	if w.options.Profile.AuthToken != "" && w.options.Profile.ID != "" {
-		profile, err = api.GetProfile(w.ctx, w.options.Profile.AuthToken, w.options.Profile.ID)
+		profile, err = api.GetProfile(ctx, w.options.Profile.AuthToken, w.options.Profile.ID)
 		if err != nil {
 			return nil, err
 		}
@@ -342,13 +458,13 @@ func (w *Outbound) createConfig() (*Config, error) {
 		if err != nil {
 			return nil, err
 		}
-		profile, err = api.CreateProfile(w.ctx, wgPrivateKey.PublicKey().String())
+		profile, err = api.CreateProfile(ctx, wgPrivateKey.PublicKey().String())
 		if err != nil {
 			return nil, err
 		}
 	}
 	if w.options.Profile.LicenseKey != "" && profile.Account.License != w.options.Profile.LicenseKey {
-		if _, err = api.UpdateAccount(w.ctx, profile.Token, profile.ID, w.options.Profile.LicenseKey); err != nil {
+		if _, err = api.UpdateAccount(ctx, profile.Token, profile.ID, w.options.Profile.LicenseKey); err != nil {
 			return nil, E.New("failed to apply license key: ", err)
 		}
 	}
@@ -356,7 +472,7 @@ func (w *Outbound) createConfig() (*Config, error) {
 	if err != nil {
 		return nil, E.New("failed to generate key pair: ", err)
 	}
-	updatedProfile, err := api.EnrollKey(w.ctx, profile.Token, profile.ID, cloudflare.KeyTypeMasque, cloudflare.TunTypeMasque, base64.StdEncoding.EncodeToString(publicKey))
+	updatedProfile, err := api.EnrollKey(ctx, profile.Token, profile.ID, cloudflare.KeyTypeMasque, cloudflare.TunTypeMasque, base64.StdEncoding.EncodeToString(publicKey))
 	if err != nil {
 		return nil, err
 	}

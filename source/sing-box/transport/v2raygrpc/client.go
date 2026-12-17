@@ -40,11 +40,14 @@ func NewClient(ctx context.Context, dialer N.Dialer, serverAddr M.Socksaddr, opt
 			tlsConfig.SetNextProtos([]string{http2.NextProtoTLS})
 		}
 		dialOptions = append(dialOptions, grpc.WithTransportCredentials(NewTLSTransportCredentials(tlsConfig)))
-		if tlsConfig.ServerName() != "" {
+		if options.Authority == "" && tlsConfig.ServerName() != "" {
 			dialOptions = append(dialOptions, grpc.WithAuthority(tlsConfig.ServerName()))
 		}
 	} else {
 		dialOptions = append(dialOptions, grpc.WithTransportCredentials(insecure.NewCredentials()))
+	}
+	if options.Authority != "" {
+		dialOptions = append(dialOptions, grpc.WithAuthority(options.Authority))
 	}
 	if options.IdleTimeout > 0 {
 		dialOptions = append(dialOptions, grpc.WithKeepaliveParams(keepalive.ClientParameters{
