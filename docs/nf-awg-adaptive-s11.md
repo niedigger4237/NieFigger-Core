@@ -64,3 +64,14 @@ from the LxBox profile reference. Tests decrypt and reassemble CRYPTO with no ga
 verify frame geometry, then pass ClientHello to independent TLS parser. This is not exact
 Chrome 155 / Firefox capture parity: ECH, GREASE, cURL and full PQ remain deferred.
 No recovery scheduling, default profile, or app changes. Previous run 50128825503 green on retry.
+
+## S11A.3c — GREASE ECH and transport parameter validation
+
+Retain the pinned uTLS preset GREASE ECH extension for both Chrome and Firefox.
+Add one per-connection reserved GREASE QUIC transport parameter to Chrome.
+This is dummy ECH signaling, not real ECH or encrypted SNI. Keep the same 1232-byte
+packet limit, authenticated padding and existing classical key shares. Verify on-wire
+extension framing, ECH freshness, transport-parameter uniqueness, SCID consistency and
+maximum-length validated domains across multiple generations. Previous S11A.3b CI
+50132434965 passed. New CI pending. Exact Chrome 155, cURL capture parity and full PQ
+remain intentionally unsupported pending a separate reference/MTU review.

@@ -40,7 +40,8 @@ func nfQUICBrowserHello(domain string, scid []byte, browser string) ([]byte, err
 	hasPSK := false
 	for _, ext := range spec.Extensions {
 		switch e := ext.(type) {
-		case *utls.SNIExtension, *utls.SignatureAlgorithmsExtension, *utls.UtlsCompressCertExtension:
+		case *utls.SNIExtension, *utls.SignatureAlgorithmsExtension, *utls.UtlsCompressCertExtension,
+			*utls.GREASEEncryptedClientHelloExtension:
 		case *utls.ALPNExtension:
 			e.AlpnProtocols = []string{"h3"}
 		case *utls.SupportedVersionsExtension:
@@ -66,8 +67,8 @@ func nfQUICBrowserHello(domain string, scid []byte, browser string) ([]byte, err
 			if browser != "chrome" { continue }
 			e.SupportedProtocols = []string{"h3"}
 		default:
-			// Drop TCP-only legacy extensions, ECH/GREASE and unsupported
-			// fingerprint extras in this bounded baseline.
+			// Drop TCP-only legacy extensions and unsupported fingerprint extras.
+			// Keep only the preset's GREASE ECH, not a real encrypted SNI.
 			continue
 		}
 		extensions = append(extensions, ext)
@@ -85,7 +86,8 @@ func nfQUICBrowserHello(domain string, scid []byte, browser string) ([]byte, err
 	if browser=="chrome" {
 		params=append(params,utls.InitialMaxData(15728640),
 			utls.InitialMaxStreamDataBidiLocal(6291456),utls.InitialMaxStreamDataBidiRemote(6291456),
-			utls.InitialMaxStreamDataUni(6291456),utls.InitialMaxStreamsUni(103))
+			utls.InitialMaxStreamDataUni(6291456),utls.InitialMaxStreamsUni(103),
+			&utls.GREASETransportParameter{Length:8})
 	} else {
 		params=append(params,utls.InitialMaxData(25165824),
 			utls.InitialMaxStreamDataBidiLocal(12582912),utls.InitialMaxStreamDataBidiRemote(1048576),
@@ -100,6 +102,7 @@ func nfQUICBrowserHello(domain string, scid []byte, browser string) ([]byte, err
 	}}, utls.HelloCustom)
 	defer q.Close()
 	if err := q.ApplyPreset(&spec); err != nil { return nil,errors.New("amnezia: uTLS QUIC preset failed") }
+	// Marshal once for this connection; GREASE values are per ClientHello.
 	q.SetTransportParameters(params.Marshal())
 	if err := q.Start(context.Background()); err != nil {return nil,errors.New("amnezia: uTLS QUIC start failed")}
 	var hello []byte
