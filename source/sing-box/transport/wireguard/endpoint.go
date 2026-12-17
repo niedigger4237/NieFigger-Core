@@ -61,7 +61,15 @@ func NewEndpoint(options EndpointOptions) (*Endpoint, error) {
 		}
 		if strings.EqualFold(strings.TrimSpace(options.Amnezia.IP), "quic") {
 			domain := strings.TrimSuffix(options.Amnezia.ID, ".")
-			initialGenerator = func() ([]byte, error) { return nfAWGQUICInitial(domain) }
+			browser := strings.ToLower(strings.TrimSpace(options.Amnezia.IB))
+			initialGenerator = func() ([]byte, error) {
+				if browser == "" {
+					return nfAWGQUICInitial(domain)
+				}
+				return nfAWGQUICInitialWithHello(domain, func(name string, scid []byte) ([]byte, error) {
+					return nfQUICBrowserHello(name, scid, browser)
+				})
+			}
 			// Reject an invalid or oversized ClientHello during endpoint admission.
 			if _, err := initialGenerator(); err != nil {
 				return nil, err

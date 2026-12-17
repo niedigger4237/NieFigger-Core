@@ -51,6 +51,13 @@ jobs:
           GOTOOLCHAIN: local
           GOWORK: 'off'
         run: go test -race -count=20 -v nf_awg_i1.go nf_awg_i1_test.go nf_awg_quic.go nf_awg_quic_test.go
+      - name: AWG browser profiles fail closed without uTLS
+        working-directory: source/sing-box/transport/wireguard
+        env:
+          GO111MODULE: 'off'
+          GOTOOLCHAIN: local
+          GOWORK: 'off'
+        run: go test -race -count=20 -v nf_awg_browser_stub.go nf_awg_browser_stub_test.go
       - name: AWG dynamic I1 send-buffer contract
         working-directory: source/wireguard-nf
         env:

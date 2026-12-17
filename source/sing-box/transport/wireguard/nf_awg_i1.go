@@ -19,8 +19,9 @@ func nfAWGI1(protocol, domain, browser, explicit string) (string, error) {
 		return "", errors.New("amnezia: ip/id/ib conflicts with explicit i1")
 	}
 	protocol = strings.ToLower(strings.TrimSpace(protocol))
-	if browser != "" {
-		return "", errors.New("amnezia: browser fingerprint not supported by this I1 implementation")
+	browser = strings.ToLower(strings.TrimSpace(browser))
+	if browser != "" && (protocol != "quic" || (browser != "chrome" && browser != "firefox")) {
+		return "", errors.New("amnezia: ib requires quic and a supported browser (chrome or firefox)")
 	}
 	switch protocol {
 	case "dns":
@@ -52,9 +53,12 @@ func nfAWGI1(protocol, domain, browser, explicit string) (string, error) {
 		// A QUIC Initial must be regenerated and encrypted together, not a static CPS.
 		return "", nil
 	case "sip":
-		return "", errors.New("amnezia: selected I1 profile is not implemented yet")
+		if _, err := nfAWGDNSName(domain); err != nil {
+			return "", err
+		}
+		return nfAWGSIPCPS(strings.TrimSuffix(domain, ".")), nil
 	default:
-		return "", errors.New("amnezia: ip must select a supported I1 profile (dns, stun or quic)")
+		return "", errors.New("amnezia: ip must select a supported I1 profile (dns, stun, quic or sip)")
 	}
 }
 
@@ -81,4 +85,15 @@ func nfAWGDNSName(domain string) ([]byte, error) {
 		result = append(result, label...)
 	}
 	return append(result, 0), nil
+}
+
+// Standalone SIP request, with fresh transaction/dialog identifiers from CPS.
+// The domain is validated before use; it is never resolved by this generator.
+func nfAWGSIPCPS(domain string) string {
+	literal := func(s string) string { return "<b 0x" + hex.EncodeToString([]byte(s)) + ">" }
+	return literal("INVITE sip:service@"+domain+" SIP/2.0\r\n"+
+		"Via: SIP/2.0/UDP client.invalid:5060;branch=z9hG4bK") + "<rc 16>" +
+		literal("\r\nMax-Forwards: 70\r\nFrom: <sip:client@client.invalid>;tag=") + "<rc 12>" +
+		literal("\r\nTo: <sip:service@"+domain+">\r\nCall-ID: ") + "<rc 24>" +
+		literal("@client.invalid\r\nCSeq: 1 INVITE\r\nContact: <sip:client@client.invalid:5060>\r\nContent-Length: 0\r\n\r\n")
 }

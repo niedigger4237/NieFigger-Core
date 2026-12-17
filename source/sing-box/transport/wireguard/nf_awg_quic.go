@@ -86,13 +86,17 @@ func nfQUICHello(domain string, scid []byte) ([]byte,error) {
 // Build one v1 Initial carrying all CRYPTO data, with authenticated padding.
 // Every invocation uses fresh connection IDs, TLS random and key share.
 func nfAWGQUICInitial(domain string) ([]byte,error) {
+	return nfAWGQUICInitialWithHello(domain, nfQUICHello)
+}
+
+func nfAWGQUICInitialWithHello(domain string, buildHello func(string, []byte) ([]byte,error)) ([]byte,error) {
 	if _, err := nfAWGDNSName(domain); err != nil {
 		return nil,err
 	}
 	var dcid, scid [8]byte
 	if _,err:=rand.Read(dcid[:]);err!=nil { return nil,errors.New("amnezia: QUIC random generation failed") }
 	if _,err:=rand.Read(scid[:]);err!=nil { return nil,errors.New("amnezia: QUIC random generation failed") }
-	hello,err:=nfQUICHello(domain,scid[:])
+	hello,err:=buildHello(domain,scid[:])
 	if err!=nil { return nil,err }
 
 	header:=[]byte{0xc0,0,0,0,1,8} // v1 long Initial, one-byte packet number

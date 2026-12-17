@@ -33,7 +33,7 @@ func TestNFAWGI1Admission(t *testing.T) {
 		{"dns", "", "", ""}, {"", "example.com", "", ""},
 		{"dns", "example.com", "", "<r 64>"},
 		{"dns", "example.com", "chrome", ""},
-		{"quic", "", "", ""}, {"quic", "example.com", "chrome", ""}, {"sip", "example.com", "", ""},
+		{"quic", "", "", ""}, {"quic", "example.com", "curl", ""}, {"quic", "example.com", "chrome-full", ""}, {"sip", "", "", ""}, {"sip", "x\r\ny", "", ""}, {"sip", "example.com", "firefox", ""},
 		{"unknown", "", "", ""}, {"stun", "x\r\ny", "", ""},
 		{"dns", "127.0.0.1", "", ""}, {"dns", "a..b", "", ""},
 		{"dns", "-x.com", "", ""}, {"dns", "x-.com", "", ""},
@@ -63,5 +63,38 @@ func TestNFAWGMaxDNSName(t *testing.T) {
 	}
 	if _, err := nfAWGDNSName(domain+"a"); err == nil {
 		t.Fatal("accepted overlong domain")
+	}
+}
+
+func TestNFAWGSIPAndBrowserAdmission(t *testing.T) {
+	for _, browser := range []string{"chrome", "Firefox"} {
+		if cps, err := nfAWGI1("quic", "example.com", browser, ""); err != nil || cps != "" {
+			t.Fatalf("browser admission failed: %v", err)
+		}
+	}
+	for _, domain := range []string{"example.com.", strings.Repeat("a",63)+"."+strings.Repeat("b",63)+"."+strings.Repeat("c",63)+"."+strings.Repeat("d",61)} {
+		cps, err := nfAWGI1("sip", domain, "", "")
+		if err != nil { t.Fatal(err) }
+		var packet strings.Builder
+		for _, token := range strings.Split(strings.TrimSuffix(strings.TrimPrefix(cps,"<"),">"),"><") {
+			if strings.HasPrefix(token,"b 0x") {
+				b,err:=hex.DecodeString(strings.TrimPrefix(token,"b 0x"))
+				if err!=nil {t.Fatal(err)}
+				packet.Write(b)
+			} else {
+				switch token {
+				case "rc 16": packet.WriteString(strings.Repeat("A",16))
+				case "rc 12": packet.WriteString(strings.Repeat("B",12))
+				case "rc 24": packet.WriteString(strings.Repeat("C",24))
+				default: t.Fatalf("unexpected CPS tag %s",token)
+				}
+			}
+		}
+		message:=packet.String()
+		if !strings.HasPrefix(message,"INVITE sip:service@"+strings.TrimSuffix(domain,".")+" SIP/2.0\r\n") ||
+			!strings.Contains(message,";branch=z9hG4bK"+strings.Repeat("A",16)) ||
+			!strings.HasSuffix(message,"Content-Length: 0\r\n\r\n") || len(message)>1200 {
+			t.Fatal("invalid SIP request or size")
+		}
 	}
 }

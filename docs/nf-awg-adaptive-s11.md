@@ -39,3 +39,16 @@ Tests: RFC 9001 key vectors, decrypt and parse via independent standard TLS serv
 randomness and input bounds, device buffer/failure/concurrency. Existing Android/transport CI
 must pass. This is generic QUIC, not a Chrome/Firefox/cURL fingerprint; no real-network claims.
 Reference: RFC 9000, RFC 9001, RFC 8446; LxBox d5b7200f as design reference only.
+
+## S11A.3a — browser-derived QUIC and SIP
+
+Add opt-in ib=chrome and ib=firefox using the pinned uTLS Chrome 133 and Firefox 148 presets.
+Reshape to TLS 1.3, h3, bounded classical key shares, transport parameters with matching SCID;
+retain distinct cipher order and supported groups. Existing 1200-byte RFC Initial framing is reused.
+No claim of exact Chrome/Firefox wire fingerprints: browser-specific frame layout, ECH/GREASE,
+transport parameter calibration and newer Chrome 155 are deferred. No PQ shares, IP fragmentation,
+or silent fallback on builds without with_utls. curl and chrome-full remain explicitly unsupported.
+SIP is a standalone INVITE with required validated domain, no SDP body, bounded length and fresh
+CPS branch/tag/Call-ID tokens. No SIP session or DNS resolution. Existing DNS/STUN/legacy unchanged.
+Tests: independent TLS server parser, Initial uniqueness, cipher ordering, SIP size and framing,
+invalid settings, missing uTLS rejection. Pending CI and device verification; no operator efficacy claim.
