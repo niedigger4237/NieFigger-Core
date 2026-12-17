@@ -52,3 +52,15 @@ SIP is a standalone INVITE with required validated domain, no SDP body, bounded 
 CPS branch/tag/Call-ID tokens. No SIP session or DNS resolution. Existing DNS/STUN/legacy unchanged.
 Tests: independent TLS server parser, Initial uniqueness, cipher ordering, SIP size and framing,
 invalid settings, missing uTLS rejection. Pending CI and device verification; no operator efficacy claim.
+
+## S11A.3b — bounded browser-derived QUIC framing
+
+Generic Initial remains 1200 bytes. Browser-derived profiles use 1232-byte UDP datagrams
+(the IPv6 minimum link MTU minus IPv6/UDP headers, assuming no extra overhead).
+Chrome uses empty SCID, PN 1 and two CRYPTO frames with randomized order/split/padding and PING.
+Firefox uses 3-byte SCID, 2-byte randomized first PN and one CRYPTO frame. Both use authenticated
+padding and matching initial_source_connection_id. Distinct flow-control parameters are derived
+from the LxBox profile reference. Tests decrypt and reassemble CRYPTO with no gaps/overlaps,
+verify frame geometry, then pass ClientHello to independent TLS parser. This is not exact
+Chrome 155 / Firefox capture parity: ECH, GREASE, cURL and full PQ remain deferred.
+No recovery scheduling, default profile, or app changes. Previous run 50128825503 green on retry.

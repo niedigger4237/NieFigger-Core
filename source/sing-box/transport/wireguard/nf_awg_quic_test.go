@@ -7,6 +7,7 @@ import (
 	"crypto/cipher"
 	"crypto/tls"
 	"encoding/hex"
+	"encoding/binary"
 	"errors"
 	"strings"
 	"testing"
@@ -36,29 +37,60 @@ func nfTestQUICVarint(t *testing.T,b []byte)(int,int) {
 
 func nfTestDecryptQUIC(t *testing.T,wire []byte) []byte {
 	t.Helper()
-	if len(wire)!=1200||wire[0]&0xf0!=0xc0||!bytes.Equal(wire[1:5],[]byte{0,0,0,1}) {t.Fatal("bad long header")}
+	hello,_,_,_,_:=nfTestQUICFrames(t,wire)
+	return hello
+}
+
+func nfTestQUICFrames(t *testing.T,wire []byte)(hello []byte,scidLen,pnLen,cryptoFrames,pings int) {
+	t.Helper()
+	if (len(wire)!=1200&&len(wire)!=1232)||wire[0]&0xf0!=0xc0||!bytes.Equal(wire[1:5],[]byte{0,0,0,1}) {t.Fatal("bad long header")}
 	p:=append([]byte(nil),wire...)
-	if p[5]!=8||p[14]!=8||p[23]!=0 {t.Fatal("bad CID/token layout")}
-	length,width:=nfTestQUICVarint(t,p[24:])
-	pn:=24+width
-	if pn+length!=len(p){t.Fatal("bad packet length field")}
+	if p[5]!=8 {t.Fatal("bad DCID")}
+	scidLen=int(p[14])
+	if scidLen>8||p[15+scidLen]!=0 {t.Fatal("bad SCID/token")}
+	length,width:=nfTestQUICVarint(t,p[16+scidLen:])
+	pnOffset:=16+scidLen+width
+	if pnOffset+length!=len(p){t.Fatal("bad packet length")}
 	key,iv,hp:=nfQUICKeys(p[6:14])
 	hpb,_:=aes.NewCipher(hp)
 	var mask [16]byte
-	hpb.Encrypt(mask[:],p[pn+4:pn+20])
+	hpb.Encrypt(mask[:],p[pnOffset+4:pnOffset+20])
 	p[0]^=mask[0]&15
-	p[pn]^=mask[1]
-	if p[0]!=0xc0||p[pn]!=0 {t.Fatal("bad unprotected header")}
+	if p[0]&0xfc!=0xc0 {t.Fatal("bad unprotected header")}
+	pnLen=int(p[0]&3)+1
+	var pn uint64
+	for i:=0;i<pnLen;i++ {p[pnOffset+i]^=mask[1+i];pn=pn<<8|uint64(p[pnOffset+i])}
+	var pnBytes [8]byte
+	binary.BigEndian.PutUint64(pnBytes[:],pn)
+	for i,v:=range pnBytes {iv[len(iv)-8+i]^=v}
 	block,_:=aes.NewCipher(key)
 	aead,_:=cipher.NewGCM(block)
-	plain,err:=aead.Open(nil,iv,p[pn+1:],p[:pn+1])
+	plain,err:=aead.Open(nil,iv,p[pnOffset+pnLen:],p[:pnOffset+pnLen])
 	if err!=nil {t.Fatal(err)}
-	if plain[0]!=6||plain[1]!=0 {t.Fatal("bad CRYPTO frame")}
-	n,w:=nfTestQUICVarint(t,plain[2:])
-	start:=2+w
-	if n<4||start+n>len(plain){t.Fatal("bad CRYPTO length")}
-	for _,b:=range plain[start+n:] {if b!=0 {t.Fatal("non-padding bytes")}}
-	return plain[start:start+n]
+	data:=make([]byte,len(plain))
+	seen:=make([]bool,len(plain))
+	end:=0
+	for len(plain)>0 {
+		switch plain[0] {
+		case 0:plain=plain[1:]
+		case 1:pings++;plain=plain[1:]
+		case 6:
+			cryptoFrames++
+			offset,w:=nfTestQUICVarint(t,plain[1:])
+			plain=plain[1+w:]
+			n,w:=nfTestQUICVarint(t,plain)
+			plain=plain[w:]
+			if n==0||n>len(plain)||offset+n>len(data){t.Fatal("bad CRYPTO length")}
+			for i:=offset;i<offset+n;i++ {if seen[i]{t.Fatal("overlap")};seen[i]=true}
+			copy(data[offset:],plain[:n])
+			plain=plain[n:]
+			if offset+n>end{end=offset+n}
+		default:t.Fatal("unexpected frame")
+		}
+	}
+	for _,v:=range seen[:end]{if !v{t.Fatal("CRYPTO stream hole")}}
+	if end<4{t.Fatal("missing ClientHello")}
+	return data[:end],scidLen,pnLen,cryptoFrames,pings
 }
 
 func TestNFAWGQUICClientHello(t *testing.T) {

@@ -66,7 +66,7 @@ func NewEndpoint(options EndpointOptions) (*Endpoint, error) {
 				if browser == "" {
 					return nfAWGQUICInitial(domain)
 				}
-				return nfAWGQUICInitialWithHello(domain, func(name string, scid []byte) ([]byte, error) {
+				return nfAWGQUICInitialProfile(domain, browser, func(name string, scid []byte) ([]byte, error) {
 					return nfQUICBrowserHello(name, scid, browser)
 				})
 			}

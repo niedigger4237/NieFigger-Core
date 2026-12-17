@@ -77,8 +77,19 @@ func nfQUICBrowserHello(domain string, scid []byte, browser string) ([]byte, err
 	}
 	params := utls.TransportParameters{
 		utls.MaxIdleTimeout(30000),
-		utls.MaxUDPPayloadSize(nfQUICInitialSize),
+		utls.MaxUDPPayloadSize(1232),
+		utls.ActiveConnectionIDLimit(8),
+		utls.InitialMaxStreamsBidi(100),
 		utls.InitialSourceConnectionID(append([]byte(nil),scid...)),
+	}
+	if browser=="chrome" {
+		params=append(params,utls.InitialMaxData(15728640),
+			utls.InitialMaxStreamDataBidiLocal(6291456),utls.InitialMaxStreamDataBidiRemote(6291456),
+			utls.InitialMaxStreamDataUni(6291456),utls.InitialMaxStreamsUni(103))
+	} else {
+		params=append(params,utls.InitialMaxData(25165824),
+			utls.InitialMaxStreamDataBidiLocal(12582912),utls.InitialMaxStreamDataBidiRemote(1048576),
+			utls.InitialMaxStreamDataUni(1048576),utls.InitialMaxStreamsUni(100),utls.MaxAckDelay(20))
 	}
 	extensions = append(extensions, &utls.QUICTransportParametersExtension{TransportParameters:params})
 	spec.Extensions = extensions
@@ -97,7 +108,7 @@ func nfQUICBrowserHello(domain string, scid []byte, browser string) ([]byte, err
 		if event.Kind == utls.QUICNoEvent {break}
 		if event.Kind == utls.QUICErrorEvent {return nil,errors.New("amnezia: uTLS QUIC event failed")}
 		if event.Kind == utls.QUICWriteData && event.Level == utls.QUICEncryptionLevelInitial {
-			if len(hello)+len(event.Data)>nfQUICInitialSize {return nil,errors.New("amnezia: uTLS ClientHello exceeds bound")}
+			if len(hello)+len(event.Data)>1232 {return nil,errors.New("amnezia: uTLS ClientHello exceeds bound")}
 			hello=append(hello,event.Data...)
 		}
 	}

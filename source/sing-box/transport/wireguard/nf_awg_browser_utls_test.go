@@ -15,11 +15,14 @@ func TestNFAWGBrowserClientHello(t *testing.T) {
 		t.Run(browser,func(t *testing.T){
 			build:=func(domain string,scid []byte)([]byte,error){return nfQUICBrowserHello(domain,scid,browser)}
 			const domain="example.com"
-			first,err:=nfAWGQUICInitialWithHello(domain,build)
+			first,err:=nfAWGQUICInitialProfile(domain,browser,build)
 			if err!=nil {t.Fatal(err)}
-			second,err:=nfAWGQUICInitialWithHello(domain,build)
+			second,err:=nfAWGQUICInitialProfile(domain,browser,build)
 			if err!=nil {t.Fatal(err)}
-			hello:=nfTestDecryptQUIC(t,first)
+			hello,scid,pn,frames,pings:=nfTestQUICFrames(t,first)
+			if len(first)!=1232 {t.Fatal("wrong browser packet size")}
+			if browser=="chrome" && (scid!=0||pn!=1||frames!=2||pings!=1) {t.Fatal("wrong Chrome layout")}
+			if browser=="firefox" && (scid!=3||pn!=2||frames!=1||pings!=0) {t.Fatal("wrong Firefox layout")}
 			if bytes.Equal(hello,nfTestDecryptQUIC(t,second)) || bytes.Equal(first[6:14],second[6:14]) {t.Fatal("reused Initial")}
 			observed:=false
 			server:=tls.QUICServer(&tls.QUICConfig{TLSConfig:&tls.Config{
