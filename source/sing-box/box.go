@@ -717,6 +717,13 @@ func (s *Box) start() error {
 }
 
 func (s *Box) Close() error {
+	// Cancel first, then drain synchronous network recovery while its
+	// transport instances are still alive. Scope.Close cleans up in reverse
+	// registration order, which is too late for the network scope to drain.
+	s.scope.Cancel()
+	if s.network != nil {
+		s.network.StopRecovery()
+	}
 	return s.scope.Close()
 }
 

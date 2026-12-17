@@ -15,6 +15,9 @@ on:
       - 'source/sing-box/include/**'
       - 'source/sing-box/adapter/outbound/**'
       - 'source/sing-box/adapter/endpoint/**'
+      - 'source/sing-box/adapter/lifecycle.go'
+      - 'source/sing-box/box.go'
+      - 'source/sing-box/nf_recovery_shutdown_test.go'
       - 'source/sing-box/route/**'
   workflow_dispatch:
 permissions:
@@ -67,6 +70,12 @@ jobs:
           GOTOOLCHAIN: local
           GOWORK: 'off'
         run: go test -mod=readonly -race -count=20 -timeout=5m -tags 'with_gvisor,with_quic,with_dhcp,with_wireguard,with_utls,with_clash_api,badlinkname,tfogo_checklinkname0' -run '^(TestNFRecoveryReset|TestNFPatch0003)' -v ./route
+      - name: Box recovery shutdown ordering
+        working-directory: source/sing-box
+        env:
+          GOTOOLCHAIN: local
+          GOWORK: 'off'
+        run: go test -mod=readonly -race -count=20 -timeout=5m -tags 'with_gvisor,with_quic,with_dhcp,with_wireguard,with_utls,with_clash_api,badlinkname,tfogo_checklinkname0' -ldflags "$(cat release/LDFLAGS)" -run '^TestNFRecoveryBoxShutdown' -v .
       - name: Deferred outbound readiness regression
         working-directory: source/sing-box
         env:
