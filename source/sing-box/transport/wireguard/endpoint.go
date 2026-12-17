@@ -52,6 +52,18 @@ func NewEndpoint(options EndpointOptions) (*Endpoint, error) {
 	if err := validateWireGuardTransport(options); err != nil {
 		return nil, err
 	}
+	if options.Amnezia != nil {
+		generated, err := nfAWGI1(options.Amnezia.IP, options.Amnezia.ID, options.Amnezia.IB, options.Amnezia.I1)
+		if err != nil {
+			return nil, err
+		}
+		if generated != "" {
+			// Keep the caller-owned options and explicit legacy CPS unchanged.
+			amnezia := *options.Amnezia
+			amnezia.I1 = generated
+			options.Amnezia = &amnezia
+		}
+	}
 	if options.PrivateKey == "" {
 		return nil, E.New("missing private key")
 	}
@@ -352,7 +364,7 @@ func (e *Endpoint) startTransport() error {
 		if isProtonStreamTransport(e.options.Transport) {
 			return E.New("setup proton stream WireGuard failed") // Never expose IPC credentials.
 		}
-		return E.Cause(err, "setup wireguard: \n", ipcConf.String())
+		return E.New("setup wireguard failed") // IPC contains private keys and peer credentials.
 	}
 	e.device = wgDevice
 	// Enable destructive recovery only after successful IPC setup.

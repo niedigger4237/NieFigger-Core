@@ -1,7 +1,7 @@
 name: NF Core Proton TCP transport
 on:
   push:
-    branches: [experiment/nf-core-proton-tcp, experiment/nf-core-proton-tcp-hub, experiment/nf-core-proton-stealth]
+    branches: [experiment/nf-core-proton-tcp, experiment/nf-core-proton-tcp-hub, experiment/nf-core-proton-stealth, experiment/nf-core-awg-adaptive]
     paths:
       - '.github/workflows/nf-proton-tcp.yml'
       - 'source/sing-box/transport/wireguard/**'
@@ -43,12 +43,19 @@ jobs:
           GOTOOLCHAIN: local
           GOWORK: 'off'
         run: go test -race -count=20 -v nf_proton_tcp_codec.go nf_proton_tcp_codec_test.go
+      - name: AWG declarative I1 CPS vectors and validation
+        working-directory: source/sing-box/transport/wireguard
+        env:
+          GO111MODULE: 'off'
+          GOTOOLCHAIN: local
+          GOWORK: 'off'
+        run: go test -race -count=20 -v nf_awg_i1.go nf_awg_i1_test.go
       - name: Native TCP bind and WireGuard regressions
         working-directory: source/sing-box
         env:
           GOTOOLCHAIN: local
           GOWORK: 'off'
-        run: go test -mod=readonly -race -count=3 -timeout=5m -tags 'with_gvisor,with_quic,with_dhcp,with_wireguard,with_utls,with_clash_api,badlinkname,tfogo_checklinkname0' -run '^(TestNFProtonTCP|TestNFPatch002[025]|TestNFPatchZZRecoveryActivation|TestNFRecoveryNativeWireGuard)' -v ./transport/wireguard ./protocol/wireguard ./option
+        run: go test -mod=readonly -race -count=3 -timeout=5m -tags 'with_gvisor,with_quic,with_dhcp,with_wireguard,with_utls,with_clash_api,badlinkname,tfogo_checklinkname0' -run '^(TestNFAWG|TestNFProtonTCP|TestNFPatch002[025]|TestNFPatchZZRecoveryActivation|TestNFRecoveryNativeWireGuard)' -v ./transport/wireguard ./protocol/wireguard ./option
       - name: ClientBind packet-path allocation benchmark
         working-directory: source/sing-box
         env:

@@ -78,6 +78,9 @@ type AmneziaOptions struct {
 	H2                     *badoption.Range[uint32]
 	H3                     *badoption.Range[uint32]
 	H4                     *badoption.Range[uint32]
+	IP                     string
+	ID                     string
+	IB                     string
 	I1                     string
 	I2                     string
 	I3                     string

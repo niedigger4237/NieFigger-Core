@@ -55,6 +55,9 @@ type WireGuardAmnezia struct {
 	H2                     *badoption.Range[uint32] `json:"h2,omitempty"`
 	H3                     *badoption.Range[uint32] `json:"h3,omitempty"`
 	H4                     *badoption.Range[uint32] `json:"h4,omitempty"`
+	IP                     string                   `json:"ip,omitempty"`
+	ID                     string                   `json:"id,omitempty"`
+	IB                     string                   `json:"ib,omitempty"`
 	I1                     string                   `json:"i1,omitempty"`
 	I2                     string                   `json:"i2,omitempty"`
 	I3                     string                   `json:"i3,omitempty"`
