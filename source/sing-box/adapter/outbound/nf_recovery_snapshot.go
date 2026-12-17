@@ -1,10 +1,6 @@
 package outbound
 
-import (
-	"slices"
-
-	"github.com/sagernet/sing-box/adapter"
-)
+import "slices"
 
 // RecoveryGraphSnapshot captures the registered topology using the same
 // outbound mutation lock and lock ordering as Start. Endpoint lists are
