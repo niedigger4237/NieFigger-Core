@@ -30,6 +30,7 @@ import (
 )
 
 type Endpoint struct {
+	nfAWGTrialGenerator func(int) ([]byte, error)
 	nfAWGInitialGenerator func() ([]byte, error)
 	nfPeerCounterRegistry *chainstats.Registry
 	nfPeerCounterReader *chainstats.Reader
@@ -53,6 +54,10 @@ func NewEndpoint(options EndpointOptions) (*Endpoint, error) {
 	if err := validateWireGuardTransport(options); err != nil {
 		return nil, err
 	}
+	trialGenerator, err := nfTrialGenerator(options)
+	if err != nil {
+		return nil, err
+	}
 	var initialGenerator func() ([]byte, error)
 	if options.Amnezia != nil {
 		generated, err := nfAWGI1(options.Amnezia.IP, options.Amnezia.ID, options.Amnezia.IB, options.Amnezia.I1)
@@ -63,12 +68,7 @@ func NewEndpoint(options EndpointOptions) (*Endpoint, error) {
 			domain := strings.TrimSuffix(options.Amnezia.ID, ".")
 			browser := strings.ToLower(strings.TrimSpace(options.Amnezia.IB))
 			initialGenerator = func() ([]byte, error) {
-				if browser == "" {
-					return nfAWGQUICInitial(domain)
-				}
-				return nfAWGQUICInitialProfile(domain, browser, func(name string, scid []byte) ([]byte, error) {
-					return nfQUICBrowserHello(name, scid, browser)
-				})
+				return nfQUICProfilePacket(domain, browser)
 			}
 			// Reject an invalid or oversized ClientHello during endpoint admission.
 			if _, err := initialGenerator(); err != nil {
@@ -163,6 +163,7 @@ func NewEndpoint(options EndpointOptions) (*Endpoint, error) {
 	}
 	return &Endpoint{
 		nfAWGInitialGenerator: initialGenerator,
+		nfAWGTrialGenerator: trialGenerator,
 		options:        options,
 		reserved:       reserved,
 		peers:          peers,
@@ -245,6 +246,9 @@ func (e *Endpoint) startTransport() error {
 		wgDevice.SetNieFiggerAWGInitialGenerator(e.nfAWGInitialGenerator)
 	}
 	recoveryEnabled := e.nfRecoveryEnabled(isUDPListener)
+	if recoveryEnabled && e.nfAWGTrialGenerator != nil {
+		wgDevice.SetNieFiggerAWGRecovery(e.nfAWGTrialGenerator)
+	}
 	wgDevice.EnableNieFiggerHandshakeDetection(e.options.NFHandshakeDetection && isUDPListener)
 	if e.options.Amnezia != nil {
 		// Observe session transitions before IpcSet starts any peers.

@@ -210,6 +210,8 @@ func (peer *Peer) SendHandshakeInitiation(isRetry bool) error {
 		peer.device.log.Errorf("AWG: dynamic I1 generation failed")
 		return err
 	}
+	generation := peer.device.net.nfBindGeneration.Load()
+	trialPacket, trial := peer.nfHandshakeTrial(isRetry && initial != nil, generation)
 	candidates := peer.resolveEndpoints()
 
 	msg, err := peer.device.CreateMessageInitiation(peer)
@@ -264,6 +266,11 @@ func (peer *Peer) SendHandshakeInitiation(isRetry bool) error {
 	rand.Read(trailer)
 
 	sendBuffer = append(sendBuffer, buffer)
+	if trial != 0 && peer.nfTrialLive(generation) {
+		sendBuffer[0] = trialPacket
+		peer.device.nfAWGRecovery.record(generation, msg.Sender, trial)
+		peer.device.log.Verbosef("AWG recovery: temporary I1 trial %d", trial)
+	}
 	if len(candidates) > 0 {
 		err = peer.sendHandshakeBuffers(sendBuffer, candidates)
 	} else {

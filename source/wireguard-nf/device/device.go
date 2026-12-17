@@ -150,6 +150,7 @@ type Device struct {
 	}
 
 	ipackets [5]*obfChain
+	nfAWGRecovery *nfAWGRecovery
 	nfAWGInitial atomic.Pointer[nfAWGInitialGenerator]
 
 	headerProtection struct {

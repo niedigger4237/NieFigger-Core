@@ -29,6 +29,7 @@ type WireGuardEndpointOptions struct {
 	Workers                    int                              `json:"workers,omitempty"`
 	PreallocatedBuffersPerPool uint32                           `json:"preallocated_buffers_per_pool,omitempty"`
 	DisablePauses              bool                             `json:"disable_pauses,omitempty"`
+	NFAWGAdaptiveRecovery      bool                             `json:"nf_awg_adaptive_recovery,omitempty"`
 	Amnezia                    *WireGuardAmnezia                `json:"amnezia,omitempty"`
 	DialerOptions
 }

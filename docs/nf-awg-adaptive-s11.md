@@ -75,3 +75,31 @@ extension framing, ECH freshness, transport-parameter uniqueness, SCID consisten
 maximum-length validated domains across multiple generations. Previous S11A.3b CI
 50132434965 passed. New CI pending. Exact Chrome 155, cURL capture parity and full PQ
 remain intentionally unsupported pending a separate reference/MTU review.
+
+## S11D.1 — bounded handshake trials
+
+Experimental endpoint option `nf_awg_adaptive_recovery: true` is off by default.
+Use it only on a direct physical UDP WireGuard endpoint with one numeric peer,
+userspace transport, pauses enabled and declarative QUIC (generic, Chrome or
+Firefox). The option belongs beside `amnezia`. A direct outer hop may have
+downstream chain consumers. Inner detoured peers have no native UDP bind owner.
+Existing S10 Android ROOT and protected VPN admission remains authoritative.
+Parsing the option on a desktop host does not activate Android recovery.
+
+The sole trigger is a successful S10 reopen after sustained handshake failure.
+Keep the first ordinary retry. At most two further native retries in 45 seconds
+may borrow the other QUIC generators for I1. Preserve ID, I2–I5, endpoint,
+keys and timing. A failed generator or invalidated trial retains the original
+packet. A matching authenticated Noise response can change the order of a
+later trial. Every new episode rechecks the original. Cooldown is five minutes
+per live device. No additional sockets, registration, timers, route updates,
+persistent hints or configuration writes.
+
+A reopen is evidence of local transport readiness. An authenticated response
+does not establish application reachability or the cause of previous packet
+loss. DNS resolution, physical handover, failed UDP open and downstream
+tunnel failures are outside this trigger. A silent UDP path cannot be
+distinguished reliably from dropped handshakes by the detector alone.
+Do not extend the mechanism to detours without a generation-scoped signal
+from their actual transport owner. See Hub docs/s11-device-checks.md.
+The WP Lite probe stays on the generator revision ba0bcd8 and has no recovery.

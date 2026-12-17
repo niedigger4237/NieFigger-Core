@@ -63,7 +63,7 @@ jobs:
         env:
           GOTOOLCHAIN: local
           GOWORK: 'off'
-        run: go test -mod=readonly -race -count=20 -timeout=5m -run '^TestNFAWGInitial' -v ./device
+        run: go test -mod=readonly -race -count=20 -timeout=5m -run '^TestNFAWG(Initial|Recovery)' -v ./device
       - name: Native TCP bind and WireGuard regressions
         working-directory: source/sing-box
         env:

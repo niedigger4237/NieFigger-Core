@@ -40,6 +40,7 @@ type EndpointOptions struct {
 	AndroidSocketControl       func(fd int) error
 	NFHandshakeDetection       bool
 	NFHandshakeRecovery        bool
+	NFAWGAdaptiveRecovery      bool
 	NFRootHandoverPending      func() bool
 	CreateDialer               func(interfaceName string) N.Dialer
 	Tag                        string

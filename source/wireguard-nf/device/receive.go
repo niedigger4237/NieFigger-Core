@@ -487,6 +487,9 @@ func (device *Device) RoutineHandshake(id int) {
 
 			peer.timersSessionDerived()
 			peer.timersHandshakeComplete()
+			if device.nfAWGRecovery.confirm(device.net.nfBindGeneration.Load(), msg.Receiver, time.Now()) {
+				device.log.Verbosef("AWG recovery: authenticated trial response")
+			}
 			peer.SendPriorityMessage()
 			peer.SendKeepalive()
 		}

@@ -155,6 +155,7 @@ func NewEndpoint(ctx context.Context, router adapter.Router, logger log.ContextL
 		AndroidSocketControl: androidSocketControl,
 		NFHandshakeDetection: recoveryPolicy,
 		NFHandshakeRecovery: recoveryPolicy,
+		NFAWGAdaptiveRecovery: options.NFAWGAdaptiveRecovery,
 		System:          options.System,
 		Handler:         ep,
 		UDPTimeout:      udpTimeout,
