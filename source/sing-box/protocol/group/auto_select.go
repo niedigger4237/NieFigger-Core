@@ -274,3 +274,15 @@ func (s *AutoSelect) ListenPacket(ctx context.Context, destination M.Socksaddr) 
 	}
 	return out.ListenPacket(ctx, destination)
 }
+
+// CanCoordinateRecovery admits only a fully started, locally bound group.
+// AutoSelect's existing graph pinning protects its registered dependencies.
+func (s *AutoSelect) CanCoordinateRecovery() bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return !s.closed && s.bound != nil && s.ctx != nil && s.ctx.Err() == nil
+}
+
+func (s *AutoSelect) ObserveNetworkRecovery(ctx context.Context) {
+	s.InterfaceUpdated(ctx)
+}

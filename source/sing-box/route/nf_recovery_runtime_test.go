@@ -128,3 +128,63 @@ func TestNFRecoveryResetCoordinatedAsyncBridge(t *testing.T) {
 		}
 	}
 }
+
+type nfRecoveryObserverNode struct {
+	nfLocalRecoveryNode
+	admit bool
+	event context.Context
+}
+
+func (n *nfRecoveryObserverNode) CanCoordinateRecovery() bool { return n.admit }
+func (n *nfRecoveryObserverNode) ObserveNetworkRecovery(ctx context.Context) {
+	n.event = ctx
+	n.record("observe:"+n.tag)
+}
+
+type nfRecoveryTunInbound struct {
+	adapter.Inbound
+	record func(string)
+}
+
+func (n *nfRecoveryTunInbound) Type() string { return C.TypeTun }
+func (n *nfRecoveryTunInbound) InterfaceUpdated(context.Context) { n.record("tun") }
+
+func TestNFRecoveryResetNativeMonitorAndObservers(t *testing.T) {
+	for _, admitted := range []bool{true, false} {
+		var events []string
+		record := func(s string) { events = append(events, s) }
+		ep := endpoint.NewManager(nfAsyncRecoveryRegistry{})
+		if err := ep.Create(t.Context(), nil, nil, "wg", C.TypeWireGuard, &nfAsyncRecoveryEndpoint{record:record}); err != nil { t.Fatal(err) }
+		m := outboundmanager.NewManager(nfLocalRecoveryRegistry{}, ep, "")
+		group := &nfRecoveryObserverNode{nfLocalRecoveryNode:nfLocalRecoveryNode{tag:"group",kind:C.TypeAutoSelect,deps:[]string{"wg"},record:record},admit:admitted}
+		for _, node := range []adapter.Outbound{
+			group,
+			&nfLocalRecoveryNode{tag:"base",kind:C.TypeDirect,record:record},
+		} {
+			if err := m.Create(t.Context(), nil, nil, node.Tag(), node.Type(), node); err != nil { t.Fatal(err) }
+		}
+		r := nfRecoveryResetManager(t.Context())
+		r.endpoint = ep
+		r.inbound = nfRecoveryPhaseInbounds{node:&nfRecoveryTunInbound{record:record}}
+		r.outbound = m
+		r.connectionManager = &nfRecoveryPhaseConnection{record:record}
+		r.router = &nfRecoveryResetRouter{reset:func(){record("router")}}
+		event, cancel := context.WithCancel(t.Context())
+		r.resetRunAccess.Lock()
+		r.resetNativeInterfaceLocked(event)
+		r.resetRunAccess.Unlock()
+		if admitted {
+			want := []string{"connections","tun","legacy:base","native:wg","router","router","observe:group"}
+			if !slices.Equal(events,want) || group.event == nil || group.event.Err() != nil {
+				t.Errorf("coordinated events=%v want=%v",events,want)
+			}
+			cancel()
+			if group.event == nil || group.event.Err() != context.Canceled { t.Error("observer did not follow event lifetime") }
+		} else {
+			if group.event != nil || !slices.Contains(events,"legacy:wg") || slices.Contains(events,"native:wg") {
+				t.Errorf("ineligible group did not retain legacy: %v",events)
+			}
+			cancel()
+		}
+	}
+}

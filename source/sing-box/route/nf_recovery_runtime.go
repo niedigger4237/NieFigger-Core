@@ -12,9 +12,13 @@ import (
 
 var errNFRecoveryLegacyTopology = errors.New("topology requires legacy recovery")
 
-// Admission excludes private children, dynamic observers and unverified
-// callbacks. WireGuard is only admitted by the explicit bridge API, which
-// takes ownership of its recovery instead of calling the legacy bridge hook.
+type nfRecoveryObserver interface {
+	ObserveNetworkRecovery(context.Context)
+}
+
+// Admission excludes private children, provider-backed groups and unverified
+// callbacks. WireGuard is admitted only by explicit bridge ownership or the
+// native Android monitor path, never the old embedded bridge reset.
 func nfAdmitLocalRecoveryGraph(graph *outboundmanager.RecoveryGraph, allowEndpoints bool) error {
 	nodes := graph.All()
 	if len(nodes) == 0 {
@@ -34,8 +38,20 @@ func nfAdmitLocalRecoveryGraph(graph *outboundmanager.RecoveryGraph, allowEndpoi
 			if !listener {
 				return errNFRecoveryLegacyTopology
 			}
-		case C.TypeSOCKS, C.TypeHTTP, C.TypeBlock, C.TypeSelector:
+		case C.TypeSOCKS, C.TypeHTTP, C.TypeBlock:
 			if listener {
+				return errNFRecoveryLegacyTopology
+			}
+		case C.TypeSelector, C.TypeAutoSelect, C.TypeURLTest:
+			group, ok := node.(interface{ CanCoordinateRecovery() bool })
+			if !ok || !group.CanCoordinateRecovery() {
+				return errNFRecoveryLegacyTopology
+			}
+			if node.Type() != C.TypeSelector {
+				if _, ok := node.(nfRecoveryObserver); !ok {
+					return errNFRecoveryLegacyTopology
+				}
+			} else if listener {
 				return errNFRecoveryLegacyTopology
 			}
 		case C.TypeMASQUE:
@@ -87,11 +103,19 @@ func (r *NetworkManager) runCoordinatedResetLocked(ctx context.Context, allowEnd
 	if !ok {
 		return false, nil
 	}
+	var inboundHooks []adapter.InterfaceUpdateListener
 	for _, node := range r.inbound.Inbounds() {
-		if _, listener := node.(adapter.InterfaceUpdateListener); listener {
-			return false, nil
+		if listener, ok := node.(adapter.InterfaceUpdateListener); ok {
+			// TUN ResetNetwork purges local NAT/flow state, not the TUN device.
+			if node.Type() != C.TypeTun {
+				return false, nil
+			}
+			inboundHooks = append(inboundHooks, listener)
 		}
 	}
+	// Observers have their own lifetime and must not inherit the short
+	// coordinator deadline or its unconditional cancellation on success.
+	eventCtx := ctx
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	r.interfaceUpdateAccess.Lock()
 	if r.recoveryStopping.Load() || (r.startedCtx != nil && r.startedCtx.Err() != nil) {
@@ -133,6 +157,9 @@ func (r *NetworkManager) runCoordinatedResetLocked(ctx context.Context, allowEnd
 				if r.connectionManager != nil {
 					r.connectionManager.CloseAll()
 				}
+				for _, listener := range inboundHooks {
+					listener.InterfaceUpdated(ctx)
+				}
 			}
 			if err := ctx.Err(); err != nil {
 				return false, err
@@ -148,6 +175,9 @@ func (r *NetworkManager) runCoordinatedResetLocked(ctx context.Context, allowEnd
 					}
 				})
 				return false, nil
+			}
+			if _, observer := node.(nfRecoveryObserver); observer {
+				return true, ctx.Err()
 			}
 			if node.Type() == C.TypeMASQUE {
 				err := node.(adapter.NativeNetworkRecovery).RecoverNetwork(ctx)
@@ -171,12 +201,24 @@ func (r *NetworkManager) runCoordinatedResetLocked(ctx context.Context, allowEnd
 				return false, nil
 			}
 		},
-		IsObserver: func(adapter.Outbound) bool { return false },
+		IsObserver: func(node adapter.Outbound) bool {
+			_, ok := node.(nfRecoveryObserver)
+			return ok
+		},
 		ResetRouter: func(context.Context) error {
 			r.router.ResetNetwork()
 			return nil
 		},
-		Observe: func(context.Context, adapter.Outbound) error { return nil },
+		Observe: func(phaseCtx context.Context, node adapter.Outbound) error {
+			if err := phaseCtx.Err(); err != nil {
+				return err
+			}
+			if err := eventCtx.Err(); err != nil {
+				return err
+			}
+			node.(nfRecoveryObserver).ObserveNetworkRecovery(eventCtx)
+			return nil
+		},
 	}
 	busy := 0
 	admit := func(graph *outboundmanager.RecoveryGraph) error {
@@ -221,4 +263,17 @@ func (r *NetworkManager) runCoordinatedResetLocked(ctx context.Context, allowEnd
 		case <-wake:
 		}
 	}
+}
+
+// resetNativeInterfaceLocked is called only from the native Android monitor.
+// Do not fabricate Android VPN metadata: WireGuard must use its ROOT bind path.
+func (r *NetworkManager) resetNativeInterfaceLocked(ctx context.Context) {
+	handled, err := r.runCoordinatedResetLocked(ctx, true)
+	if handled {
+		if err != nil && r.logger != nil && !errors.Is(err, context.Canceled) {
+			r.logger.Warn("coordinated native network reset interrupted")
+		}
+		return
+	}
+	r.resetNetworkLocked(ctx)
 }

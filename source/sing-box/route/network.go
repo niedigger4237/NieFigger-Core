@@ -657,7 +657,11 @@ func (r *NetworkManager) updateInterface(ctx context.Context, defaultInterface *
 	}
 	r.interfaceUpdateAccess.Unlock()
 	if resetNetwork {
-		r.resetNetworkLocked(ctx)
+		if C.IsAndroid && r.platformInterface == nil {
+			r.resetNativeInterfaceLocked(ctx)
+		} else {
+			r.resetNetworkLocked(ctx)
+		}
 	}
 }
 
