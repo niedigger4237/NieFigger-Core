@@ -479,6 +479,14 @@ func (r *NetworkManager) resetNetworkLocked(ctx context.Context) {
 	if startedCtx != nil && startedCtx.Err() != nil {
 		return
 	}
+	// Only explicit Android metadata can classify a DNS-only refresh.
+	// Keep DNS/HTTP/router cache invalidation, but do not tear down
+	// established proxy connections or trigger transport/group recovery.
+	// The embedded bridge retains its explicit DNS ClearCache call.
+	if refresh, ok := adapter.AndroidNetworkRefreshFromContext(ctx); ok && !refresh.PhysicalChanged {
+		r.router.ResetNetwork()
+		return
+	}
 	if r.connectionManager != nil {
 		r.connectionManager.CloseAll()
 	}
