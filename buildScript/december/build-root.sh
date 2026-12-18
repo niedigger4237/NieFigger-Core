@@ -16,6 +16,7 @@ D8="$SDK/build-tools/36.0.0/d8"
 test -f "$ANDROID_JAR" && test -x "$D8"
 TAGS="with_gvisor,with_quic,with_dhcp,with_wireguard,with_utls,with_clash_api,badlinkname,tfogo_checklinkname0,with_masque"
 ANDROID_TAGS="$TAGS,nf_root_android_dns"
+if [[ "${NF_S13_PREVIEW:-0}" == 1 ]]; then ANDROID_TAGS="$ANDROID_TAGS,s13"; fi
 case "${NATIVE_NAIVE:-0}" in
   0) ;;
   1) ANDROID_TAGS="$ANDROID_TAGS,with_naive_outbound" ;;
