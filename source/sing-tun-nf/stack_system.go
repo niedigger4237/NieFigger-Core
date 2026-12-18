@@ -391,16 +391,50 @@ func (s *System) processPacket(packet []byte) bool {
 	return writeBack
 }
 
+// Retry only errors that leave the existing listener usable.
+func nfTransientAcceptError(err error) bool {
+	if errors.Is(err, net.ErrClosed) {
+		return false
+	}
+	var netErr net.Error
+	return errors.Is(err, syscall.EINTR) || errors.Is(err, syscall.EMFILE) ||
+		errors.Is(err, syscall.ENFILE) || errors.Is(err, syscall.ECONNABORTED) ||
+		(errors.As(err, &netErr) && (netErr.Timeout() || netErr.Temporary()))
+}
+
 func (s *System) acceptLoop(listener net.Listener, tcpNat *TCPNat) {
+	var delay time.Duration
 	for {
 		conn, err := listener.Accept()
 		if err != nil {
-			return
+			if s.ctx.Err() != nil || errors.Is(err, net.ErrClosed) {
+				return
+			}
+			if !nfTransientAcceptError(err) {
+				s.logger.Warn("system stack: TCP accept stopped: ", err)
+				return
+			}
+			if delay == 0 {
+				delay = 10 * time.Millisecond
+				s.logger.Warn("system stack: retrying TCP accept: ", err)
+			} else {
+				delay = min(delay*2, time.Second)
+			}
+			timer := time.NewTimer(delay)
+			select {
+			case <-s.ctx.Done():
+				timer.Stop()
+				return
+			case <-timer.C:
+			}
+			continue
 		}
+		delay = 0
 		connPort := M.SocksaddrFromNet(conn.RemoteAddr()).Port
 		session := tcpNat.LookupBack(connPort, 0)
 		if session == nil {
 			s.logger.Trace(E.New("unknown session with port ", connPort))
+			_ = conn.Close()
 			continue
 		}
 		session.Lock()
