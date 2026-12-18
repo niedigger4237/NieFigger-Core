@@ -65,6 +65,12 @@ jobs:
           GOTOOLCHAIN: local
           GOWORK: 'off'
         run: go test -mod=readonly -race -count=20 -timeout=5m -run '^TestNFAWG(Initial|Recovery)' -v ./device
+      - name: System stack TCP listener recovery
+        working-directory: source/sing-tun-nf
+        env:
+          GOTOOLCHAIN: local
+          GOWORK: 'off'
+        run: go test -mod=readonly -race -count=3 -timeout=3m -run '^TestNFTCP' -v .
       - name: Native TCP bind and WireGuard regressions
         working-directory: source/sing-box
         env:
