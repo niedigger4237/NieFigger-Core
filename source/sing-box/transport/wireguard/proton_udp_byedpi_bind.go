@@ -15,8 +15,8 @@ import (
 const TransportProtonUDPByeDPI = "proton_udp_byedpi"
 
 func validateByeDPI(o EndpointOptions) error {
-	if runtime.GOOS != "linux" {
-		return errors.New("byedpi: only Linux is validated")
+	if runtime.GOOS != "linux" && !byeDPIAndroidProbe {
+		return errors.New("byedpi: Android requires the s13 test build, otherwise Linux only")
 	}
 	if o.ByeDPI == nil || o.ByeDPI.Adaptive || (o.ByeDPI.Strategy != "baseline" && o.ByeDPI.Strategy != "fake_once") {
 		return errors.New("byedpi: select baseline or fake_once without adaptive mode")

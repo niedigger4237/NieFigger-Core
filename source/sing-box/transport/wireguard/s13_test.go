@@ -155,20 +155,38 @@ func peer13(t *testing.T, mode string) {
 		bind = newByeDPIBind(nil, mode)
 	}
 	cli, x := peer(bind, a, b, 2, "endpoint="+addr+"\n")
-	for i, pair := range [][2]*mem13{{x, y}, {y, x}} {
-		p := []byte{69, 0, 0, 28, 0, 0, 0, 0, 64, 17, 102, 207, 10, 0, 0, byte(i + 1), 10, 0, 0, byte(2 - i), 0, 1, 0, 2, 0, 8, 0, 0}
-		pair[0].in <- p
-		select {
-		case q := <-pair[1].out:
-			if !bytes.Equal(p, q) {
-				t.Fatal("payload mismatch")
+	exchange := func() {
+		for i, pair := range [][2]*mem13{{x, y}, {y, x}} {
+			p := []byte{69, 0, 0, 28, 0, 0, 0, 0, 64, 17, 102, 207, 10, 0, 0, byte(i + 1), 10, 0, 0, byte(2 - i), 0, 1, 0, 2, 0, 8, 0, 0}
+			pair[0].in <- p
+			select {
+			case q := <-pair[1].out:
+				if !bytes.Equal(p, q) {
+					t.Fatal("payload mismatch")
+				}
+			case <-time.After(4 * time.Second):
+				t.Fatal("tunnel timeout")
 			}
-		case <-time.After(4 * time.Second):
-			t.Fatal("tunnel timeout")
 		}
+		field(cli, "last_handshake_time_sec")
+		field(srv, "last_handshake_time_sec")
 	}
-	field(cli, "last_handshake_time_sec")
-	field(srv, "last_handshake_time_sec")
+	exchange()
+	if mode == "relay" {
+		return
+	}
+	ep := &Endpoint{device: cli, options: EndpointOptions{Context: t.Context(), Logger: log.NewNOPFactory().Logger(), Transport: TransportProtonUDPByeDPI}}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if ep.BindUpdateFromRecoveryOwner(ctx) != context.Canceled {
+		t.Fatal("ignored owner cancellation")
+	}
+	check13(t, ep.BindUpdateFromRecoveryOwner(t.Context()))
+	exchange()
+	// Avoid the peer's anti-flood window when simulating an immediate handover.
+	time.Sleep(2 * device.HandshakeInitationRate)
+	check13(t, ep.RestartAndroidAfterInterfaceChange())
+	exchange()
 }
 
 func TestS13Failure(t *testing.T) {

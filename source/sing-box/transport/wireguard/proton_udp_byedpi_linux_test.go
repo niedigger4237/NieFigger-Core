@@ -1,14 +1,18 @@
-//go:build linux && !android
+//go:build linux && (!android || s13)
 
 package wireguard
 
 import (
 	"bytes"
+	"errors"
 	"github.com/sagernet/sing-box/option"
+	"github.com/sagernet/sing/common/control"
 	M "github.com/sagernet/sing/common/metadata"
+	N "github.com/sagernet/sing/common/network"
 	"golang.org/x/net/ipv4"
 	"golang.org/x/net/ipv6"
 	"net"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -79,6 +83,53 @@ func TestS13Validation(t *testing.T) {
 		edit(&x)
 		if validateWireGuardTransport(x) == nil {
 			t.Fatal(i)
+		}
+	}
+}
+
+type s13Direct struct {
+	N.Dialer
+	protect control.Func
+}
+
+func (d s13Direct) UDPListenerControl() (control.Func, bool) { return d.protect, true }
+func TestS13SocketControl(t *testing.T) {
+	for _, fail := range []bool{false, true} {
+		calls := ""
+		deny := errors.New("test protect refused")
+		d := s13Direct{protect: func(string, string, syscall.RawConn) error {
+			calls += "P"
+			if fail {
+				return deny
+			}
+			return nil
+		}}
+		o := EndpointOptions{Transport: TransportProtonUDPByeDPI, ByeDPI: &option.ProtonUDPByeDPIOptions{Strategy: "baseline"}, Dialer: d, AndroidSocketControl: func(fd int) error {
+			if fd < 0 {
+				t.Fatal(fd)
+			}
+			calls += "B"
+			return nil
+		}, NFHandshakeDetection: true, NFHandshakeRecovery: true, Peers: []PeerOptions{{Endpoint: M.ParseSocksaddr("127.0.0.1:51820")}}}
+		e := Endpoint{options: o}
+		b, native, err := e.selectBind()
+		if err != nil || !native || !e.nfRecoveryEnabled(native) {
+			t.Fatal("native recovery", err)
+		}
+		if _, ok := b.(*ProtonUDPByeDPIBind); !ok {
+			t.Fatalf("wrong bind %T", b)
+		}
+		for range 2 {
+			calls = ""
+			_, _, err = b.Open(0)
+			if fail {
+				if !errors.Is(err, deny) || calls != "P" {
+					t.Fatal(err, calls)
+				}
+			} else if err != nil || calls != "PBPB" {
+				t.Fatal(err, calls)
+			}
+			b.Close()
 		}
 	}
 }

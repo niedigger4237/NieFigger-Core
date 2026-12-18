@@ -29,3 +29,27 @@ jobs:
       - run: make -C ciadpi-src
       - run: CIADPI="$GITHUB_WORKSPACE/ciadpi-src/ciadpi" go test -race -tags s13 -run '^TestS13' -count=3 -timeout=90s ./transport/wireguard
         working-directory: source/sing-box
+  android-probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: source/sing-box/go.mod
+          cache-dependency-path: source/sing-box/go.sum
+      - name: Cross-compile offline tests for Android arm64
+        working-directory: source/sing-box
+        run: |
+          GOOS=android GOARCH=arm64 CGO_ENABLED=0 go test -c -trimpath -tags s13 -o "$RUNNER_TEMP/s13-arm64.test" ./transport/wireguard
+          cd "$RUNNER_TEMP"
+          sha256sum s13-arm64.test > s13-arm64.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: s13-android-arm64-offline-tests
+          retention-days: 7
+          path: |
+            ${{ runner.temp }}/s13-arm64.test
+            ${{ runner.temp }}/s13-arm64.sha256
