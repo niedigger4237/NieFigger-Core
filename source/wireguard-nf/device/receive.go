@@ -174,7 +174,7 @@ func (device *Device) routineReceiveIncoming(
 			}
 
 			// get message padding and type based on information from S1-S4 and H1-H4
-			msgSize, msgType, padding := device.DeterminePacketTypeAndPadding(packet, typeHash)
+			msgSize, msgType, padding := device.nfClassifyIncoming(packet, typeHash, cip != nil)
 
 			packet = packet[padding:]
 			if msgType != MessageTransportType {

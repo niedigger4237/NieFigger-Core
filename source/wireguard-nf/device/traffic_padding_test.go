@@ -243,6 +243,11 @@ func obfuscationConfigs(t *testing.T) map[string]string {
 
 		"content_padding_addition": "content_padding_addition=32-128\n",
 
+		"awg31_random_trailers": fmt.Sprintf(
+			"s1=16\ns2=24\ns3=32\ns4=40\n"+
+				"h1=1000-1010\nh2=2000-2010\nh3=3000-3010\nh4=4000-4010\n"+
+				"header_protection_key=%s\nrandom_trailers=true\ndisable_cookies=true\n", hpKeyHex),
+
 		"junk_packets": "jc=4\njmin=10\njmax=64\n",
 
 		"ranged_headers": "h1=1000-1010\nh2=2000-2010\nh3=3000-3010\nh4=4000-4010\n",

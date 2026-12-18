@@ -58,6 +58,9 @@ edge, and configured an explicit I1 together with the dynamic generator,
 which the production UAPI correctly rejected. The fixture now uses
 independent buffers and a valid dynamic-only I1 configuration. No test
 exclusion, production admission relaxation, or race-detector suppression.
+Run 50274549992: Linux codec and Windows jobs succeeded, including 20
+wire-sequence and IPv6 repetitions, and the legacy traffic sweep; no
+race-detector warnings in the Linux log.
 
 ## LxBox comparison (source review, part 1)
 
@@ -83,3 +86,35 @@ claim of byte-for-byte parity or proof of which whole-system mechanisms
 are absent throughout LxBox. Native WG/AWG transport, CPS and dependency
 history predate S11 in NF Core. Deeper upstream and real network
 comparison, scan behavior and supported import/export paths remain open.
+
+## S11F.3b — AWG 3.1 transport classification
+
+The upstream documentation confirms that AWG 3.1 random trailers are
+separate from CPS and must be accepted by the receiving peer. Upstream
+[issue 186](https://github.com/amnezia-vpn/amneziawg-go/issues/186) and
+[PR 183](https://github.com/amnezia-vpn/amneziawg-go/pull/183) describe
+misclassification of transport data as a handshake when random trailers
+relax the handshake length check and S offsets differ. NF's existing
+classifier exhibits the same ambiguity. Direct inspection of upstream
+master 1015ffbe5c7c17b1911521bdd9c8f63b8bfc5c11 confirmed the preliminary
+control-first classifier and the same pre-existing IPv6 uint16 addition.
+NF does not claim full interoperability with that revision from these host tests.
+
+NF keeps the original first-pass classifier. Only when RandomTrailers
+is enabled and the result is a control packet, an additional candidate
+at the S4 offset is considered. It must match H4, resolve to a non-expired
+transport key, and authenticate with that key before selecting transport.
+In particular a matching receiver index alone is insufficient. This
+check neither mutates the packet nor advances replay/session state; the
+ordinary receive path still does its complete checks. No change to
+unambiguous paths or default AWG settings. Ambiguous authenticated
+transport incurs one extra authentication and temporary plaintext
+allocation rather than a global classifier reorder.
+
+Deterministic synthetic authenticated datagrams exercise both clear
+and protected headers, wrong tags and retired keys, and verify packet
+immutability. Extend the real encrypted traffic sweep with AWG 3.1
+RandomTrailers/DisableCookies plus header protection and varied S
+offsets. The test does not assert that every possible control/control
+ambiguity is fixed, or replace interop with real upstream versions.
+Source: https://github.com/amnezia-vpn/amneziawg-go#random-trailers-awg-31
