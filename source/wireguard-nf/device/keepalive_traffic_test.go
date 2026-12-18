@@ -61,7 +61,7 @@ func TestKeepaliveWithTransportPaddingDoesNotTriggerSpuriousRehandshake(t *testi
 
 			// Start from a clean slate so we can observe just the effect
 			// of the keepalive below.
-			peerB.timers.newHandshake.DelSync()
+			clearWarmupTimer(t, peerB)
 
 			// Send a pure keepalive through the real queue pipeline
 			// (device.queue.encryption -> RoutineEncryption ->
@@ -118,7 +118,7 @@ func TestKeepaliveWithoutPaddingStillDetectedCorrectly(t *testing.T) {
 		t.Fatalf("handshake/warm-up packet never arrived")
 	}
 
-	peerB.timers.newHandshake.DelSync()
+	clearWarmupTimer(t, peerB)
 	peerB.SendKeepalive()
 	time.Sleep(300 * time.Millisecond)
 
@@ -186,4 +186,20 @@ func TestKeepaliveDeliveredUnderHeaderProtection(t *testing.T) {
 				i, before, after)
 		}
 	}
+}
+
+func clearWarmupTimer(t *testing.T, peerB *Peer) {
+	t.Helper()
+	// Loopback delivery can precede the sender calling timersDataSent.
+	// Wait for the sender to retire the warmup batch before clearing
+	// its timer, otherwise it may arm it during the keepalive check.
+	deadline := time.Now().Add(2 * time.Second)
+	for peerB.queuedOutboundPackets.Load() != 0 {
+		if time.Now().After(deadline) {
+			t.Fatal("warmup sender did not drain")
+		}
+		time.Sleep(time.Millisecond)
+	}
+
+	peerB.timers.newHandshake.DelSync()
 }

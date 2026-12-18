@@ -1,7 +1,7 @@
 name: NF Core Proton TCP transport
 on:
   push:
-    branches: [experiment/nf-core-proton-tcp, experiment/nf-core-proton-tcp-hub, experiment/nf-core-proton-stealth]
+    branches: [experiment/nf-core-proton-tcp, experiment/nf-core-proton-tcp-hub, experiment/nf-core-proton-stealth, experiment/nf-core-awg-adaptive]
     paths:
       - '.github/workflows/nf-proton-tcp.yml'
       - 'source/sing-box/transport/wireguard/**'
@@ -11,6 +11,8 @@ on:
       - 'source/sing-box/protocol/group/**'
       - 'source/sing-box/protocol/sudoku/**'
       - 'source/sing-box/option/wireguard.go'
+      - 'source/wireguard-nf/device/**'
+      - 'source/sing-tun-nf/**'
       - 'buildScript/december/**'
       - 'source/sing-box/transport/masque/**'
       - 'source/sing-box/protocol/masque/**'
@@ -43,12 +45,44 @@ jobs:
           GOTOOLCHAIN: local
           GOWORK: 'off'
         run: go test -race -count=20 -v nf_proton_tcp_codec.go nf_proton_tcp_codec_test.go
+      - name: AWG declarative I1 CPS vectors and validation
+        working-directory: source/sing-box/transport/wireguard
+        env:
+          GO111MODULE: 'off'
+          GOTOOLCHAIN: local
+          GOWORK: 'off'
+        run: go test -race -count=20 -v nf_awg_i1.go nf_awg_i1_test.go nf_awg_quic.go nf_awg_quic_test.go
+      - name: AWG browser profiles fail closed without uTLS
+        working-directory: source/sing-box/transport/wireguard
+        env:
+          GO111MODULE: 'off'
+          GOTOOLCHAIN: local
+          GOWORK: 'off'
+        run: go test -race -count=20 -v nf_awg_browser_stub.go nf_awg_browser_stub_test.go
+      - name: AWG dynamic I1 send-buffer contract
+        working-directory: source/wireguard-nf
+        env:
+          GOTOOLCHAIN: local
+          GOWORK: 'off'
+        run: go test -mod=readonly -race -count=20 -timeout=5m -run '^TestNFAWG(Initial|Recovery|CPS|Wire)' -v ./device
+      - name: Legacy WireGuard and AWG traffic and UAPI regressions
+        working-directory: source/wireguard-nf
+        env:
+          GOTOOLCHAIN: local
+          GOWORK: 'off'
+        run: go test -mod=readonly -race -count=1 -timeout=5m -run '^(TestTraffic|TestKeepalive|TestUAPI_|TestNieFiggerRecovery)' -v ./device
+      - name: System stack TCP listener recovery
+        working-directory: source/sing-tun-nf
+        env:
+          GOTOOLCHAIN: local
+          GOWORK: 'off'
+        run: go test -mod=readonly -race -count=3 -timeout=3m -run '^TestNFTCP' -v .
       - name: Native TCP bind and WireGuard regressions
         working-directory: source/sing-box
         env:
           GOTOOLCHAIN: local
           GOWORK: 'off'
-        run: go test -mod=readonly -race -count=3 -timeout=5m -tags 'with_gvisor,with_quic,with_dhcp,with_wireguard,with_utls,with_clash_api,badlinkname,tfogo_checklinkname0' -run '^(TestNFProtonTCP|TestNFPatch002[025]|TestNFPatchZZRecoveryActivation|TestNFRecoveryNativeWireGuard)' -v ./transport/wireguard ./protocol/wireguard ./option
+        run: go test -mod=readonly -race -count=3 -timeout=5m -tags 'with_gvisor,with_quic,with_dhcp,with_wireguard,with_utls,with_clash_api,badlinkname,tfogo_checklinkname0' -run '^(TestNFAWG|TestNFProtonTCP|TestNFPatch002[025]|TestNFPatchZZRecoveryActivation|TestNFRecoveryNativeWireGuard)' -v ./transport/wireguard ./protocol/wireguard ./option
       - name: ClientBind packet-path allocation benchmark
         working-directory: source/sing-box
         env:
@@ -103,6 +137,28 @@ jobs:
           GOTOOLCHAIN: local
           GOWORK: 'off'
         run: go test -mod=readonly -count=1 -timeout=5m -tags 'with_gvisor,with_quic,with_dhcp,with_wireguard,with_utls,with_clash_api,badlinkname,tfogo_checklinkname0,with_masque' -ldflags "$(cat release/LDFLAGS)" -run '^TestNFMasque' -v ./include ./protocol/masque ./transport/masque
+  windows-listener:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.26.4'
+          cache: false
+      - name: Windows TCP listener recovery
+        working-directory: source/sing-tun-nf
+        env:
+          GOTOOLCHAIN: local
+          GOWORK: 'off'
+        run: go test -mod=readonly -count=3 -timeout=3m -run '^TestNFTCP' -v .
+      - name: Windows CPS publication and owner recovery
+        working-directory: source/wireguard-nf
+        env:
+          GOTOOLCHAIN: local
+          GOWORK: 'off'
+        run: go test -mod=readonly -count=3 -timeout=3m -run '^TestNFAWG(CPS|RecoveryOwner|Wire)' -v ./device
   android:
     needs: codec
     runs-on: ubuntu-latest

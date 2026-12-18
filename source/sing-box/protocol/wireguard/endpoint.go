@@ -103,6 +103,9 @@ func NewEndpoint(ctx context.Context, router adapter.Router, logger log.ContextL
 			H2:                     options.Amnezia.H2,
 			H3:                     options.Amnezia.H3,
 			H4:                     options.Amnezia.H4,
+			IP:                     options.Amnezia.IP,
+			ID:                     options.Amnezia.ID,
+			IB:                     options.Amnezia.IB,
 			I1:                     options.Amnezia.I1,
 			I2:                     options.Amnezia.I2,
 			I3:                     options.Amnezia.I3,
@@ -152,6 +155,8 @@ func NewEndpoint(ctx context.Context, router adapter.Router, logger log.ContextL
 		AndroidSocketControl: androidSocketControl,
 		NFHandshakeDetection: recoveryPolicy,
 		NFHandshakeRecovery: recoveryPolicy,
+		NFAWGAdaptiveRecovery: options.NFAWGAdaptiveRecovery,
+		NFHasDetour: options.Detour != "",
 		System:          options.System,
 		Handler:         ep,
 		UDPTimeout:      udpTimeout,
@@ -262,10 +267,10 @@ func (w *Endpoint) InterfaceUpdated(ctx context.Context) {
 	if !w.shouldUpdateInterfaceBind(ctx) {
 		return
 	}
-	go w.updateBind(ctx)
+	go w.updateBind(ctx, false)
 }
 
-func (w *Endpoint) updateBind(ctx context.Context) error {
+func (w *Endpoint) updateBind(ctx context.Context, recoveryOwner bool) error {
 	w.bindAccess.Lock()
 	defer w.bindAccess.Unlock()
 	if err := ctx.Err(); err != nil {
@@ -275,7 +280,13 @@ func (w *Endpoint) updateBind(ctx context.Context) error {
 		return net.ErrClosed
 	}
 	if !w.nfRootRebind {
-		if err := w.endpoint.BindUpdate(); err != nil {
+		var err error
+		if recoveryOwner {
+			err = w.endpoint.BindUpdateFromRecoveryOwner(ctx)
+		} else {
+			err = w.endpoint.BindUpdate()
+		}
+		if err != nil {
 			w.logger.Error(E.Cause(err, "update bind"))
 			return err
 		}
@@ -335,7 +346,7 @@ func (w *Endpoint) RecoverNetwork(ctx context.Context) error {
 			return w.RefreshAndroidNetwork(ctx)
 		}
 	}
-	return w.updateBind(ctx)
+	return w.updateBind(ctx, true)
 }
 
 var _ adapter.NativeNetworkRecovery = (*Endpoint)(nil)

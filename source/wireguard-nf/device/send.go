@@ -178,6 +178,23 @@ func (peer *Peer) SendPriorityMessage() {
 	}
 }
 
+// appendCPSPackets uses one published snapshot for the entire handshake.
+func (device *Device) appendCPSPackets(buffers [][]byte, hasDynamicI1 bool) [][]byte {
+	chains := device.ipackets.Load()
+	if chains == nil {
+		return buffers
+	}
+	for i, chain := range chains {
+		if chain == nil || (i == 0 && hasDynamicI1) {
+			continue
+		}
+		buffer := make([]byte, MessageEncapsulatingTransportSize+chain.ObfuscatedLen(0))
+		chain.Obfuscate(buffer[MessageEncapsulatingTransportSize:], nil)
+		buffers = append(buffers, buffer)
+	}
+	return buffers
+}
+
 func (peer *Peer) SendHandshakeInitiation(isRetry bool) error {
 	if !isRetry {
 		peer.timers.handshakeAttempts.Store(0)
@@ -203,6 +220,15 @@ func (peer *Peer) SendHandshakeInitiation(isRetry bool) error {
 
 	peer.device.log.Verbosef("%v - Sending handshake initiation", peer)
 
+	// Generate the complete I1 before creating or sending a real initiation.
+	// On failure, do not silently downgrade to an unmasked handshake.
+	initial, err := peer.device.nfAWGInitialBuffer()
+	if err != nil {
+		peer.device.log.Errorf("AWG: dynamic I1 generation failed")
+		return err
+	}
+	generation := peer.device.net.nfBindGeneration.Load()
+	trialPacket, trial := peer.nfHandshakeTrial(isRetry && initial != nil, generation)
 	candidates := peer.resolveEndpoints()
 
 	msg, err := peer.device.CreateMessageInitiation(peer)
@@ -213,14 +239,10 @@ func (peer *Peer) SendHandshakeInitiation(isRetry bool) error {
 
 	var sendBuffer [][]byte
 
-	for _, ipacket := range peer.device.ipackets {
-		if ipacket != nil {
-			buffer := make([]byte, MessageEncapsulatingTransportSize+ipacket.ObfuscatedLen(0))
-			buf := buffer[MessageEncapsulatingTransportSize:]
-			ipacket.Obfuscate(buf, nil)
-			sendBuffer = append(sendBuffer, buffer)
-		}
+	if initial != nil {
+		sendBuffer = append(sendBuffer, initial)
 	}
+	sendBuffer = peer.device.appendCPSPackets(sendBuffer, initial != nil)
 
 	sendBuffer = append(sendBuffer, peer.device.JunkPackets()...)
 
@@ -251,7 +273,9 @@ func (peer *Peer) SendHandshakeInitiation(isRetry bool) error {
 	rand.Read(trailer)
 
 	sendBuffer = append(sendBuffer, buffer)
-	if len(candidates) > 0 {
+	if trial != 0 {
+		err = peer.nfSendTrialInitiation(sendBuffer, candidates, trialPacket, trial, generation, msg.Sender)
+	} else if len(candidates) > 0 {
 		err = peer.sendHandshakeBuffers(sendBuffer, candidates)
 	} else {
 		err = peer.SendBuffers(sendBuffer)
@@ -262,6 +286,22 @@ func (peer *Peer) SendHandshakeInitiation(isRetry bool) error {
 	peer.timersHandshakeInitiated()
 
 	return err
+}
+
+// Hold the same bind read lock as the ordinary send path so a queued trial
+// cannot be substituted after S10 has replaced its generation.
+func (peer *Peer) nfSendTrialInitiation(buffers [][]byte, candidates []conn.Endpoint, packet []byte, choice int, generation uint64, sender uint32) error {
+	d := peer.device
+	d.net.RLock()
+	defer d.net.RUnlock()
+	if peer.nfTrialLive(generation) && d.nfAWGRecovery.record(generation, sender, choice) {
+		buffers[0] = packet
+		d.log.Verbosef("AWG recovery: temporary I1 trial %d", choice)
+	}
+	if len(candidates) > 0 {
+		return peer.sendHandshakeBuffersLocked(buffers, candidates)
+	}
+	return peer.sendBuffersLocked(buffers)
 }
 
 func (peer *Peer) SendHandshakeResponse() error {

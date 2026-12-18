@@ -90,7 +90,9 @@ func (device *Device) nfRecoverBind(peer *Peer, epoch, generation uint64, retry 
 		device.log.Errorf("NieFigger handshake recovery: reopen failed: %v", err)
 		return device.net.nfBindGeneration.Load(), false, true
 	}
-	peer.nfHandshake.markReopened(epoch)
+	if peer.nfHandshake.markReopened(epoch) {
+		device.nfAWGRecovery.arm(device.net.nfBindGeneration.Load(), now)
+	}
 	device.log.Verbosef("NieFigger handshake recovery: UDP bind reopened; awaiting authenticated response")
 	return device.net.nfBindGeneration.Load(), true, true
 }

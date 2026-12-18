@@ -40,6 +40,8 @@ type EndpointOptions struct {
 	AndroidSocketControl       func(fd int) error
 	NFHandshakeDetection       bool
 	NFHandshakeRecovery        bool
+	NFAWGAdaptiveRecovery      bool
+	NFHasDetour                bool
 	NFRootHandoverPending      func() bool
 	CreateDialer               func(interfaceName string) N.Dialer
 	Tag                        string
@@ -78,6 +80,9 @@ type AmneziaOptions struct {
 	H2                     *badoption.Range[uint32]
 	H3                     *badoption.Range[uint32]
 	H4                     *badoption.Range[uint32]
+	IP                     string
+	ID                     string
+	IB                     string
 	I1                     string
 	I2                     string
 	I3                     string
