@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"strings"
 	"testing"
 	"time"
 )
@@ -35,10 +36,10 @@ func TestNFAWGWireHandshakeSequence(t *testing.T) {
 				conf := "i1=<b 01020304>\ni2=<b 02030405>\ni3=<b 03040506>\ni4=<b 04050607>\ni5=<b 05060708>\n" +
 					"s1=16\n" +
 					fmt.Sprintf("public_key=%s\nendpoint=%s\nallowed_ip=10.70.0.2/32\n", hex.EncodeToString(remote[:]), server.LocalAddr())
-				if err := setUAPI(t, ep.device, conf); err != nil {
-					t.Fatal(err)
-				}
 				first := []byte{1, 2, 3, 4}
+				if mode != "legacy" {
+					conf = strings.TrimPrefix(conf, "i1=<b 01020304>\n")
+				}
 				if mode == "dynamic" {
 					first = []byte("dynamic I1")
 					ep.device.SetNieFiggerAWGInitialGenerator(func() ([]byte, error) { return first, nil })
@@ -46,6 +47,9 @@ func TestNFAWGWireHandshakeSequence(t *testing.T) {
 					ep.device.SetNieFiggerAWGInitialGenerator(func() ([]byte, error) {
 						return nil, errors.New("injected generation error")
 					})
+				}
+				if err := setUAPI(t, ep.device, conf); err != nil {
+					t.Fatal(err)
 				}
 				peer := ep.device.LookupPeer(remote)
 				if peer == nil {
@@ -101,12 +105,14 @@ func TestNFAWGWireIPv6Payload(t *testing.T) {
 			if mode != "plain" {
 				config = "s1=16\ns2=12\ns3=16\ns4=16\ni1=<b 01020304>\ni2=<r 16>\ni3=<r 20>\ni4=<r 24>\ni5=<r 28>\n"
 			}
+			configA := config
 			if mode == "dynamic" {
+				configA = strings.Replace(configA, "i1=<b 01020304>\n", "", 1)
 				a.device.SetNieFiggerAWGInitialGenerator(func() ([]byte, error) {
 					return []byte("dynamic I1"), nil
 				})
 			}
-			if err := setUAPI(t, a.device, config+fmt.Sprintf(
+			if err := setUAPI(t, a.device, configA+fmt.Sprintf(
 				"public_key=%s\nendpoint=127.0.0.1:%d\nallowed_ip=%s/128\n",
 				hex.EncodeToString(b.pub[:]), b.port, remote)); err != nil {
 				t.Fatal(err)
@@ -130,10 +136,13 @@ func TestNFAWGWireIPv6Payload(t *testing.T) {
 				if got, ok := b.tun.WaitReceived(5 * time.Second); !ok || !bytes.Equal(got, packet) {
 					t.Fatalf("IPv6 A->B mismatch at payload size %d", size)
 				}
-				copy(packet[8:24], remote.To16())
-				copy(packet[24:40], local.To16())
-				b.tun.Inject(packet)
-				if got, ok := a.tun.WaitReceived(5 * time.Second); !ok || !bytes.Equal(got, packet) {
+				// The fake TUN may still be reading its input buffer.
+				// UDP receipt does not establish a Go happens-before edge.
+				reverse := append([]byte(nil), packet...)
+				copy(reverse[8:24], remote.To16())
+				copy(reverse[24:40], local.To16())
+				b.tun.Inject(reverse)
+				if got, ok := a.tun.WaitReceived(5 * time.Second); !ok || !bytes.Equal(got, reverse) {
 					t.Fatalf("IPv6 B->A mismatch at payload size %d", size)
 				}
 			}
