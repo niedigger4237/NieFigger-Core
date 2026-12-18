@@ -148,6 +148,10 @@ func protonTestBridge(t *testing.T, listener net.Listener, udp *net.UDPConn, ser
 	}()
 }
 
+func TestNFProtonTCPByeDPIEncryptedTunnel(t *testing.T) {
+ protonTestEncryptedTunnel(t, TransportProtonTCPByeDPI, "", false, nil)
+}
+
 func TestNFProtonTCPEncryptedTunnel(t *testing.T) {
  protonTestEncryptedTunnel(t, TransportProtonTCP, "", false, nil)
 }

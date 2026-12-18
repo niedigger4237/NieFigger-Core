@@ -18,6 +18,8 @@ func TestNFProtonTCPTransportValidation(t *testing.T) {
 		fail bool
 	}{
 		{"valid", func(o *EndpointOptions) {}, false},
+		{"byedpi", func(o *EndpointOptions) { o.Transport = TransportProtonTCPByeDPI }, false},
+		{"byedpi-detour", func(o *EndpointOptions) { o.Transport = TransportProtonTCPByeDPI; o.NFHasDetour = true }, true},
 		{"ipv6", func(o *EndpointOptions) { o.Peers[0].Endpoint = M.ParseSocksaddr("[2001:db8::1]:443") }, false},
 		{"domain", func(o *EndpointOptions) { o.Peers[0].Endpoint = M.ParseSocksaddr("example.com:443") }, true},
 		{"zero-port", func(o *EndpointOptions) { o.Peers[0].Endpoint = M.ParseSocksaddr("192.0.2.1:0") }, true},
@@ -51,14 +53,16 @@ func TestNFProtonTCPTransportBindSelection(t *testing.T) {
 		options: EndpointOptions{Context: context.Background(), Logger: log.NewNOPFactory().Logger(), Dialer: d},
 		peers: []peerConfig{{endpoint: ap}},
 	}
-	for _, mode := range []string{"", TransportUDP, TransportProtonTCP} {
+	for _, mode := range []string{"", TransportUDP, TransportProtonTCP, TransportProtonTCPByeDPI} {
 		e.options.Transport = mode
 		b, native, err := e.selectBind()
 		if err != nil || native { t.Fatalf("%s: native=%v err=%v", mode, native, err) }
 		switch mode {
-		case TransportProtonTCP:
+		case TransportProtonTCP, TransportProtonTCPByeDPI:
 			tcp, ok := b.(*protonTCPBind)
 			if !ok || tcp.endpoint != ap { t.Fatalf("incorrect TCP bind: %T", b) }
+			_, wrapped := tcp.dialer.(*protonTCPByeDPIDialer)
+			if wrapped != (mode == TransportProtonTCPByeDPI) { t.Fatal("incorrect split selection") }
 		default:
 			if _, ok := b.(*ClientBind); !ok { t.Fatalf("UDP bind changed: %T", b) }
 		}
@@ -67,7 +71,7 @@ func TestNFProtonTCPTransportBindSelection(t *testing.T) {
 }
 
 func TestNFProtonTCPTransportJSON(t *testing.T) {
-	for _, input := range []string{`{}`, `{"transport":"udp"}`, `{"transport":"proton_tcp"}`} {
+	for _, input := range []string{`{}`, `{"transport":"udp"}`, `{"transport":"proton_tcp"}`, `{"transport":"proton_tcp_byedpi"}`} {
 		var o, copy option.WireGuardEndpointOptions
 		if err := json.Unmarshal([]byte(input), &o); err != nil { t.Fatal(err) }
 		b, err := json.Marshal(o)

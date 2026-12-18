@@ -178,7 +178,11 @@ func NewEndpoint(options EndpointOptions) (*Endpoint, error) {
 // TCP uses the regular outbound dialer and its own reconnect lifecycle.
 func (e *Endpoint) selectBind() (conn.Bind, bool, error) {
 	if isProtonStreamTransport(e.options.Transport) {
-		bind, err := newProtonTCPBind(e.options.Context, e.options.Dialer, e.peers[0].endpoint, e.options.ChainCounter)
+		streamDialer := e.options.Dialer
+		if e.options.Transport == TransportProtonTCPByeDPI {
+			streamDialer = &protonTCPByeDPIDialer{Dialer: streamDialer}
+		}
+		bind, err := newProtonTCPBind(e.options.Context, streamDialer, e.peers[0].endpoint, e.options.ChainCounter)
 		if err == nil {
 			if e.options.Logger != nil { bind.diagnostic = e.options.Logger.Debug }
 			if e.options.Transport == TransportProtonStealth {

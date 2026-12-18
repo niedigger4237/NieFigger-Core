@@ -9,13 +9,14 @@ import (
 const (
 	TransportUDP = "udp"
 	TransportProtonTCP = "proton_tcp"
+	TransportProtonTCPByeDPI = "proton_tcp_byedpi"
 	TransportProtonStealth = "proton_stealth"
 )
 
 // A TCP stream belongs to one fixed server. Do not silently accept options
 // whose semantics are specific to native UDP or Amnezia packet transforms.
 func isProtonStreamTransport(transport string) bool {
- return transport == TransportProtonTCP || transport == TransportProtonStealth
+ return transport == TransportProtonTCP || transport == TransportProtonTCPByeDPI || transport == TransportProtonStealth
 }
 
 func validateWireGuardTransport(options EndpointOptions) error {
@@ -23,7 +24,8 @@ func validateWireGuardTransport(options EndpointOptions) error {
 	switch options.Transport {
 	case "", TransportUDP:
 		return nil
-	case TransportProtonTCP, TransportProtonStealth:
+	case TransportProtonTCP, TransportProtonTCPByeDPI, TransportProtonStealth:
+		if options.Transport == TransportProtonTCPByeDPI && options.NFHasDetour { return errors.New("proton tcp byedpi: detour is unsupported") }
 		if options.Transport == TransportProtonStealth {
 			if !protonStealthAvailable { return errors.New("proton stealth requires with_utls") }
             if err := validateProtonStealthTLSOptions(options); err != nil { return err }

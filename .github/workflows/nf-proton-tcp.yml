@@ -1,7 +1,7 @@
 name: NF Core Proton TCP transport
 on:
   push:
-    branches: [experiment/nf-core-proton-tcp, experiment/nf-core-proton-tcp-hub, experiment/nf-core-proton-stealth, experiment/nf-core-awg-adaptive]
+    branches: [experiment/nf-core-proton-tcp, experiment/nf-core-proton-tcp-hub, experiment/nf-core-proton-stealth, experiment/nf-core-awg-adaptive, experiment/proton-tcp-byedpi]
     paths:
       - '.github/workflows/nf-proton-tcp.yml'
       - 'source/sing-box/transport/wireguard/**'
