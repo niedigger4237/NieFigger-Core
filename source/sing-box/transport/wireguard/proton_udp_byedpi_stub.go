@@ -11,3 +11,5 @@ import (
 func sendByeDPIPrelude(syscall.RawConn, netip.AddrPort) error {
 	return errors.New("byedpi: unsupported platform")
 }
+
+func (b *ProtonUDPByeDPIBind) reportSocketState() {}

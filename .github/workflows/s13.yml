@@ -29,6 +29,16 @@ jobs:
       - run: make -C ciadpi-src
       - run: CIADPI="$GITHUB_WORKSPACE/ciadpi-src/ciadpi" go test -race -tags s13 -run '^TestS13' -count=3 -timeout=90s ./transport/wireguard
         working-directory: source/sing-box
+      - name: Verify actual marked and interface-bound sockets
+        if: matrix.revision == '97bdf6b4735ae0d004bed76aee4af0372cd55ab7'
+        working-directory: source/sing-box
+        run: |
+          go test -c -tags s13 -o "$RUNNER_TEMP/s13-parity.test" ./transport/wireguard
+          sudo env S13_REQUIRE_MARK=1 "$RUNNER_TEMP/s13-parity.test" -test.v -test.timeout=30s -test.run='^TestS13NativeSocketParity$/^marked-interface$'
+      - name: Existing transport and config regression suite
+        if: matrix.revision == '97bdf6b4735ae0d004bed76aee4af0372cd55ab7'
+        working-directory: source/sing-box
+        run: go test -tags 'with_wireguard,with_utls,with_masque,with_quic,with_gvisor' -skip '^TestS13' ./transport/wireguard ./protocol/wireguard ./protocol/masque ./option
   android-probe:
     runs-on: ubuntu-latest
     timeout-minutes: 20

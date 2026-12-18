@@ -2,11 +2,11 @@ package wireguard
 
 import (
 	"encoding/binary"
+	"fmt"
 	"net/netip"
 	"syscall"
 	"unsafe"
 
-	"github.com/sagernet/wireguard-go/conn"
 	"golang.org/x/sys/unix"
 )
 
@@ -32,8 +32,31 @@ func sendByeDPIPrelude(raw syscall.RawConn, dst netip.AddrPort) error {
 	return sendErr
 }
 
-// Route changes must invalidate the underlying StdNetEndpoint source cache.
-func (b *ProtonUDPByeDPIBind) NativeRouteBind() *conn.StdNetBind {
-	native, _ := b.Bind.(*conn.StdNetBind)
-	return native
+// Reading socket options is diagnostic only; failure must not change routing.
+func (b *ProtonUDPByeDPIBind) reportSocketState() {
+	for _, v6 := range []bool{false, true} {
+		raw, err := b.StdNetBind.S13SocketRawConn(v6)
+		if err != nil {
+			continue
+		}
+		family := "udp4"
+		if v6 {
+			family = "udp6"
+		}
+		mark, iface := "unavailable", "unavailable"
+		err = raw.Control(func(fd uintptr) {
+			if value, e := unix.GetsockoptInt(int(fd), unix.SOL_SOCKET, unix.SO_MARK); e == nil {
+				mark = fmt.Sprintf("0x%x", uint32(value))
+			}
+			if value, e := unix.GetsockoptString(int(fd), unix.SOL_SOCKET, unix.SO_BINDTODEVICE); e == nil {
+				iface = value
+				if iface == "" {
+					iface = "none"
+				}
+			}
+		})
+		if err == nil {
+			b.report(fmt.Sprintf("native socket %s mark=%s interface=%s", family, mark, iface))
+		}
+	}
 }

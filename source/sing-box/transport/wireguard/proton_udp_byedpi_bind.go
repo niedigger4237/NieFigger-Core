@@ -2,13 +2,12 @@ package wireguard
 
 import (
 	"encoding/binary"
-	"fmt"
 	"errors"
+	"fmt"
 	"net/netip"
 	"runtime"
 	"sync"
 	"sync/atomic"
-	"syscall"
 
 	"github.com/sagernet/sing/common/control"
 	"github.com/sagernet/wireguard-go/conn"
@@ -36,9 +35,8 @@ func validateByeDPI(o EndpointOptions) error {
 // One socket generation owns one optional prelude. Keep ordinary data off the
 // lock and never change the socket-wide TTL, even temporarily.
 type ProtonUDPByeDPIBind struct {
-	conn.Bind
+	*conn.StdNetBind
 	mu          sync.Mutex
-	v4, v6      syscall.RawConn
 	fake, armed bool
 	opened bool
 	diagnostic func(string)
@@ -57,17 +55,21 @@ func (b *ProtonUDPByeDPIBind) report(message string) {
 	}
 }
 
+// Linux and Android DefaultBind use exactly NewStdNetBind. Embed the concrete
+// native bind, not the minimal conn.Bind interface: optional fd, egress and
+// activity methods must remain visible. The socket control is passed unchanged.
 func newByeDPIBind(base control.Func, strategy string) *ProtonUDPByeDPIBind {
-	b := &ProtonUDPByeDPIBind{fake: strategy == "fake_once"}
-	b.Bind = conn.NewDefaultBind(control.Append(base, func(network, address string, raw syscall.RawConn) error {
-		if network == "udp4" {
-			b.v4 = raw
-		} else if network == "udp6" {
-			b.v6 = raw
-		}
-		return nil
-	}))
-	return b
+	return &ProtonUDPByeDPIBind{
+		StdNetBind: conn.NewStdNetBind(base).(*conn.StdNetBind),
+		fake: strategy == "fake_once",
+	}
+}
+
+var _ conn.Bind = (*ProtonUDPByeDPIBind)(nil)
+var _ conn.PeekLookAtSocketFd = (*ProtonUDPByeDPIBind)(nil)
+
+func (b *ProtonUDPByeDPIBind) NativeRouteBind() *conn.StdNetBind {
+	return b.StdNetBind
 }
 
 func (b *ProtonUDPByeDPIBind) Open(port uint16) ([]conn.ReceiveFunc, uint16, error) {
@@ -76,10 +78,8 @@ func (b *ProtonUDPByeDPIBind) Open(port uint16) ([]conn.ReceiveFunc, uint16, err
 	if b.opened {
 		return nil, 0, conn.ErrBindAlreadyOpen
 	}
-	b.v4, b.v6 = nil, nil
-	f, p, e := b.Bind.Open(port)
+	f, p, e := b.StdNetBind.Open(port)
 	if e != nil {
-		b.v4, b.v6 = nil, nil
 		b.report("UDP open/control failed")
 		return nil, 0, e
 	}
@@ -87,7 +87,8 @@ func (b *ProtonUDPByeDPIBind) Open(port uint16) ([]conn.ReceiveFunc, uint16, err
 	if b.diagnostic != nil {
 		g := new(byeDPIGeneration)
 		b.generation.Store(g)
-		b.report(fmt.Sprintf("UDP sockets opened; controls completed v4=%t v6=%t", b.v4 != nil, b.v6 != nil))
+		b.report(fmt.Sprintf("UDP sockets opened; controls completed receivers=%d", len(f)))
+		b.reportSocketState()
 		for i, receive := range f {
 			f[i] = b.observeReceive(receive, g)
 		}
@@ -116,14 +117,25 @@ func (b *ProtonUDPByeDPIBind) observeReceive(receive conn.ReceiveFunc, g *byeDPI
 	}
 }
 
+// Keep native mark semantics, including errors. Observe only after an explicit
+// mark request; do not set or clear a mark on our own.
+func (b *ProtonUDPByeDPIBind) SetMark(mark uint32) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	err := b.StdNetBind.SetMark(mark)
+	if err == nil && b.opened && b.diagnostic != nil {
+		b.reportSocketState()
+	}
+	return err
+}
+
 func (b *ProtonUDPByeDPIBind) Close() error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	wasOpen := b.opened
 	b.opened, b.armed = false, false
 	b.generation.Store(nil)
-	b.v4, b.v6 = nil, nil
-	err := b.Bind.Close()
+	err := b.StdNetBind.Close()
 	if wasOpen {
 		b.report("UDP sockets closed")
 	}
@@ -142,14 +154,11 @@ func (b *ProtonUDPByeDPIBind) Send(bufs [][]byte, ep conn.Endpoint, offset int) 
 				b.report("prelude endpoint invalid")
 				return err
 			}
-			raw := b.v4
-			if dst.Addr().Is6() {
-				raw = b.v6
-			}
-			if raw == nil {
+			raw, err := b.StdNetBind.S13SocketRawConn(dst.Addr().Is6())
+			if err != nil {
 				b.mu.Unlock()
 				b.report("prelude native socket missing")
-				return errors.New("byedpi: no native socket")
+				return err
 			}
 			if err = sendByeDPIPrelude(raw, dst); err != nil {
 				b.mu.Unlock()
@@ -162,7 +171,7 @@ func (b *ProtonUDPByeDPIBind) Send(bufs [][]byte, ep conn.Endpoint, offset int) 
 		// Keep prelude and its first initiation ordered against other initiations.
 		defer b.mu.Unlock()
 	}
-	err := b.Bind.Send(bufs, ep, offset)
+	err := b.StdNetBind.Send(bufs, ep, offset)
 	if initiation && g != nil {
 		if err == nil && g.txOK.CompareAndSwap(false, true) {
 			b.report("handshake initiation sent")

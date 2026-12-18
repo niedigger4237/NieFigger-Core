@@ -12,7 +12,9 @@ import (
 	N "github.com/sagernet/sing/common/network"
 	"golang.org/x/net/ipv4"
 	"golang.org/x/net/ipv6"
+	"golang.org/x/sys/unix"
 	"net"
+	"os"
 	"strings"
 	"sync"
 	"syscall"
@@ -22,7 +24,7 @@ import (
 
 func TestS13Native(t *testing.T) {
 	for _, host := range []string{"127.0.0.1:0", "[::1]:0"} {
-		for _, strategy := range []string{"baseline", "fake_once"} {
+		for _, strategy := range []string{"ordinary", "baseline", "fake_once"} {
 			t.Run(host+strategy, func(t *testing.T) {
 				must := func(e error) {
 					t.Helper()
@@ -44,7 +46,12 @@ func TestS13Native(t *testing.T) {
 					must(c.SetControlMessage(ipv4.FlagTTL, true))
 					read = func() (int, int, net.Addr) { n, m, a, e := c.ReadFrom(buf); must(e); return n, m.TTL, a }
 				}
-				b := newByeDPIBind(nil, strategy)
+				var b conn.Bind
+				if strategy == "ordinary" {
+					b = conn.NewDefaultBind(nil)
+				} else {
+					b = newByeDPIBind(nil, strategy)
+				}
 				defer b.Close()
 				ep, e := b.ParseEndpoint(u.LocalAddr().String())
 				must(e)
@@ -196,6 +203,86 @@ func TestS13Diagnostics(t *testing.T) {
 			}
 			if (strings.Count(joined, "fake_once prelude sent") == 2) != (strategy == "fake_once") {
 				t.Fatal("incorrect prelude diagnostics")
+			}
+		})
+	}
+}
+
+func TestS13NativeSocketParity(t *testing.T) {
+	// Ordinary and both S13 strategies must preserve the same native socket
+	// options across reopen. Try a real nonzero mark when the host allows it.
+	for _, privileged := range []bool{false, true} {
+		t.Run(map[bool]string{false:"unprivileged", true:"marked-interface"}[privileged], func(t *testing.T) {
+			const mark = 0x1357
+			controlFn := func(network, address string, raw syscall.RawConn) error {
+				if !privileged { return nil }
+				var optionErr error
+				err := raw.Control(func(fd uintptr) {
+					optionErr = unix.SetsockoptString(int(fd), unix.SOL_SOCKET, unix.SO_BINDTODEVICE, "lo")
+					if optionErr == nil {
+						optionErr = unix.SetsockoptInt(int(fd), unix.SOL_SOCKET, unix.SO_MARK, mark)
+					}
+				})
+				if err != nil { return err }
+				return optionErr
+			}
+			for _, strategy := range []string{"ordinary", "baseline", "fake_once"} {
+				t.Run(strategy, func(t *testing.T) {
+					opts := EndpointOptions{Dialer:s13Direct{protect:controlFn}, Transport:TransportUDP}
+					if strategy != "ordinary" {
+						opts.Transport = TransportProtonUDPByeDPI
+						opts.ByeDPI = &option.ProtonUDPByeDPIOptions{Strategy:strategy}
+					}
+					b, native, err := (&Endpoint{options:opts}).selectBind()
+					if err != nil || !native { t.Fatal("native selection", err) }
+					defer b.Close()
+					var std *conn.StdNetBind
+					switch v := b.(type) {
+					case *conn.StdNetBind:
+						std = v
+					case *ProtonUDPByeDPIBind:
+						std = v.NativeRouteBind()
+					default:
+						t.Fatalf("unexpected bind %T", b)
+					}
+					if _, ok := b.(conn.PeekLookAtSocketFd); !ok { t.Fatal("missing native fd interface") }
+					if _, ok := b.(interface{ SetEgressProvider(conn.EgressProvider); SetIOActivityFuncs(func(int), func(int)) }); !ok {
+						t.Fatal("missing native optional interfaces")
+					}
+					if b.BatchSize() != std.BatchSize() { t.Fatal("batch size changed") }
+					for range 2 {
+						if _, err := std.S13SocketRawConn(false); !errors.Is(err, net.ErrClosed) {
+							t.Fatal("closed socket unexpectedly exposed", err)
+						}
+						_, _, err := b.Open(0)
+						if privileged && (errors.Is(err, unix.EPERM) || errors.Is(err, unix.EACCES)) {
+							if os.Getenv("S13_REQUIRE_MARK") == "1" { t.Fatal("required privileged socket control failed", err) }
+							t.Skip("host lacks permission for SO_MARK or SO_BINDTODEVICE")
+						}
+						if err != nil { t.Fatal(err) }
+						wantMark, wantIface := 0, ""
+						if privileged {
+							if err := b.SetMark(mark+1); err != nil { t.Fatal(err) }
+							wantMark, wantIface = mark+1, "lo"
+						}
+						for _, v6 := range []bool{false, true} {
+							raw, err := std.S13SocketRawConn(v6)
+							if err != nil { t.Fatal(err) }
+							var gotMark int
+							var gotIface string
+							var optErr error
+							err = raw.Control(func(fd uintptr) {
+								gotMark, optErr = unix.GetsockoptInt(int(fd), unix.SOL_SOCKET, unix.SO_MARK)
+								if optErr == nil { gotIface, optErr = unix.GetsockoptString(int(fd), unix.SOL_SOCKET, unix.SO_BINDTODEVICE) }
+							})
+							if err != nil || optErr != nil { t.Fatal(err, optErr) }
+							if gotMark != wantMark || gotIface != wantIface {
+								t.Fatalf("v6=%t mark=%x interface=%q; want %x %q", v6, gotMark, gotIface, wantMark, wantIface)
+							}
+						}
+						if err := b.Close(); err != nil { t.Fatal(err) }
+					}
+				})
 			}
 		})
 	}
