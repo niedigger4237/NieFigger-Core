@@ -27,6 +27,11 @@ func (device *Device) startRouteListener(bind conn.Bind) (*rwcancel.RWCancel, er
 	if !conn.StdNetSupportsStickySockets {
 		return nil, nil
 	}
+	if wrapper, ok := bind.(interface{ NativeRouteBind() *conn.StdNetBind }); ok {
+		if native := wrapper.NativeRouteBind(); native != nil {
+			bind = native
+		}
+	}
 	if _, ok := bind.(*conn.StdNetBind); !ok {
 		return nil, nil
 	}

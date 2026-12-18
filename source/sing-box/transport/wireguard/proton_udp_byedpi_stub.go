@@ -1,0 +1,13 @@
+//go:build !linux
+
+package wireguard
+
+import (
+	"errors"
+	"net/netip"
+	"syscall"
+)
+
+func sendByeDPIPrelude(syscall.RawConn, netip.AddrPort) error {
+	return errors.New("byedpi: unsupported platform")
+}

@@ -23,6 +23,7 @@ import (
 	"github.com/sagernet/wireguard-go/conn"
 	"github.com/sagernet/wireguard-go/device"
 	"github.com/sagernet/wireguard-go/tun"
+	"golang.org/x/net/ipv4"
 )
 
 func check13(t *testing.T, err error) {
@@ -31,12 +32,12 @@ func check13(t *testing.T, err error) {
 		t.Fatal(err)
 	}
 }
-func backend13(t *testing.T) (*relay13, *exec.Cmd) {
+func backend13(t *testing.T, args ...string) (*relay13, *exec.Cmd) {
 	l, e := net.Listen("tcp4", "127.0.0.1:0")
 	check13(t, e)
 	addr := M.ParseSocksaddr(l.Addr().String())
 	l.Close()
-	cmd := exec.Command(os.Getenv("CIADPI"), "-i", "127.0.0.1", "-p", fmt.Sprint(addr.Port), "-N")
+	cmd := exec.Command(os.Getenv("CIADPI"), append([]string{"-i", "127.0.0.1", "-p", fmt.Sprint(addr.Port), "-N"}, args...)...)
 	cmd.Stderr = os.Stderr
 	check13(t, cmd.Start())
 	t.Cleanup(func() { cmd.Process.Kill(); cmd.Wait() })
@@ -118,7 +119,11 @@ func (m *mem13) Write(b [][]byte, o int) (int, error) {
 	return len(b), nil
 }
 func TestS13Peer(t *testing.T) {
-	s, _ := backend13(t)
+	for _, mode := range []string{"relay", "baseline", "fake_once"} {
+		t.Run(mode, func(t *testing.T) { peer13(t, mode) })
+	}
+}
+func peer13(t *testing.T, mode string) {
 	a, e := ecdh.X25519().GenerateKey(rand.Reader)
 	check13(t, e)
 	b, e := ecdh.X25519().GenerateKey(rand.Reader)
@@ -142,7 +147,14 @@ func TestS13Peer(t *testing.T) {
 	}
 	srv, y := peer(conn.NewDefaultBind(nil), b, a, 1, "")
 	addr := "127.0.0.1:" + field(srv, "listen_port")
-	cli, x := peer(NewClientBind(t.Context(), log.NewNOPFactory().Logger(), s, M.ParseSocksaddr(addr)), a, b, 2, "endpoint="+addr+"\n")
+	var bind conn.Bind
+	if mode == "relay" {
+		s, _ := backend13(t)
+		bind = NewClientBind(t.Context(), log.NewNOPFactory().Logger(), s, M.ParseSocksaddr(addr))
+	} else {
+		bind = newByeDPIBind(nil, mode)
+	}
+	cli, x := peer(bind, a, b, 2, "endpoint="+addr+"\n")
 	for i, pair := range [][2]*mem13{{x, y}, {y, x}} {
 		p := []byte{69, 0, 0, 28, 0, 0, 0, 0, 64, 17, 102, 207, 10, 0, 0, byte(i + 1), 10, 0, 0, byte(2 - i), 0, 1, 0, 2, 0, 8, 0, 0}
 		pair[0].in <- p
@@ -244,4 +256,30 @@ func TestS13Cleanup(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	t.Fatalf("resources before/after: Go fd %d/%d, backend fd %d/%d, goroutines %d/%d", local, count(self), remote, count(cmd.Process.Pid), g, runtime.NumGoroutine())
+}
+
+func TestS13UpstreamFake(t *testing.T) {
+	s, _ := backend13(t, "-a1")
+	u, e := net.ListenPacket("udp4", "127.0.0.1:0")
+	check13(t, e)
+	defer u.Close()
+	c := ipv4.NewPacketConn(u)
+	check13(t, c.SetControlMessage(ipv4.FlagTTL, true))
+	dst := M.ParseSocksaddr(u.LocalAddr().String())
+	r, e := s.ListenPacket(t.Context(), dst)
+	check13(t, e)
+	defer r.Close()
+	p := make([]byte, 148)
+	p[0] = 1
+	_, e = r.WriteTo(p, u.LocalAddr())
+	check13(t, e)
+	u.SetReadDeadline(time.Now().Add(time.Second))
+	buf := make([]byte, 2048)
+	for i, want := range [][]byte{make([]byte, 64), p} {
+		n, m, _, e := c.ReadFrom(buf)
+		check13(t, e)
+		if !bytes.Equal(buf[:n], want) || (m.TTL == 8) != (i == 0) {
+			t.Fatalf("upstream packet %d: %d bytes TTL %d", i, n, m.TTL)
+		}
+	}
 }

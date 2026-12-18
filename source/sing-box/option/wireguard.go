@@ -8,6 +8,7 @@ import (
 
 type WireGuardEndpointOptions struct {
 	Transport string `json:"transport,omitempty"`
+	ByeDPI *ProtonUDPByeDPIOptions `json:"byedpi,omitempty"`
 	ProtonStealthServerName string `json:"proton_stealth_server_name,omitempty"`
 	ProtonStealthRecordFragment bool `json:"proton_stealth_record_fragment,omitempty"`
 	ProtonStealthPadding uint16 `json:"proton_stealth_padding,omitempty"`
@@ -73,4 +74,9 @@ type WireGuardAmnezia struct {
 	MaxHandshakeAttempts   *badoption.Range[uint32] `json:"max_handshake_attempts,omitempty"`
 	RandomTrailers         bool                     `json:"random_trailers,omitempty"`
 	DisableCookies         bool                     `json:"disable_cookies,omitempty"`
+}
+
+type ProtonUDPByeDPIOptions struct {
+	Strategy string `json:"strategy"`
+	Adaptive bool   `json:"adaptive,omitempty"`
 }

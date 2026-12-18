@@ -189,6 +189,11 @@ func (e *Endpoint) selectBind() (conn.Bind, bool, error) {
 		return bind, false, err
 	}
 	udpListener, isUDPListener := common.Cast[dialer.UDPListener](e.options.Dialer)
+	if e.options.Transport == TransportProtonUDPByeDPI {
+		if !isUDPListener { return nil, false, E.New("byedpi requires a native UDP listener") }
+		base, _ := udpListener.UDPListenerControl()
+		return newByeDPIBind(nfAndroidWireGuardSocketControl(base, e.options.AndroidSocketControl), e.options.ByeDPI.Strategy), true, nil
+	}
 	if isUDPListener {
 		listenerControl, _ := udpListener.UDPListenerControl()
 		return conn.NewDefaultBind(nfAndroidWireGuardSocketControl(listenerControl, e.options.AndroidSocketControl)), true, nil

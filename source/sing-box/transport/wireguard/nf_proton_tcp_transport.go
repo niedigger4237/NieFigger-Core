@@ -19,8 +19,11 @@ func isProtonStreamTransport(transport string) bool {
 }
 
 func validateWireGuardTransport(options EndpointOptions) error {
+	if options.ByeDPI != nil && options.Transport != TransportProtonUDPByeDPI { return errors.New("byedpi requires proton_udp_byedpi") }
  if options.Transport != TransportProtonStealth && (options.ProtonStealthServerName != "" || options.ProtonStealthRecordFragment || options.ProtonStealthPadding != 0 || options.ProtonStealthFragment || options.ProtonStealthFingerprint != "" || options.ProtonStealthTimeout != 0) { return errors.New("proton stealth TLS settings require proton_stealth transport") }
 	switch options.Transport {
+	case TransportProtonUDPByeDPI:
+		return validateByeDPI(options)
 	case "", TransportUDP:
 		return nil
 	case TransportProtonTCP, TransportProtonStealth:

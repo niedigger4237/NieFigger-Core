@@ -142,6 +142,7 @@ func NewEndpoint(ctx context.Context, router adapter.Router, logger log.ContextL
 	recoveryPolicy := nfHandshakeRecoveryPolicy(len(options.Peers),options.DisablePauses,ep.nfRootRebind,ep.nfVPNRestart,androidSocketControl != nil)
 	wgEndpoint, err := wireguard.NewEndpoint(wireguard.EndpointOptions{
 		Transport: options.Transport,
+		ByeDPI: options.ByeDPI,
 		ProtonStealthServerName: options.ProtonStealthServerName,
 		ProtonStealthRecordFragment: options.ProtonStealthRecordFragment,
 		ProtonStealthPadding: options.ProtonStealthPadding,

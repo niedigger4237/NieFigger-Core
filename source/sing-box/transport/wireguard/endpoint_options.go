@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/sagernet/sing-box/common/chainstats"
+	"github.com/sagernet/sing-box/option"
 	"github.com/sagernet/sing-tun"
 	"github.com/sagernet/sing/common/control"
 	"github.com/sagernet/sing/common/json/badoption"
@@ -16,6 +17,7 @@ import (
 
 type EndpointOptions struct {
 	Transport string
+	ByeDPI *option.ProtonUDPByeDPIOptions
 	ProtonStealthServerName string
 	ProtonStealthRecordFragment bool
 	ProtonStealthPadding uint16
