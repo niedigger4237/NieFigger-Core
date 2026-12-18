@@ -21,6 +21,7 @@ import (
 )
 
 type QueueHandshakeElement struct {
+	generation uint64
 	msgType  uint32
 	packet   []byte
 	endpoint conn.Endpoint
@@ -28,6 +29,7 @@ type QueueHandshakeElement struct {
 }
 
 type QueueInboundElement struct {
+	generation uint64
 	buffer   *[MaxMessageSize]byte
 	packet   []byte
 	counter  uint64
@@ -224,6 +226,7 @@ func (device *Device) routineReceiveIncoming(
 				elem.endpoint = endpoints[i]
 				elem.counter = 0
 				elem.padding = padding
+				elem.generation = generation
 
 				elemsForPeer, ok := elemsByPeer[peer]
 				if !ok {
@@ -268,6 +271,7 @@ func (device *Device) routineReceiveIncoming(
 
 			select {
 			case device.queue.handshake.c <- QueueHandshakeElement{
+				generation: generation,
 				msgType:  msgType,
 				buffer:   bufsArrs[i],
 				packet:   packet,
@@ -433,6 +437,7 @@ func (device *Device) RoutineHandshake(id int) {
 
 			// update timers
 
+			device.nfAWGRecovery.observeOwnerTraffic(elem.generation)
 			peer.timersAnyAuthenticatedPacketTraversal()
 			peer.timersAnyAuthenticatedPacketReceived()
 
@@ -487,7 +492,7 @@ func (device *Device) RoutineHandshake(id int) {
 
 			peer.timersSessionDerived()
 			peer.timersHandshakeComplete()
-			if device.nfAWGRecovery.confirm(device.net.nfBindGeneration.Load(), msg.Receiver, time.Now()) {
+			if elem.generation == device.net.nfBindGeneration.Load() && device.nfAWGRecovery.confirm(elem.generation, msg.Receiver, time.Now()) {
 				device.log.Verbosef("AWG recovery: authenticated trial response")
 			}
 			peer.SendPriorityMessage()
@@ -556,6 +561,7 @@ func (peer *Peer) processInboundContainer(elemsContainer *QueueInboundElementsCo
 		}
 
 		validTailPacket = i
+		device.nfAWGRecovery.observeOwnerTraffic(elem.generation)
 		if peer.ReceivedWithKeypair(elem.keypair) {
 			peer.SetEndpointFromPacket(elem.endpoint)
 			peer.timersHandshakeComplete()

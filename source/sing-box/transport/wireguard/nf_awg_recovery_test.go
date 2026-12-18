@@ -41,3 +41,30 @@ func TestNFAWGTrialAdmission(t *testing.T) {
 		}
 	}
 }
+
+func TestNFAWGOwnerRecoveryAdmission(t *testing.T) {
+	e := &Endpoint{
+		options: EndpointOptions{NFHasDetour: true, NFAWGAdaptiveRecovery: true, Peers: []PeerOptions{{}}},
+		nfAWGTrialGenerator: func(int) ([]byte, error) { return nil, nil },
+	}
+	bind := &ClientBind{}
+	if !e.nfOwnerAWGRecoveryEnabled(bind) || e.nfRecoveryEnabled(false) {
+		t.Fatal("detour owner gate changed native recovery policy")
+	}
+	if e.nfOwnerAWGRecoveryEnabled(nil) || e.nfOwnerAWGRecoveryEnabled(&protonTCPBind{}) {
+		t.Fatal("non-ClientBind admitted")
+	}
+	for _, mutate := range []func(*Endpoint){
+		func(e *Endpoint) { e.options.NFHasDetour = false },
+		func(e *Endpoint) { e.options.NFAWGAdaptiveRecovery = false },
+		func(e *Endpoint) { e.options.DisablePauses = true },
+		func(e *Endpoint) { e.options.Peers = append(e.options.Peers, PeerOptions{}) },
+		func(e *Endpoint) { e.nfAWGTrialGenerator = nil },
+	} {
+		copy := &Endpoint{options: e.options, nfAWGTrialGenerator: e.nfAWGTrialGenerator}
+		mutate(copy)
+		if copy.nfOwnerAWGRecoveryEnabled(bind) {
+			t.Fatal("unsafe owner trial admitted")
+		}
+	}
+}

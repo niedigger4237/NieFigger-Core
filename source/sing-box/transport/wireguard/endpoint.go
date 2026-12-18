@@ -248,6 +248,8 @@ func (e *Endpoint) startTransport() error {
 	recoveryEnabled := e.nfRecoveryEnabled(isUDPListener)
 	if recoveryEnabled && e.nfAWGTrialGenerator != nil {
 		wgDevice.SetNieFiggerAWGRecovery(e.nfAWGTrialGenerator)
+	} else if e.nfOwnerAWGRecoveryEnabled(bind) {
+		wgDevice.SetNieFiggerAWGOwnerRecovery(e.nfAWGTrialGenerator)
 	}
 	wgDevice.EnableNieFiggerHandshakeDetection(e.options.NFHandshakeDetection && isUDPListener)
 	if e.options.Amnezia != nil {
@@ -459,6 +461,20 @@ func (e *Endpoint) BindUpdate() error {
 		return nil
 	}
 	return e.device.BindUpdate()
+}
+
+// BindUpdateFromRecoveryOwner is called only by S10, after its dependency
+// ordering has admitted this endpoint. It uses the existing lifecycle lock.
+func (e *Endpoint) BindUpdateFromRecoveryOwner(ctx context.Context) error {
+	e.stateAccess.Lock()
+	defer e.stateAccess.Unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if e.device == nil {
+		return net.ErrClosed
+	}
+	return e.device.BindUpdateFromRecoveryOwner(ctx)
 }
 
 // Restart only the WireGuard device, retaining the sing-box endpoint and TUN stack.

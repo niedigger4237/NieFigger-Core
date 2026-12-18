@@ -996,6 +996,11 @@ func (device *Device) BindUpdate() error {
 
 // Caller holds net.Lock. Nil preserves the native port selection.
 func (device *Device) nfBindUpdateLocked(requestedPort *uint16) error {
+	return device.nfBindUpdateWithOwnerLocked(requestedPort, nil)
+}
+
+func (device *Device) nfBindUpdateWithOwnerLocked(requestedPort *uint16, ownerCtx context.Context) error {
+	device.nfAWGRecovery.invalidateOwnerWindow()
 	device.net.nfBindGeneration.Add(1)
 	// close existing sockets
 	if err := closeBindLocked(device); err != nil {
@@ -1053,6 +1058,7 @@ func (device *Device) nfBindUpdateLocked(requestedPort *uint16) error {
 	device.queue.handshake.wg.Add(len(recvFns))  // each RoutineReceiveIncoming goroutine writes to device.queue.handshake
 	batchSize := netc.bind.BatchSize()
 	generation := device.net.nfBindGeneration.Load()
+	device.nfArmOwnerWindow(ownerCtx, generation)
 	for _, fn := range recvFns {
 		go device.routineReceiveIncoming(batchSize, fn, generation)
 	}
@@ -1063,6 +1069,7 @@ func (device *Device) nfBindUpdateLocked(requestedPort *uint16) error {
 
 func (device *Device) BindClose() error {
 	device.net.Lock()
+	device.nfAWGRecovery.invalidateOwnerWindow()
 	device.net.nfBindGeneration.Add(1)
 	err := closeBindLocked(device)
 	device.net.Unlock()

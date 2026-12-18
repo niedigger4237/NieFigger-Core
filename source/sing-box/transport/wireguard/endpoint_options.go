@@ -41,6 +41,7 @@ type EndpointOptions struct {
 	NFHandshakeDetection       bool
 	NFHandshakeRecovery        bool
 	NFAWGAdaptiveRecovery      bool
+	NFHasDetour                bool
 	NFRootHandoverPending      func() bool
 	CreateDialer               func(interfaceName string) N.Dialer
 	Tag                        string

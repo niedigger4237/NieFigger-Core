@@ -147,12 +147,12 @@ jobs:
           GOTOOLCHAIN: local
           GOWORK: 'off'
         run: go test -mod=readonly -count=3 -timeout=3m -run '^TestNFTCP' -v .
-      - name: Windows CPS publication
+      - name: Windows CPS publication and owner recovery
         working-directory: source/wireguard-nf
         env:
           GOTOOLCHAIN: local
           GOWORK: 'off'
-        run: go test -mod=readonly -count=3 -timeout=3m -run '^TestNFAWGCPS' -v ./device
+        run: go test -mod=readonly -count=3 -timeout=3m -run '^TestNFAWG(CPS|RecoveryOwner)' -v ./device
   android:
     needs: codec
     runs-on: ubuntu-latest

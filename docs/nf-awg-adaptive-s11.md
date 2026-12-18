@@ -103,3 +103,29 @@ distinguished reliably from dropped handshakes by the detector alone.
 Do not extend the mechanism to detours without a generation-scoped signal
 from their actual transport owner. See Hub docs/s11-device-checks.md.
 The WP Lite probe stays on the generator revision ba0bcd8 and has no recovery.
+
+## S11D.2 — S10-owned detour recovery
+
+Extend the existing explicit opt-in to a userspace, numeric, single-peer QUIC
+AWG endpoint with an actual detour and ClientBind. S10 retains responsibility
+for dependency ordering, recovery admission and the reset itself. Neither a
+normal interface update, initial startup, nor a ClientBind local read/write
+socket repair grants a trial window. No independent detector, restart worker,
+timer, or additional transport reset is enabled for the inner endpoint.
+
+After a successful logical bind reset, S10 grants the same bounded window:
+first retry uses the original I1; at most two alternatives, 45 seconds and
+five-minute per-device cooldown. Bind replacement, closure and authenticated
+traffic invalidate it. Authentication is attributed to the receive generation;
+a final generation check under the bind read lock prevents obsolete trial
+substitution during a concurrent rebind. The original configuration, I2–I5,
+legacy path and native standalone policy are retained. No persisted hints.
+
+ClientBind opens its physical/detoured socket lazily; a successful logical
+reset is not proof that the outer path or the remote endpoint is reachable.
+The trials are opportunistic on existing handshake retries and do not force
+an initial probe. No change to default activation, WARP Generator or WP Lite.
+Automated regression coverage includes owner admission/fences, loopback Noise
+exchange, ClientBind IPv4/IPv6 socket lifecycle, native standalone regressions
+and the S10 recovery graph. Real Android/Windows chain and operator tests
+remain separate from automated host/build checks.

@@ -330,6 +330,7 @@ func (device *Device) handleDeviceLine(ipcDev *ipcSetDevice, key, value string) 
 		device.net.Lock()
 		device.net.port = uint16(port)
 		device.net.nfConfiguredPort = uint16(port)
+		device.nfAWGRecovery.invalidateOwnerWindow()
 		device.net.nfBindGeneration.Add(1)
 		device.net.Unlock()
 

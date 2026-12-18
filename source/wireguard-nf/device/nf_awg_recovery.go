@@ -1,7 +1,9 @@
 package device
 
 import (
+	"context"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -10,6 +12,8 @@ import (
 type nfAWGRecovery struct {
 	mu                           sync.Mutex
 	generate                     func(int) ([]byte, error)
+	ownerManaged                 bool // immutable after setup
+	ownerWindow                  atomic.Bool
 	generation                   uint64
 	until, cooldown              time.Time
 	attempts, preferred, pending int
@@ -24,6 +28,45 @@ func (d *Device) SetNieFiggerAWGRecovery(generate func(int) ([]byte, error)) {
 	}
 }
 
+// Configure an opt-in detour trial before starting the peer. Unlike native
+// recovery it cannot schedule a bind update, restart, or interface rescan.
+func (d *Device) SetNieFiggerAWGOwnerRecovery(generate func(int) ([]byte, error)) {
+	if generate != nil {
+		d.nfAWGRecovery = &nfAWGRecovery{generate: generate, ownerManaged: true}
+	}
+}
+
+// Only the external network recovery owner calls this entry point. Ordinary
+// BindUpdate, socket errors and initial startup do not arm a trial.
+func (d *Device) BindUpdateFromRecoveryOwner(ctx context.Context) error {
+	d.net.Lock()
+	defer d.net.Unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if err := d.nfBindUpdateWithOwnerLocked(nil, ctx); err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
+		d.nfAWGRecovery.invalidateOwnerWindow()
+		return err
+	}
+	return nil
+}
+
+// Called after a successful bind open and before publishing receive routines.
+func (d *Device) nfArmOwnerWindow(ctx context.Context, generation uint64) {
+	a := d.nfAWGRecovery
+	if ctx != nil && ctx.Err() == nil && a != nil && a.ownerManaged && d.isUp() && !d.nfRecoveryPaused() {
+		if d.peers.TryRLock() {
+			defer d.peers.RUnlock()
+			if len(d.peers.keyMap) == 1 {
+				a.arm(generation, time.Now())
+			}
+		}
+	}
+}
+
 func (a *nfAWGRecovery) arm(generation uint64, now time.Time) {
 	if a == nil {
 		return
@@ -32,6 +75,7 @@ func (a *nfAWGRecovery) arm(generation uint64, now time.Time) {
 	defer a.mu.Unlock()
 	a.pending = 0
 	a.until = time.Time{}
+	a.ownerWindow.Store(false)
 	if now.Before(a.cooldown) {
 		return
 	}
@@ -39,15 +83,16 @@ func (a *nfAWGRecovery) arm(generation uint64, now time.Time) {
 	a.until = now.Add(45 * time.Second)
 	a.cooldown = now.Add(5 * time.Minute)
 	a.attempts = 0
+	a.ownerWindow.Store(a.ownerManaged)
 }
 
 func (a *nfAWGRecovery) next(generation uint64, now time.Time) int {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	a.pending = 0
 	if generation != a.generation || !now.Before(a.until) || a.attempts >= 3 {
 		return 0
 	}
+	a.pending = 0
 	a.attempts++
 	// Give the repaired UDP bind one normal attempt before changing I1.
 	if a.attempts == 1 {
@@ -60,12 +105,14 @@ func (a *nfAWGRecovery) next(generation uint64, now time.Time) int {
 	return choice
 }
 
-func (a *nfAWGRecovery) record(generation uint64, sender uint32, choice int) {
+func (a *nfAWGRecovery) record(generation uint64, sender uint32, choice int) bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if a.generation == generation {
-		a.sender, a.pending = sender, choice
+	if a.generation != generation || a.until.IsZero() || choice < 1 || choice > 2 {
+		return false
 	}
+	a.sender, a.pending = sender, choice
+	return true
 }
 
 func (a *nfAWGRecovery) confirm(generation uint64, receiver uint32, now time.Time) bool {
@@ -74,19 +121,81 @@ func (a *nfAWGRecovery) confirm(generation uint64, receiver uint32, now time.Tim
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if a.pending == 0 || generation != a.generation || receiver != a.sender || !now.Before(a.until) {
+	if generation != a.generation || !now.Before(a.until) {
 		return false
 	}
-	a.preferred = a.pending
+	matched := a.pending != 0 && receiver == a.sender
+	if matched {
+		a.preferred = a.pending
+	}
+	// A valid response to the original profile also ends an owner window.
+	if matched || a.ownerManaged {
+		a.pending = 0
+		a.until = time.Time{}
+		a.ownerWindow.Store(false)
+	}
+	return matched
+}
+
+// Authenticated traffic on the new generation is sufficient to stop trials.
+func (a *nfAWGRecovery) observeOwnerTraffic(generation uint64) {
+	if a == nil || !a.ownerWindow.Load() {
+		return
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.ownerManaged && a.generation == generation {
+		a.pending = 0
+		a.until = time.Time{}
+		a.ownerWindow.Store(false)
+	}
+}
+
+func (a *nfAWGRecovery) invalidateOwnerWindow() {
+	if a == nil || !a.ownerWindow.Load() {
+		return
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
 	a.pending = 0
 	a.until = time.Time{}
-	return true
+	a.ownerWindow.Store(false)
+}
+
+func (a *nfAWGRecovery) ownerLive(generation uint64, now time.Time) bool {
+	if !a.ownerWindow.Load() {
+		return false
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if !now.Before(a.until) {
+		a.pending = 0
+		a.until = time.Time{}
+		a.ownerWindow.Store(false)
+		return false
+	}
+	return a.generation == generation
 }
 
 func (peer *Peer) nfTrialLive(generation uint64) bool {
 	d := peer.device
-	if !d.nfRecoveryLive(peer) || nfRootHandoverPending(d.nfHandshakeRecoveryContext) ||
-		generation != d.net.nfBindGeneration.Load() {
+	if generation != d.net.nfBindGeneration.Load() {
+		return false
+	}
+	if a := d.nfAWGRecovery; a != nil && a.ownerManaged {
+		ctx := d.nfHandshakeRecoveryContext
+		if ctx == nil || ctx.Err() != nil || !peer.timersActive() || d.nfRecoveryPaused() || !a.ownerLive(generation, time.Now()) {
+			return false
+		}
+		// Removal holds peers.Lock while stopping timers. Never wait for it
+		// from a handshake timer or while holding the bind read lock.
+		if !d.peers.TryRLock() {
+			return false
+		}
+		defer d.peers.RUnlock()
+		return len(d.peers.keyMap) == 1 && d.peers.keyMap[peer.handshake.remoteStatic] == peer
+	}
+	if !d.nfRecoveryLive(peer) || nfRootHandoverPending(d.nfHandshakeRecoveryContext) {
 		return false
 	}
 	h := &peer.nfHandshake
