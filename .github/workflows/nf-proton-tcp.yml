@@ -12,6 +12,7 @@ on:
       - 'source/sing-box/protocol/sudoku/**'
       - 'source/sing-box/option/wireguard.go'
       - 'source/wireguard-nf/device/**'
+      - 'source/sing-tun-nf/**'
       - 'buildScript/december/**'
       - 'source/sing-box/transport/masque/**'
       - 'source/sing-box/protocol/masque/**'
