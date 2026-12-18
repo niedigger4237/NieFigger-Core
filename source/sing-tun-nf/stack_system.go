@@ -7,6 +7,7 @@ import (
 	"net/netip"
 	"os"
 	"slices"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -44,6 +45,8 @@ type System struct {
 	inet6LoopbackAddress []netip.Addr
 	udpTimeout           time.Duration
 	icmpTimeout          time.Duration
+	nfListenMu sync.Mutex
+	nfClosing atomic.Bool
 	tcpListener          net.Listener
 	tcpListener6         net.Listener
 	tcpPort              uint16
@@ -124,6 +127,9 @@ func (s *System) ResetNetwork() {
 }
 
 func (s *System) Close() error {
+	s.nfClosing.Store(true)
+	s.nfListenMu.Lock()
+	defer s.nfListenMu.Unlock()
 	s.dispatcher.Close()
 	if s.udpNat != nil {
 		s.udpNat.Close()
@@ -143,8 +149,7 @@ func (s *System) Start() error {
 	return nil
 }
 
-func (s *System) start() error {
-	_ = fixWindowsFirewall()
+func (s *System) nfListenConfig() net.ListenConfig {
 	listener := net.ListenConfig{
 		KeepAliveConfig: net.KeepAliveConfig{Enable: true, Idle: 2 * time.Hour, Interval: 75 * time.Second, Count: 9},
 	}
@@ -157,6 +162,12 @@ func (s *System) start() error {
 			return nil
 		})
 	}
+	return listener
+}
+
+func (s *System) start() error {
+	_ = fixWindowsFirewall()
+	listener := s.nfListenConfig()
 	var tcpListener net.Listener
 	var err error
 	if s.inet4NextAddress.IsValid() {
@@ -173,7 +184,7 @@ func (s *System) start() error {
 		s.tcpListener = tcpListener
 		s.tcpPort = M.SocksaddrFromNet(tcpListener.Addr()).Port
 		s.tcpNat4 = NewNat(s.ctx)
-		go s.acceptLoop(tcpListener, s.tcpNat4)
+		go s.acceptLoop(tcpListener, s.tcpNat4, false)
 	}
 	if s.inet6NextAddress.IsValid() {
 		for range 3 {
@@ -189,7 +200,7 @@ func (s *System) start() error {
 		s.tcpListener6 = tcpListener
 		s.tcpPort6 = M.SocksaddrFromNet(tcpListener.Addr()).Port
 		s.tcpNat6 = NewNat(s.ctx)
-		go s.acceptLoop(tcpListener, s.tcpNat6)
+		go s.acceptLoop(tcpListener, s.tcpNat6, true)
 	}
 	udpNATOptions := s.udpNATOptions
 	udpNATOptions.Handler = s.handler
@@ -402,17 +413,50 @@ func nfTransientAcceptError(err error) bool {
 		(errors.As(err, &netErr) && (netErr.Timeout() || netErr.Temporary()))
 }
 
-func (s *System) acceptLoop(listener net.Listener, tcpNat *TCPNat) {
+func (s *System) nfReopenListener(old net.Listener, ipv6 bool) net.Listener {
+	address := old.Addr().String()
+	network := "tcp4"
+	if ipv6 { network = "tcp6" }
+	_ = old.Close()
+	for attempt := 0; attempt < 3; attempt++ {
+		timer := time.NewTimer(time.Duration(attempt+1)*200*time.Millisecond)
+		select {
+		case <-s.ctx.Done(): timer.Stop(); return nil
+		case <-timer.C:
+		}
+		s.nfListenMu.Lock()
+		if s.nfClosing.Load() || s.ctx.Err() != nil {
+			s.nfListenMu.Unlock()
+			return nil
+		}
+		next, err := listenNetworkNamespace(s.ctx, s.netNs, s.nfListenConfig(), network, address)
+		if err == nil {
+			if ipv6 { s.tcpListener6 = next } else { s.tcpListener = next }
+			s.nfListenMu.Unlock()
+			return next
+		}
+		s.nfListenMu.Unlock()
+		s.logger.Warn("system stack: TCP relisten failed: ", err)
+	}
+	return nil
+}
+
+func (s *System) acceptLoop(listener net.Listener, tcpNat *TCPNat, ipv6 bool) {
+	var heals int
 	var delay time.Duration
 	for {
 		conn, err := listener.Accept()
 		if err != nil {
-			if s.ctx.Err() != nil || errors.Is(err, net.ErrClosed) {
+			if s.ctx.Err() != nil || s.nfClosing.Load() {
 				return
 			}
 			if !nfTransientAcceptError(err) {
-				s.logger.Warn("system stack: TCP accept stopped: ", err)
-				return
+				if heals >= 3 { return }
+				heals++
+				next := s.nfReopenListener(listener, ipv6)
+				if next == nil { return }
+				listener = next
+				continue
 			}
 			if delay == 0 {
 				delay = 10 * time.Millisecond
@@ -430,6 +474,7 @@ func (s *System) acceptLoop(listener net.Listener, tcpNat *TCPNat) {
 			continue
 		}
 		delay = 0
+		heals = 0
 		connPort := M.SocksaddrFromNet(conn.RemoteAddr()).Port
 		session := tcpNat.LookupBack(connPort, 0)
 		if session == nil {
