@@ -13,3 +13,5 @@ func sendByeDPIPrelude(syscall.RawConn, netip.AddrPort) error {
 }
 
 func (b *ProtonUDPByeDPIBind) reportSocketState() {}
+
+func (b *ProtonUDPByeDPIBind) s13NetworkID(bool) string { return "" }

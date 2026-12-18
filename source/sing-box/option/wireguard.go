@@ -79,4 +79,8 @@ type WireGuardAmnezia struct {
 type ProtonUDPByeDPIOptions struct {
 	Strategy string `json:"strategy"`
 	Adaptive bool   `json:"adaptive,omitempty"`
+	L1Domain string `json:"l1_domain,omitempty"`
+	JC int `json:"jc,omitempty"`
+	JMin int `json:"jmin,omitempty"`
+	JMax int `json:"jmax,omitempty"`
 }

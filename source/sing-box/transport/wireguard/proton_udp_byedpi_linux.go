@@ -3,6 +3,9 @@ package wireguard
 import (
 	"encoding/binary"
 	"fmt"
+	"net"
+	"sort"
+	"strings"
 	"net/netip"
 	"syscall"
 	"unsafe"
@@ -59,4 +62,25 @@ func (b *ProtonUDPByeDPIBind) reportSocketState() {
 			b.report(fmt.Sprintf("native socket %s mark=%s interface=%s", family, mark, iface))
 		}
 	}
+}
+
+func (b *ProtonUDPByeDPIBind) s13NetworkID(v6 bool) string {
+	raw, err := b.StdNetBind.S13SocketRawConn(v6)
+	if err != nil { return "" }
+	var iface string
+	var mark int
+	var optErr error
+	err = raw.Control(func(fd uintptr) {
+		iface,optErr = unix.GetsockoptString(int(fd),unix.SOL_SOCKET,unix.SO_BINDTODEVICE)
+		if optErr == nil { mark,optErr = unix.GetsockoptInt(int(fd),unix.SOL_SOCKET,unix.SO_MARK) }
+	})
+	if err != nil || optErr != nil || iface == "" { return "" }
+	nic,err := net.InterfaceByName(iface)
+	if err != nil { return "" }
+	addrs,err := nic.Addrs()
+	if err != nil || len(addrs)==0 { return "" }
+	values:=make([]string,0,len(addrs))
+	for _,addr := range addrs { values=append(values,addr.String()) }
+	sort.Strings(values)
+	return fmt.Sprintf("%s|%d|%d|%s",iface,nic.Index,mark,strings.Join(values,","))
 }

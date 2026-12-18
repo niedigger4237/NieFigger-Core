@@ -120,7 +120,7 @@ func (m *mem13) Write(b [][]byte, o int) (int, error) {
 	return len(b), nil
 }
 func TestS13Peer(t *testing.T) {
-	for _, mode := range []string{"relay", "ordinary", "baseline", "fake_once"} {
+	for _, mode := range []string{"relay", "ordinary", "baseline", "fake_once", "l1_only", "junk_only", "hybrid", "hybrid_full", "fake_junk", "l1_junk", "adaptive"} {
 		t.Run(mode, func(t *testing.T) { peer13(t, mode) })
 	}
 }
@@ -156,7 +156,7 @@ func peer13(t *testing.T, mode string) {
 		options := EndpointOptions{Dialer: s13Direct{}, Transport: TransportUDP}
 		if mode != "ordinary" {
 			options.Transport = TransportProtonUDPByeDPI
-			options.ByeDPI = &option.ProtonUDPByeDPIOptions{Strategy: mode}
+			options.ByeDPI = &option.ProtonUDPByeDPIOptions{Strategy: mode, Adaptive: mode == "adaptive"}
 		}
 		var native bool
 		bind, native, e = (&Endpoint{options: options}).selectBind()

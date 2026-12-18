@@ -195,6 +195,10 @@ func (e *Endpoint) selectBind() (conn.Bind, bool, error) {
 		}
 		base, autoBind := udpListener.UDPListenerControl()
 		bind := newByeDPIBind(nfAndroidWireGuardSocketControl(base, e.options.AndroidSocketControl), e.options.ByeDPI.Strategy)
+		bind.hybrid.options = *e.options.ByeDPI
+		if len(e.options.Peers) == 1 {
+			bind.hybrid.peer = e.options.Peers[0].PublicKey
+		}
 		if e.options.Logger != nil {
 			bind.diagnostic = func(message string) { e.options.Logger.Info(message) }
 			e.options.Logger.Info("S13 transport selected: proton_udp_byedpi strategy=", e.options.ByeDPI.Strategy,
@@ -274,8 +278,10 @@ func (e *Endpoint) startTransport() error {
 			switch state {
 			case device.PeerSessionEstablished:
 				s13.report("authenticated WireGuard session established")
+				s13.hybridAuthenticated()
 			case device.PeerSessionExpired:
 				s13.report("authenticated WireGuard session expired")
+				s13.hybridExpired()
 			}
 		})
 	} else if _, ok := bind.(*ClientBind); ok {
