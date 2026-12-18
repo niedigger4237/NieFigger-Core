@@ -1,0 +1,31 @@
+name: S13 local WireGuard
+on:
+  push:
+    branches: [experiment/proton-udp-byedpi]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  relay:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      matrix:
+        revision: [97bdf6b4735ae0d004bed76aee4af0372cd55ab7, ba532298de7b28cfe854aea83d061369d13ca290]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: source/sing-box/go.mod
+          cache-dependency-path: source/sing-box/go.sum
+      - uses: actions/checkout@v4
+        with:
+          repository: hufrea/byedpi
+          ref: ${{ matrix.revision }}
+          path: ciadpi-src
+          persist-credentials: false
+      - run: make -C ciadpi-src
+      - run: CIADPI="$GITHUB_WORKSPACE/ciadpi-src/ciadpi" go test -race -tags s13 -run '^TestS13' -count=3 -timeout=90s ./transport/wireguard
+        working-directory: source/sing-box
