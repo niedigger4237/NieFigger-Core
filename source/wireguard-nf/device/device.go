@@ -149,7 +149,7 @@ type Device struct {
 		transport atomic.Uint32
 	}
 
-	ipackets [5]*obfChain
+	ipackets [5]atomic.Pointer[obfChain]
 	nfAWGRecovery *nfAWGRecovery
 	nfAWGInitial atomic.Pointer[nfAWGInitialGenerator]
 

@@ -225,7 +225,8 @@ func (peer *Peer) SendHandshakeInitiation(isRetry bool) error {
 	if initial != nil {
 		sendBuffer = append(sendBuffer, initial)
 	}
-	for i, ipacket := range peer.device.ipackets {
+	for i := range peer.device.ipackets {
+		ipacket := peer.device.ipackets[i].Load()
 		if i == 0 && initial != nil {
 			continue
 		}
