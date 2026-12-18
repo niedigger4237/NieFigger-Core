@@ -190,9 +190,18 @@ func (e *Endpoint) selectBind() (conn.Bind, bool, error) {
 	}
 	udpListener, isUDPListener := common.Cast[dialer.UDPListener](e.options.Dialer)
 	if e.options.Transport == TransportProtonUDPByeDPI {
-		if !isUDPListener { return nil, false, E.New("byedpi requires a native UDP listener") }
-		base, _ := udpListener.UDPListenerControl()
-		return newByeDPIBind(nfAndroidWireGuardSocketControl(base, e.options.AndroidSocketControl), e.options.ByeDPI.Strategy), true, nil
+		if !isUDPListener {
+			return nil, false, E.New("byedpi requires a native UDP listener")
+		}
+		base, autoBind := udpListener.UDPListenerControl()
+		bind := newByeDPIBind(nfAndroidWireGuardSocketControl(base, e.options.AndroidSocketControl), e.options.ByeDPI.Strategy)
+		if e.options.Logger != nil {
+			bind.diagnostic = func(message string) { e.options.Logger.Info(message) }
+			e.options.Logger.Info("S13 transport selected: proton_udp_byedpi strategy=", e.options.ByeDPI.Strategy,
+				" native UDP, listener control=", base != nil, " auto-bind=", autoBind,
+				" android underlay control=", e.options.AndroidSocketControl != nil)
+		}
+		return bind, true, nil
 	}
 	if isUDPListener {
 		listenerControl, _ := udpListener.UDPListenerControl()
@@ -260,6 +269,15 @@ func (e *Endpoint) startTransport() error {
 	if e.options.Amnezia != nil {
 		// Observe session transitions before IpcSet starts any peers.
 		wgDevice.SetSessionStateFunc(nfAWGSessionLogger(e.options.Logger))
+	} else if s13, ok := bind.(*ProtonUDPByeDPIBind); ok {
+		wgDevice.SetSessionStateFunc(func(_ device.NoisePublicKey, state device.PeerSessionState) {
+			switch state {
+			case device.PeerSessionEstablished:
+				s13.report("authenticated WireGuard session established")
+			case device.PeerSessionExpired:
+				s13.report("authenticated WireGuard session expired")
+			}
+		})
 	} else if _, ok := bind.(*ClientBind); ok {
 		wgDevice.SetSessionStateFunc(nfClientBindSessionLogger(e.options.Logger))
 	}

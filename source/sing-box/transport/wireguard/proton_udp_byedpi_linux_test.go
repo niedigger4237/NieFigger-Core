@@ -7,11 +7,14 @@ import (
 	"errors"
 	"github.com/sagernet/sing-box/option"
 	"github.com/sagernet/sing/common/control"
+	"github.com/sagernet/wireguard-go/conn"
 	M "github.com/sagernet/sing/common/metadata"
 	N "github.com/sagernet/sing/common/network"
 	"golang.org/x/net/ipv4"
 	"golang.org/x/net/ipv6"
 	"net"
+	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -131,5 +134,69 @@ func TestS13SocketControl(t *testing.T) {
 			}
 			b.Close()
 		}
+	}
+}
+
+func TestS13Diagnostics(t *testing.T) {
+	for _, strategy := range []string{"baseline", "fake_once"} {
+		t.Run(strategy, func(t *testing.T) {
+			b := newByeDPIBind(nil, strategy)
+			defer b.Close()
+			var mu sync.Mutex
+			var messages []string
+			b.diagnostic = func(s string) { mu.Lock(); messages = append(messages, s); mu.Unlock() }
+			u, err := net.ListenPacket("udp4", "127.0.0.1:0")
+			if err != nil { t.Fatal(err) }
+			defer u.Close()
+			dst, err := b.ParseEndpoint(u.LocalAddr().String())
+			if err != nil { t.Fatal(err) }
+			for range 2 {
+				receivers, _, err := b.Open(0)
+				if err != nil { t.Fatal(err) }
+				if _, _, err := b.Open(0); !errors.Is(err, conn.ErrBindAlreadyOpen) { t.Fatal(err) }
+				p := make([]byte, 148)
+				p[0] = 1
+				if err := b.Send([][]byte{p}, dst, 0); err != nil { t.Fatal(err) }
+				if err := u.SetReadDeadline(time.Now().Add(time.Second)); err != nil { t.Fatal(err) }
+				buffer := make([]byte, 256)
+				var from net.Addr
+				expected := 1
+				if strategy == "fake_once" { expected++ }
+				for i := 0; i < expected; i++ {
+					_, from, err = u.ReadFrom(buffer)
+					if err != nil { t.Fatal(err) }
+				}
+				response := make([]byte, 92)
+				response[0] = 2
+				if _, err := u.WriteTo(response, from); err != nil { t.Fatal(err) }
+				done := make(chan error, 1)
+				go func() {
+					packets := make([][]byte, b.BatchSize())
+					for i := range packets { packets[i] = make([]byte, 2048) }
+					_, err := receivers[0](packets, make([]int, len(packets)), make([]conn.Endpoint, len(packets)))
+					done <- err
+				}()
+				select {
+				case err := <-done:
+					if err != nil { t.Fatal(err) }
+				case <-time.After(2 * time.Second):
+					t.Fatal("receive timeout")
+				}
+				if err := b.Close(); err != nil { t.Fatal(err) }
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			joined := strings.Join(messages, "\n")
+			for _, event := range []string{"UDP sockets opened", "handshake initiation sent", "first UDP datagram received",
+				"handshake response datagram received; authentication pending", "UDP sockets closed"} {
+				if strings.Count(joined, event) != 2 { t.Fatalf("event %s: %s", event, joined) }
+			}
+			if strings.Contains(joined, "127.0.0.1") || strings.Contains(joined, "authenticated WireGuard session established") {
+				t.Fatal("diagnostics leaked endpoint or claimed authentication")
+			}
+			if (strings.Count(joined, "fake_once prelude sent") == 2) != (strategy == "fake_once") {
+				t.Fatal("incorrect prelude diagnostics")
+			}
+		})
 	}
 }

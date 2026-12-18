@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/sagernet/sing-box/log"
+	"github.com/sagernet/sing-box/option"
 	M "github.com/sagernet/sing/common/metadata"
 	N "github.com/sagernet/sing/common/network"
 	"github.com/sagernet/sing/protocol/socks"
@@ -119,7 +120,7 @@ func (m *mem13) Write(b [][]byte, o int) (int, error) {
 	return len(b), nil
 }
 func TestS13Peer(t *testing.T) {
-	for _, mode := range []string{"relay", "baseline", "fake_once"} {
+	for _, mode := range []string{"relay", "ordinary", "baseline", "fake_once"} {
 		t.Run(mode, func(t *testing.T) { peer13(t, mode) })
 	}
 }
@@ -152,7 +153,21 @@ func peer13(t *testing.T, mode string) {
 		s, _ := backend13(t)
 		bind = NewClientBind(t.Context(), log.NewNOPFactory().Logger(), s, M.ParseSocksaddr(addr))
 	} else {
-		bind = newByeDPIBind(nil, mode)
+		options := EndpointOptions{Dialer: s13Direct{}, Transport: TransportUDP}
+		if mode != "ordinary" {
+			options.Transport = TransportProtonUDPByeDPI
+			options.ByeDPI = &option.ProtonUDPByeDPIOptions{Strategy: mode}
+		}
+		var native bool
+		bind, native, e = (&Endpoint{options: options}).selectBind()
+		check13(t, e)
+		if !native {
+			t.Fatal("expected native UDP")
+		}
+		_, experimental := bind.(*ProtonUDPByeDPIBind)
+		if experimental != (mode != "ordinary") {
+			t.Fatalf("wrong bind for %s: %T", mode, bind)
+		}
 	}
 	cli, x := peer(bind, a, b, 2, "endpoint="+addr+"\n")
 	exchange := func() {
@@ -172,7 +187,7 @@ func peer13(t *testing.T, mode string) {
 		field(srv, "last_handshake_time_sec")
 	}
 	exchange()
-	if mode == "relay" {
+	if mode == "relay" || mode == "ordinary" {
 		return
 	}
 	ep := &Endpoint{device: cli, options: EndpointOptions{Context: t.Context(), Logger: log.NewNOPFactory().Logger(), Transport: TransportProtonUDPByeDPI}}
