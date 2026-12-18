@@ -64,7 +64,13 @@ jobs:
         env:
           GOTOOLCHAIN: local
           GOWORK: 'off'
-        run: go test -mod=readonly -race -count=20 -timeout=5m -run '^TestNFAWG(Initial|Recovery|CPS)' -v ./device
+        run: go test -mod=readonly -race -count=20 -timeout=5m -run '^TestNFAWG(Initial|Recovery|CPS|Wire)' -v ./device
+      - name: Legacy WireGuard and AWG traffic and UAPI regressions
+        working-directory: source/wireguard-nf
+        env:
+          GOTOOLCHAIN: local
+          GOWORK: 'off'
+        run: go test -mod=readonly -race -count=1 -timeout=5m -run '^(TestTraffic|TestKeepalive|TestUAPI_|TestNieFiggerRecovery)' -v ./device
       - name: System stack TCP listener recovery
         working-directory: source/sing-tun-nf
         env:
@@ -152,7 +158,7 @@ jobs:
         env:
           GOTOOLCHAIN: local
           GOWORK: 'off'
-        run: go test -mod=readonly -count=3 -timeout=3m -run '^TestNFAWG(CPS|RecoveryOwner)' -v ./device
+        run: go test -mod=readonly -count=3 -timeout=3m -run '^TestNFAWG(CPS|RecoveryOwner|Wire)' -v ./device
   android:
     needs: codec
     runs-on: ubuntu-latest

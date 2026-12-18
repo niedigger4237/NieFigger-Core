@@ -607,9 +607,10 @@ func (peer *Peer) processInboundContainer(elemsContainer *QueueInboundElementsCo
 				continue
 			}
 			field := elem.packet[IPv6offsetPayloadLength : IPv6offsetPayloadLength+2]
-			length := binary.BigEndian.Uint16(field)
-			length += ipv6.HeaderLen
-			if int(length) > len(elem.packet) {
+			// Widen before adding the fixed header: a peer can advertise
+			// 65535 bytes, which would otherwise wrap around uint16.
+			length := int(binary.BigEndian.Uint16(field)) + ipv6.HeaderLen
+			if length > len(elem.packet) {
 				continue
 			}
 			elem.packet = elem.packet[:length]
