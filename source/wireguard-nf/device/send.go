@@ -178,6 +178,23 @@ func (peer *Peer) SendPriorityMessage() {
 	}
 }
 
+// appendCPSPackets uses one published snapshot for the entire handshake.
+func (device *Device) appendCPSPackets(buffers [][]byte, hasDynamicI1 bool) [][]byte {
+	chains := device.ipackets.Load()
+	if chains == nil {
+		return buffers
+	}
+	for i, chain := range chains {
+		if chain == nil || (i == 0 && hasDynamicI1) {
+			continue
+		}
+		buffer := make([]byte, MessageEncapsulatingTransportSize+chain.ObfuscatedLen(0))
+		chain.Obfuscate(buffer[MessageEncapsulatingTransportSize:], nil)
+		buffers = append(buffers, buffer)
+	}
+	return buffers
+}
+
 func (peer *Peer) SendHandshakeInitiation(isRetry bool) error {
 	if !isRetry {
 		peer.timers.handshakeAttempts.Store(0)
@@ -225,18 +242,7 @@ func (peer *Peer) SendHandshakeInitiation(isRetry bool) error {
 	if initial != nil {
 		sendBuffer = append(sendBuffer, initial)
 	}
-	for i := range peer.device.ipackets {
-		ipacket := peer.device.ipackets[i].Load()
-		if i == 0 && initial != nil {
-			continue
-		}
-		if ipacket != nil {
-			buffer := make([]byte, MessageEncapsulatingTransportSize+ipacket.ObfuscatedLen(0))
-			buf := buffer[MessageEncapsulatingTransportSize:]
-			ipacket.Obfuscate(buf, nil)
-			sendBuffer = append(sendBuffer, buffer)
-		}
-	}
+	sendBuffer = peer.device.appendCPSPackets(sendBuffer, initial != nil)
 
 	sendBuffer = append(sendBuffer, peer.device.JunkPackets()...)
 

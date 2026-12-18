@@ -156,10 +156,11 @@ func (device *Device) IpcGetOperation(w io.Writer) error {
 			sendf("h4=%s", header.ToString())
 		}
 
-		for i := range device.ipackets {
-			ipacket := device.ipackets[i].Load()
-			if ipacket != nil {
-				sendf("i%d=%s", i+1, ipacket.Spec)
+		if chains := device.ipackets.Load(); chains != nil {
+			for i, ipacket := range chains {
+				if ipacket != nil {
+					sendf("i%d=%s", i+1, ipacket.Spec)
+				}
 			}
 		}
 
@@ -294,15 +295,15 @@ func (device *Device) IpcSetOperation(r io.Reader) (err error) {
 			return err
 		}
 	}
+	if err := scanner.Err(); err != nil {
+		return ipcErrorf(ipc.IpcErrorIO, "failed to read input: %w", err)
+	}
 	err = ipcDev.mergeWithDevice(device)
 	if err != nil {
 		return ipcErrorf(ipc.IpcErrorInvalid, "failed to merge with device: %w", err)
 	}
 	peer.handlePostConfig()
 
-	if err := scanner.Err(); err != nil {
-		return ipcErrorf(ipc.IpcErrorIO, "failed to read input: %w", err)
-	}
 	return nil
 }
 
@@ -457,35 +458,40 @@ func (device *Device) handleDeviceLine(ipcDev *ipcSetDevice, key, value string) 
 		if err != nil {
 			return ipcErrorf(ipc.IpcErrorInvalid, "failed to parse I1: %w", err)
 		}
-		device.ipackets[0].Store(chain)
+		ipcDev.ipackets[0] = chain
+		ipcDev.ipacketsChanged = true
 
 	case "i2":
 		chain, err := newObfChain(value)
 		if err != nil {
 			return ipcErrorf(ipc.IpcErrorInvalid, "failed to parse I2: %w", err)
 		}
-		device.ipackets[1].Store(chain)
+		ipcDev.ipackets[1] = chain
+		ipcDev.ipacketsChanged = true
 
 	case "i3":
 		chain, err := newObfChain(value)
 		if err != nil {
 			return ipcErrorf(ipc.IpcErrorInvalid, "failed to parse I3: %w", err)
 		}
-		device.ipackets[2].Store(chain)
+		ipcDev.ipackets[2] = chain
+		ipcDev.ipacketsChanged = true
 
 	case "i4":
 		chain, err := newObfChain(value)
 		if err != nil {
 			return ipcErrorf(ipc.IpcErrorInvalid, "failed to parse I4: %w", err)
 		}
-		device.ipackets[3].Store(chain)
+		ipcDev.ipackets[3] = chain
+		ipcDev.ipacketsChanged = true
 
 	case "i5":
 		chain, err := newObfChain(value)
 		if err != nil {
 			return ipcErrorf(ipc.IpcErrorInvalid, "failed to parse I5: %w", err)
 		}
-		device.ipackets[4].Store(chain)
+		ipcDev.ipackets[4] = chain
+		ipcDev.ipacketsChanged = true
 
 	case "header_protection_key":
 		var key HeaderCipherKey
@@ -807,6 +813,8 @@ func (device *Device) IpcHandle(socket net.Conn) {
 }
 
 type ipcSetDevice struct {
+	ipackets [5]*obfChain
+	ipacketsChanged bool
 	headers struct {
 		init      UintRange
 		response  UintRange
@@ -837,6 +845,9 @@ func (d *ipcSetDevice) fromDevice(device *Device) {
 	d.paddings.transport = device.paddings.transport.Load()
 
 	d.headerProtectionKey = device.headerProtection.key
+	if chains := device.ipackets.Load(); chains != nil {
+		d.ipackets = *chains
+	}
 }
 
 func (d *ipcSetDevice) mergeWithDevice(device *Device) error {
@@ -874,6 +885,10 @@ func (d *ipcSetDevice) mergeWithDevice(device *Device) error {
 	device.paddings.cookie.Store(d.paddings.cookie)
 	device.paddings.transport.Store(d.paddings.transport)
 	device.headerProtection.key = d.headerProtectionKey
+	if d.ipacketsChanged {
+		chains := d.ipackets
+		device.ipackets.Store(&chains)
+	}
 
 	return nil
 }

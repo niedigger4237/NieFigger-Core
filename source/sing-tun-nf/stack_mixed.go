@@ -71,7 +71,7 @@ func (m *Mixed) ResetNetwork() {
 
 func (m *Mixed) Close() error {
 	if m.stack == nil {
-		return nil
+		return m.System.Close()
 	}
 	if m.udpForwarder != nil {
 		m.udpForwarder.Close()

@@ -45,8 +45,13 @@ type System struct {
 	inet6LoopbackAddress []netip.Addr
 	udpTimeout           time.Duration
 	icmpTimeout          time.Duration
-	nfListenMu sync.Mutex
-	nfClosing atomic.Bool
+	nfListenMu           sync.Mutex
+	nfClosing            atomic.Bool
+	nfCloseOnce          sync.Once
+	nfCloseErr           error
+	nfTCPContext         context.Context
+	nfTCPCancel          context.CancelFunc
+	nfAcceptWG           sync.WaitGroup
 	tcpListener          net.Listener
 	tcpListener6         net.Listener
 	tcpPort              uint16
@@ -116,6 +121,7 @@ func NewSystem(options StackOptions) (Stack, error) {
 	if !stack.inet4NextAddress.IsValid() && !stack.inet6NextAddress.IsValid() {
 		return nil, E.New("missing interface address")
 	}
+	stack.nfTCPContext, stack.nfTCPCancel = context.WithCancel(stack.ctx)
 	return stack, nil
 }
 
@@ -127,17 +133,33 @@ func (s *System) ResetNetwork() {
 }
 
 func (s *System) Close() error {
-	s.nfClosing.Store(true)
-	s.nfListenMu.Lock()
-	defer s.nfListenMu.Unlock()
-	s.dispatcher.Close()
-	if s.udpNat != nil {
-		s.udpNat.Close()
+	s.nfCloseOnce.Do(func() {
+		s.nfClosing.Store(true)
+		s.nfTCPCancel()
+		s.nfListenMu.Lock()
+		s.nfCloseErr = s.nfCloseTCPListeners()
+		s.nfListenMu.Unlock()
+		s.nfAcceptWG.Wait()
+		s.dispatcher.Close()
+		if s.udpNat != nil {
+			s.udpNat.Close()
+		}
+	})
+	return s.nfCloseErr
+}
+
+// Called with nfListenMu held, including rollback of a partial start.
+func (s *System) nfCloseTCPListeners() error {
+	var errs []error
+	for _, listener := range []net.Listener{s.tcpListener, s.tcpListener6} {
+		if listener != nil {
+			if err := listener.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
+				errs = append(errs, err)
+			}
+		}
 	}
-	return common.Close(
-		s.tcpListener,
-		s.tcpListener6,
-	)
+	s.tcpListener, s.tcpListener6 = nil, nil
+	return errors.Join(errs...)
 }
 
 func (s *System) Start() error {
@@ -165,42 +187,60 @@ func (s *System) nfListenConfig() net.ListenConfig {
 	return listener
 }
 
-func (s *System) start() error {
+func (s *System) start() (startErr error) {
+	s.nfListenMu.Lock()
+	defer s.nfListenMu.Unlock()
+	if s.nfClosing.Load() || s.nfTCPContext.Err() != nil {
+		return net.ErrClosed
+	}
+	defer func() {
+		if startErr != nil {
+			s.nfTCPCancel()
+			_ = s.nfCloseTCPListeners()
+			if s.udpNat != nil {
+				_ = s.udpNat.Close()
+			}
+		}
+	}()
 	_ = fixWindowsFirewall()
 	listener := s.nfListenConfig()
 	var tcpListener net.Listener
 	var err error
 	if s.inet4NextAddress.IsValid() {
 		for range 3 {
-			tcpListener, err = listenNetworkNamespace(s.ctx, s.netNs, listener, "tcp4", net.JoinHostPort(s.inet4Address.String(), "0"))
+			tcpListener, err = listenNetworkNamespace(s.nfTCPContext, s.netNs, listener, "tcp4", net.JoinHostPort(s.inet4Address.String(), "0"))
 			if !retryableListenError(err) {
 				break
 			}
-			time.Sleep(time.Second)
+			select {
+			case <-s.nfTCPContext.Done():
+				return s.nfTCPContext.Err()
+			case <-time.After(time.Second):
+			}
 		}
 		if err != nil {
 			return err
 		}
 		s.tcpListener = tcpListener
 		s.tcpPort = M.SocksaddrFromNet(tcpListener.Addr()).Port
-		s.tcpNat4 = NewNat(s.ctx)
-		go s.acceptLoop(tcpListener, s.tcpNat4, false)
 	}
 	if s.inet6NextAddress.IsValid() {
 		for range 3 {
-			tcpListener, err = listenNetworkNamespace(s.ctx, s.netNs, listener, "tcp6", net.JoinHostPort(s.inet6Address.String(), "0"))
+			tcpListener, err = listenNetworkNamespace(s.nfTCPContext, s.netNs, listener, "tcp6", net.JoinHostPort(s.inet6Address.String(), "0"))
 			if !retryableListenError(err) {
 				break
 			}
-			time.Sleep(time.Second)
+			select {
+			case <-s.nfTCPContext.Done():
+				return s.nfTCPContext.Err()
+			case <-time.After(time.Second):
+			}
 		}
 		if err != nil {
 			return err
 		}
 		s.tcpListener6 = tcpListener
 		s.tcpPort6 = M.SocksaddrFromNet(tcpListener.Addr()).Port
-		s.tcpNat6 = NewNat(s.ctx)
-		go s.acceptLoop(tcpListener, s.tcpNat6, true)
 	}
 	udpNATOptions := s.udpNATOptions
 	udpNATOptions.Handler = s.handler
@@ -216,6 +256,19 @@ func (s *System) start() error {
 	}
 	if s.handler != nil {
 		s.dispatcher = NewForwardDispatcher(s.handler, newSystemWriteback(s.tun, s.frontHeadroom), s.logger, s.udpTimeout, s.icmpTimeout)
+	}
+	if s.nfClosing.Load() || s.nfTCPContext.Err() != nil {
+		return net.ErrClosed
+	}
+	if s.tcpListener != nil {
+		s.tcpNat4 = NewNat(s.nfTCPContext)
+		s.nfAcceptWG.Add(1)
+		go s.acceptLoop(s.tcpListener, s.tcpNat4, false)
+	}
+	if s.tcpListener6 != nil {
+		s.tcpNat6 = NewNat(s.nfTCPContext)
+		s.nfAcceptWG.Add(1)
+		go s.acceptLoop(s.tcpListener6, s.tcpNat6, true)
 	}
 	return nil
 }
@@ -421,16 +474,21 @@ func (s *System) nfReopenListener(old net.Listener, ipv6 bool) net.Listener {
 	for attempt := 0; attempt < 3; attempt++ {
 		timer := time.NewTimer(time.Duration(attempt+1)*200*time.Millisecond)
 		select {
-		case <-s.ctx.Done(): timer.Stop(); return nil
+		case <-s.nfTCPContext.Done(): timer.Stop(); return nil
 		case <-timer.C:
 		}
 		s.nfListenMu.Lock()
-		if s.nfClosing.Load() || s.ctx.Err() != nil {
+		if s.nfClosing.Load() || s.nfTCPContext.Err() != nil {
 			s.nfListenMu.Unlock()
 			return nil
 		}
-		next, err := listenNetworkNamespace(s.ctx, s.netNs, s.nfListenConfig(), network, address)
+		next, err := listenNetworkNamespace(s.nfTCPContext, s.netNs, s.nfListenConfig(), network, address)
 		if err == nil {
+			if s.nfClosing.Load() || s.nfTCPContext.Err() != nil {
+				_ = next.Close()
+				s.nfListenMu.Unlock()
+				return nil
+			}
 			if ipv6 { s.tcpListener6 = next } else { s.tcpListener = next }
 			s.nfListenMu.Unlock()
 			return next
@@ -442,12 +500,14 @@ func (s *System) nfReopenListener(old net.Listener, ipv6 bool) net.Listener {
 }
 
 func (s *System) acceptLoop(listener net.Listener, tcpNat *TCPNat, ipv6 bool) {
+	defer s.nfAcceptWG.Done()
+	defer func() { _ = listener.Close() }()
 	var heals int
 	var delay time.Duration
 	for {
 		conn, err := listener.Accept()
 		if err != nil {
-			if s.ctx.Err() != nil || s.nfClosing.Load() {
+			if s.nfTCPContext.Err() != nil || s.nfClosing.Load() {
 				return
 			}
 			if !nfTransientAcceptError(err) {
@@ -466,12 +526,16 @@ func (s *System) acceptLoop(listener net.Listener, tcpNat *TCPNat, ipv6 bool) {
 			}
 			timer := time.NewTimer(delay)
 			select {
-			case <-s.ctx.Done():
+			case <-s.nfTCPContext.Done():
 				timer.Stop()
 				return
 			case <-timer.C:
 			}
 			continue
+		}
+		if s.nfClosing.Load() || s.nfTCPContext.Err() != nil {
+			_ = conn.Close()
+			return
 		}
 		delay = 0
 		heals = 0

@@ -149,7 +149,7 @@ type Device struct {
 		transport atomic.Uint32
 	}
 
-	ipackets [5]atomic.Pointer[obfChain]
+	ipackets atomic.Pointer[[5]*obfChain] // immutable snapshot; counters are atomic
 	nfAWGRecovery *nfAWGRecovery
 	nfAWGInitial atomic.Pointer[nfAWGInitialGenerator]
 
