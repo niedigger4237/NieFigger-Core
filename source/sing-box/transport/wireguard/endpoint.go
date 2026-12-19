@@ -180,10 +180,15 @@ func (e *Endpoint) selectBind() (conn.Bind, bool, error) {
 	if isProtonStreamTransport(e.options.Transport) {
 		streamDialer := e.options.Dialer
 		if e.options.Transport == TransportProtonTCPByeDPI {
-			streamDialer = &protonTCPByeDPIDialer{Dialer: streamDialer}
+			if e.options.ProtonTCPByeDPIStrategy != "adaptive" {
+				streamDialer = &protonTCPByeDPIDialer{Dialer: streamDialer, strategy: e.options.ProtonTCPByeDPIStrategy}
+			}
 		}
 		bind, err := newProtonTCPBind(e.options.Context, streamDialer, e.peers[0].endpoint, e.options.ChainCounter)
 		if err == nil {
+			if e.options.Transport == TransportProtonTCPByeDPI && e.options.ProtonTCPByeDPIStrategy == "adaptive" {
+				bind.adaptive = true
+			}
 			if e.options.Logger != nil { bind.diagnostic = e.options.Logger.Debug }
 			if e.options.Transport == TransportProtonStealth {
 				bind.upgrade = newConfiguredProtonStealthUpgrade(e.options, bind.logDiagnostic)

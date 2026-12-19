@@ -8,6 +8,7 @@ import (
 
 type WireGuardEndpointOptions struct {
 	Transport string `json:"transport,omitempty"`
+	ProtonTCPByeDPIStrategy string `json:"proton_tcp_byedpi_strategy,omitempty"`
 	ProtonStealthServerName string `json:"proton_stealth_server_name,omitempty"`
 	ProtonStealthRecordFragment bool `json:"proton_stealth_record_fragment,omitempty"`
 	ProtonStealthPadding uint16 `json:"proton_stealth_padding,omitempty"`

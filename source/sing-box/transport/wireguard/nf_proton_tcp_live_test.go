@@ -156,7 +156,17 @@ func TestNFProtonTCPEncryptedTunnel(t *testing.T) {
  protonTestEncryptedTunnel(t, TransportProtonTCP, "", false, nil)
 }
 
-func protonTestEncryptedTunnel(t *testing.T, transport, serverName string, recordFragment bool, wrap func(net.Listener) net.Listener) {
+func TestNFProtonTCPAdaptiveEncryptedTunnel(t *testing.T) {
+	protonTestEncryptedTunnel(t, TransportProtonTCPByeDPI, "", false, nil, "adaptive")
+}
+
+func TestNFProtonTCPMultiSplitEncryptedTunnel(t *testing.T) {
+	protonTestEncryptedTunnel(t, TransportProtonTCPByeDPI, "", false, nil, "split_multi")
+}
+
+func protonTestEncryptedTunnel(t *testing.T, transport, serverName string, recordFragment bool, wrap func(net.Listener) net.Listener, strategies ...string) {
+	strategy := ""
+	if len(strategies) != 0 { strategy = strategies[0] }
 	ctx, cancel := context.WithTimeout(t.Context(), 25*time.Second)
 	defer cancel()
 	aKey, err := ecdh.X25519().GenerateKey(rand.Reader)
@@ -198,7 +208,7 @@ func protonTestEncryptedTunnel(t *testing.T, transport, serverName string, recor
 		return (&net.Dialer{}).DialContext(ctx, network, dest.String())
 	}}
 	client, err := NewEndpoint(EndpointOptions{
-		Context: ctx, Logger: logger, Transport: transport, ProtonStealthServerName: serverName, ProtonStealthRecordFragment: recordFragment, Dialer: d,
+		Context: ctx, Logger: logger, Transport: transport, ProtonTCPByeDPIStrategy: strategy, ProtonStealthServerName: serverName, ProtonStealthRecordFragment: recordFragment, Dialer: d,
 		Address: aAddresses, MTU: 1420, Workers: 2, DisablePauses: true,
 		PrivateKey: base64.StdEncoding.EncodeToString(aKey.Bytes()),
 		Peers: []PeerOptions{{Endpoint: M.ParseSocksaddr(outerTCP.Addr().String()),

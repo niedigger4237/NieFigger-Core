@@ -32,6 +32,7 @@ type protonTCPBind struct {
 	dialer N.Dialer
 	endpoint netip.AddrPort
 	counter *chainstats.Counter
+	adaptive bool // only S14 opt-in
 	// Assigned before Open; diagnostics never include payloads or raw dialer errors.
 	diagnostic func(...any)
 	// Optional outer transport upgrade, immutable after construction.
@@ -49,6 +50,10 @@ type protonTCPSession struct {
 	stream *protonTCPStream
 	retryAt time.Time
 	attempt uint64 // protected by dialMu
+	adaptive bool
+	candidate int // protected by mu
+	cached string // authenticated, session-local only; cleared on bind reopen
+	failures uint // adaptive reconnect backoff
 }
 
 type protonTCPStream struct {
@@ -60,6 +65,9 @@ type protonTCPStream struct {
 	id uint64
 	txFrames uint64 // protected by txMu
 	rxFrames uint64 // protected by rxMu
+	strategy string
+	pending bool // protected by session.mu
+	pendingIndex uint32 // WireGuard initiation sender index
 }
 
 func newProtonTCPBind(ctx context.Context, dialer N.Dialer, endpoint netip.AddrPort, counter *chainstats.Counter) (*protonTCPBind, error) {
@@ -76,7 +84,7 @@ func (b *protonTCPBind) Open(port uint16) ([]conn.ReceiveFunc, uint16, error) {
 	if port != 0 { return nil, 0, errors.New("proton tcp: explicit WireGuard listen port unsupported") }
 	if err := b.ctx.Err(); err != nil { return nil, 0, err }
 	ctx, cancel := context.WithCancel(b.ctx)
-	s := &protonTCPSession{ctx: ctx, cancel: cancel}
+	s := &protonTCPSession{ctx: ctx, cancel: cancel, adaptive: b.adaptive}
 	context.AfterFunc(ctx, s.closeStream)
 	b.session = s
 	b.logDiagnostic("bind opened peer=", b.endpoint)
@@ -110,7 +118,11 @@ func (s *protonTCPSession) invalidate(stream *protonTCPStream) {
 	s.mu.Lock()
 	if s.stream == stream {
 		s.stream = nil
-		s.retryAt = time.Now().Add(protonTCPRetryDelay)
+		if s.adaptive && stream.pending {
+			s.cached = ""
+			s.candidate = (s.candidate + 1) % len(protonTCPAdaptiveCandidates)
+		}
+		s.retryAt = time.Now().Add(s.retryDelayLocked())
 	}
 	s.mu.Unlock()
 	stream.close()
@@ -181,7 +193,7 @@ func (b *protonTCPBind) connect(s *protonTCPSession) (*protonTCPStream, error) {
 	defer s.mu.Unlock()
 	if s.ctx.Err() != nil || dialCtxErr != nil || err != nil || raw == nil {
 		if raw != nil { _ = raw.Close() }
-		s.retryAt = time.Now().Add(protonTCPRetryDelay)
+		s.retryAt = time.Now().Add(s.retryDelayLocked())
 		if s.ctx.Err() != nil { return nil, net.ErrClosed }
 		if err == nil { err = dialCtxErr }
 		if err == nil { err = errors.New("proton tcp: dialer returned no connection") }
@@ -189,6 +201,14 @@ func (b *protonTCPBind) connect(s *protonTCPSession) (*protonTCPStream, error) {
 		return nil, err
 	}
 	stream := &protonTCPStream{Conn: raw, id: attempt}
+	if s.adaptive {
+		stream.strategy = protonTCPAdaptiveCandidates[s.candidate]
+		if s.cached != "" { stream.strategy = s.cached }
+		if stream.strategy != "baseline" {
+			stream.Conn = &protonTCPByeDPIConn{Conn: raw, strategy: stream.strategy}
+		}
+		b.logDiagnostic("adaptive candidate=", stream.strategy, " stream=", attempt)
+	}
 	s.stream = stream
 	if protonTCPDiagnosticSample(attempt) { b.logDiagnostic("dial connected peer=", b.endpoint, " stream=", attempt, " elapsed=", time.Since(started).Round(time.Millisecond)) }
 	return stream, nil
@@ -210,6 +230,9 @@ func (*protonTCPBind) SetMark(mark uint32) error {
 
 func (b *protonTCPBind) Send(bufs [][]byte, ep conn.Endpoint, offset int) error {
 	endpoint, ok := ep.(remoteEndpoint)
+	if adaptiveEndpoint, adaptiveOK := ep.(*protonTCPAuthenticatedEndpoint); adaptiveOK {
+		endpoint, ok = adaptiveEndpoint.remoteEndpoint, adaptiveEndpoint.bind == b
+	}
 	if !ok || netip.AddrPort(endpoint) != b.endpoint { return conn.ErrWrongEndpointType }
 	for _, p := range bufs {
 		if offset < 0 || offset > len(p) { return errProtonTCPFrame }
@@ -221,9 +244,27 @@ func (b *protonTCPBind) Send(bufs [][]byte, ep conn.Endpoint, offset int) error 
 	stream, err := b.connect(s)
 	if err != nil { return err }
 	stream.txMu.Lock()
+	// A native handshake retransmission on an unauthenticated trial opens
+	// a fresh stream before sending, never replaying a partially sent frame.
+	if s.adaptive && len(bufs) > 0 && protonTCPInitiation(bufs[0][offset:]) &&
+		s.hasPending(stream) {
+		s.invalidate(stream)
+		stream.txMu.Unlock()
+		stream, err = b.connect(s)
+		if err != nil { return err }
+		stream.txMu.Lock()
+	}
 	defer stream.txMu.Unlock()
 	if !s.current(stream) { return net.ErrClosed }
 	for _, p := range bufs {
+		if s.adaptive && protonTCPInitiation(p[offset:]) {
+			s.mu.Lock()
+			if s.stream == stream {
+				stream.pending = true
+				stream.pendingIndex = binary.LittleEndian.Uint32(p[offset+4:offset+8])
+			}
+			s.mu.Unlock()
+		}
 		if err = stream.SetWriteDeadline(time.Now().Add(protonTCPFrameTimeout)); err == nil {
 			err = stream.codec.WritePacket(stream.Conn, p[offset:])
 		}
@@ -277,6 +318,7 @@ func (b *protonTCPBind) receive(s *protonTCPSession, packets [][]byte, sizes []i
 	stream.rxFrames++
 	b.logFrame("rx", stream.id, stream.rxFrames, packets[0][:n])
 	sizes[0], eps[0] = n, remoteEndpoint(b.endpoint)
+	if s.adaptive { eps[0] = &protonTCPAuthenticatedEndpoint{remoteEndpoint: remoteEndpoint(b.endpoint), bind: b, session: s, stream: stream} }
 	if b.counter != nil { b.counter.AddRX(int64(n)) }
 	return 1, nil
 }
@@ -339,4 +381,42 @@ func protonTCPDiagnosticError(err error) string {
 	var networkError net.Error
 	if errors.As(err, &networkError) && networkError.Timeout() { return "timeout" }
 	return "other_io_error"
+}
+
+// The receive endpoint carries exact stream identity to WireGuard's
+// authenticated response path. Observing a type-2 frame alone never confirms it.
+type protonTCPAuthenticatedEndpoint struct {
+	remoteEndpoint
+	bind *protonTCPBind
+	session *protonTCPSession
+	stream *protonTCPStream
+}
+
+func protonTCPInitiation(p []byte) bool {
+	return len(p) == 148 && binary.LittleEndian.Uint32(p[:4]) == 1
+}
+
+func (s *protonTCPSession) hasPending(stream *protonTCPStream) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.stream == stream && stream.pending
+}
+
+func (e *protonTCPAuthenticatedEndpoint) NFConfirmTCPHandshake(index uint32) {
+	s := e.session
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.ctx.Err() != nil || s.stream != e.stream || !e.stream.pending || e.stream.pendingIndex != index {
+		return
+	}
+	e.stream.pending = false
+	s.cached = e.stream.strategy
+	s.failures = 0
+	e.bind.logDiagnostic("adaptive authenticated strategy=", s.cached, " stream=", e.stream.id)
+}
+
+func (s *protonTCPSession) retryDelayLocked() time.Duration {
+	if !s.adaptive { return protonTCPRetryDelay }
+	if s.failures < 5 { s.failures++ }
+	return protonTCPRetryDelay * (1 << (s.failures-1))
 }

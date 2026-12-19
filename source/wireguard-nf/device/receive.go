@@ -492,6 +492,13 @@ func (device *Device) RoutineHandshake(id int) {
 
 			peer.timersSessionDerived()
 			peer.timersHandshakeComplete()
+			// Optional S14 endpoint hook; only called after cryptographic response
+			// authentication and successful key derivation, never on frame type alone.
+			if elem.generation == device.net.nfBindGeneration.Load() {
+				if ep, ok := elem.endpoint.(interface{ NFConfirmTCPHandshake(uint32) }); ok {
+					ep.NFConfirmTCPHandshake(msg.Receiver)
+				}
+			}
 			if elem.generation == device.net.nfBindGeneration.Load() && device.nfAWGRecovery.confirm(elem.generation, msg.Receiver, time.Now()) {
 				device.log.Verbosef("AWG recovery: authenticated trial response")
 			}

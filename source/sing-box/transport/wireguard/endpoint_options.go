@@ -16,6 +16,7 @@ import (
 
 type EndpointOptions struct {
 	Transport string
+	ProtonTCPByeDPIStrategy string
 	ProtonStealthServerName string
 	ProtonStealthRecordFragment bool
 	ProtonStealthPadding uint16
