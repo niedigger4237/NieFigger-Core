@@ -52,6 +52,17 @@ jobs:
           go test -mod=readonly -race -count=1 -timeout=5m -tags "$NF_TAGS"
           -ldflags "$(cat release/LDFLAGS)" ./transport/wireguard ./protocol/wireguard
           ./transport/masque ./protocol/masque ./include ./option
+      - name: Verify optional protocol dependency updates
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
+          tags="$NF_TAGS,with_sudoku,with_openconnect,with_call,with_cloudflared,with_manager"
+          go test -mod=readonly -count=1 -timeout=5m -tags "$tags" \
+            -ldflags "$(cat release/LDFLAGS)" ./include ./protocol/sudoku \
+            ./transport/sudoku/... ./protocol/openconnect ./transport/call/... ./protocol/cloudflare \
+            ./service/manager/repository/main/postgresql
+          go test -mod=readonly -count=1 -timeout=5m -tags "$NF_TAGS,with_tailscale" \
+            -ldflags "$(cat release/LDFLAGS)" ./protocol/tailscale/tailssh
       - name: Cross-compile the portable Windows target
         if: ${{ !cancelled() }}
         env:
