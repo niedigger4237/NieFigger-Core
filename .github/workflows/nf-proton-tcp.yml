@@ -36,7 +36,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-go@v6
         with:
-          go-version: '1.26.4'
+          go-version: '1.26.12'
           cache: false
       - name: Proton TCP framing vectors and race checks
         working-directory: source/sing-box/transport/wireguard
@@ -145,7 +145,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-go@v6
         with:
-          go-version: '1.26.4'
+          go-version: '1.26.12'
           cache: false
       - name: Windows TCP listener recovery
         working-directory: source/sing-tun-nf
@@ -169,7 +169,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-go@v6
         with:
-          go-version: '1.26.4'
+          go-version: '1.26.12'
           cache: false
       - uses: actions/setup-java@v5
         with:
