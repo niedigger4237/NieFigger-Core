@@ -31,7 +31,7 @@ func newMasqueBatchRead(udp *net.UDPConn) func([]byte) (int,error) {
 			if pending!=nil { err:=pending; pending=nil; return 0,err }
 			if disabled || len(p)>size { return udp.Read(p) }
 			n,err:=socket.ReadBatch(messages,0)
-			if n==0 {
+			if n<=0 {
 				if errors.Is(err,syscall.ENOSYS) || errors.Is(err,syscall.EOPNOTSUPP) || errors.Is(err,syscall.EPERM) {
 					disabled=true
 					return udp.Read(p)

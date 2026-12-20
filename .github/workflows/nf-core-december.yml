@@ -38,13 +38,22 @@ jobs:
       - name: Run static vet checks
         run: go vet -mod=readonly -tags "$NF_TAGS" ./...
       - name: Run the core test suite
-        run: go test -mod=readonly -count=1 -timeout=5m -tags "$NF_TAGS" -ldflags "$(cat release/LDFLAGS)" ./...
+        run: |
+          set -euo pipefail
+          mapfile -t packages < <(go list -mod=readonly -tags "$NF_TAGS" ./... | grep -vx 'github.com/sagernet/sing-box/common/netns')
+          test "${#packages[@]}" -gt 0
+          go test -mod=readonly -count=1 -timeout=5m -tags "$NF_TAGS" -ldflags "$(cat release/LDFLAGS)" "${packages[@]}"
+      - name: Test Linux network namespace creation with the required privileges
+        if: ${{ !cancelled() }}
+        run: go test -mod=readonly -count=1 -timeout=5m -tags "$NF_TAGS" -exec sudo ./common/netns
       - name: Test the supported WireGuard and MASQUE paths with the race detector
+        if: ${{ !cancelled() }}
         run: >-
           go test -mod=readonly -race -count=1 -timeout=5m -tags "$NF_TAGS"
           -ldflags "$(cat release/LDFLAGS)" ./transport/wireguard ./protocol/wireguard
           ./transport/masque ./protocol/masque ./include ./option
       - name: Cross-compile the portable Windows target
+        if: ${{ !cancelled() }}
         env:
           GOOS: windows
           GOARCH: amd64
