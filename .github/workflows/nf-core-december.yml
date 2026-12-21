@@ -63,6 +63,9 @@ jobs:
             ./service/manager/repository/main/postgresql
           go test -mod=readonly -count=1 -timeout=5m -tags "$NF_TAGS,with_tailscale" \
             -ldflags "$(cat release/LDFLAGS)" ./protocol/tailscale/tailssh
+      - name: Exercise Cronet CGO ownership with its native library
+        if: ${{ !cancelled() }}
+        run: bash ../../buildScript/december/test-cronet.sh
       - name: Cross-compile the portable Windows target
         if: ${{ !cancelled() }}
         env:
