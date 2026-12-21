@@ -1,0 +1,20 @@
+# S18C.2B — аудит исходников Cronet
+
+## Поставка
+
+Верифицированные ревизии Chromium .49 `ba187acfd59909f7d8d4fe0b5e9faa3a71ff0e92`, NaiveProxy `467414d80e1158e1a98dbd8b5b315ea860ec30f8`, cronet-go `ccefd17767e7b91299e0d54a6b1bb0468cf9173f`, native module `2767273ce7abe85a7a09a81f89eaabfdd356028d`. DEPS закрепляет BoringSSL `ac39ea6853833c1f18fd23614091d11855e71752` и QUICHE `80bf9559d3a4c08dde4b85abc46d190a88ffef64`. Для исходников проверены Git blob ID опубликованного дерева. Наследуются результаты установки ABI и выравнивания ELF/ZIP из S17G/S18C. [Workflow поставщика](https://github.com/SagerNet/cronet-go/actions/runs/45773778583) · [DEPS](https://github.com/SagerNet/naiveproxy/blob/467414d80e1158e1a98dbd8b5b315ea860ec30f8/src/DEPS) · [S17G](../s17g/cronet.md)
+
+| ABI | Объектов | SHA-256 libcronet.a |
+| --- | ---: | --- |
+| arm64-v8a | 2775 | `15ee05fa13bb868eba111af2bb91a8071a9dc2c8c7ad9b7849698235a61bd086` |
+| armeabi-v7a | 2768 | `1a82b2abef9b6bea224317d1be3318a0c093b5a0aa7a65261ef29594e5153827` |
+| x86_64 | 2774 | `3f4d7464d0ccbebd1e4c95d1a342392f2e4d85f3140c8ec21fb5cee4fb5fba06` |
+
+## Изменения и границы анализа
+
+- Сверены 37 выбранных путей с Chromium tag .49. 20 совпали побайтово, 5 различаются, 12 без парного файла. Без парного файла означает отсутствие одного из путей, а не изменение содержимого. Совпадают DEPS и выбранные реализации net для проверки сертификатов, SSL-сокета, HTTP headers/auth, HTTP proxy, QUIC session, DNS и декомпрессоров gzip/Brotli/Zstd. Различаются GN, конфигурация Cronet, HTTP stream и SPDY session. Полный diff всего Chromium не строился. [Пути и blob SHA](cve-matrix.json)
+- Сравнение с klzgrad `v154.0.8037.49-5` показывает расходящиеся ветки, 12 коммитов fork и 13 upstream после `11c798a9894077492316c9972d2090b0b141969e`. Патчи checkout восстанавливают C API, добавляют gRPC stream, custom socket providers, callback закрытия UDP и доверие к собственным корням. В серии есть блокировка скомпрометированных eMudhra intermediates. Выполнение сетевого dial вынесено с сетевого потока. Особое место проверки занимают память и время жизни асинхронного буфера на границе C API. [Сравнение fork](https://github.com/klzgrad/naiveproxy/compare/v154.0.8037.49-5...SagerNet:467414d80e1158e1a98dbd8b5b315ea860ec30f8) · [Socket patch](https://github.com/SagerNet/naiveproxy/commit/d10b2128fac0cd956dfe64c7d93277a195a80cd6) · [eMudhra](https://github.com/SagerNet/naiveproxy/commit/728f5e7f3bf2a5f22dfe54371cac23cd6bc0443d)
+- `cronet_static` напрямую выбирает `//base`, `//net`, `cronet_common`, `cronet_native_impl` и `grpc_support`. Сборка official, debug выключен, ThinLTO выключен, включены QUIC proxy и Zstd. Поставщик явно отключает `enable_backup_ref_ptr_support`, `enable_dangling_raw_ptr_checks`, reporting и Kerberos. Два raw-pointer флага уменьшают диагностическое и защитное покрытие, но сами по себе не подтверждают UAF. Выключение Chromium UI/Aura/Ozone также не свидетельствует об отключении проверок TLS. [GN аргументы поставщика](https://github.com/SagerNet/cronet-go/blob/e265295f7be0bc2209ec36078028667e6b9c217e/cmd/build-naive/cmd_build.go)
+- Для IPC stream проверены копирование начальных заголовков, validation HTTP, очередь операций, обработка закрытия, семантика невладеющего `WrappedIOBuffer` и lifetime callback. Точная проверка переполнения для FieldTrial подтверждена в исходниках и объектах трёх ABI. Для произвольных сетевых ответов границы буферов, integer conversion, double-free, исчерпание памяти и потокобезопасность не покрыты полным статическим или динамическим анализом. [C++ stream](https://github.com/SagerNet/naiveproxy/blob/467414d80e1158e1a98dbd8b5b315ea860ec30f8/src/components/grpc_support/bidirectional_stream.cc) · [Интеграция](nf-core-integration-audit.md)
+
+Запущены сверка Git blob и SHA-256, `ar`, `nm`, `llvm-objdump` и проверка обратного применения production-hunks. Clang Static Analyzer 19 запущен на выбранной единице трансляции и остановился на неполном дереве заголовков. Компиляционная база Chromium не получена. CodeQL, Semgrep и GN CLI недоступны. Полный checkout Chromium и сборка не запускались.
