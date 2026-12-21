@@ -24,6 +24,7 @@ import (
 	"github.com/sagernet/sing/contrab/maphash"
 	"github.com/sagernet/sing/service"
 	"github.com/sagernet/sing/service/pause"
+	"golang.org/x/time/rate"
 )
 
 var _ adapter.Router = (*Router)(nil)
@@ -58,6 +59,8 @@ type Router struct {
 	trackers                     []adapter.ConnectionTracker
 	platformInterface            adapter.PlatformInterface
 	started                      chan struct{}
+	udpRejectionLimiter          *rate.Limiter
+	udpRejectionsSuppressed      atomic.Uint64
 }
 
 func NewRouter(ctx context.Context, logFactory log.Factory, name string, options option.RouteOptions, dnsOptions option.DNSOptions) *Router {
@@ -82,6 +85,8 @@ func NewRouter(ctx context.Context, logFactory log.Factory, name string, options
 		pauseManager:      service.FromContext[pause.Manager](ctx),
 		platformInterface: platformInterface,
 		started:           make(chan struct{}),
+
+		udpRejectionLimiter: rate.NewLimiter(rate.Every(30*time.Second), 1),
 	}
 }
 
