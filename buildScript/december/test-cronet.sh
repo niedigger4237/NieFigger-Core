@@ -30,6 +30,24 @@ GO
 
 go mod edit -modfile "$test_mod" -replace "$native_module=$test_dir"
 export CGO_ENABLED=1 GOEXPERIMENT=cgocheck2
-go test -mod=readonly -modfile "$test_mod" -race -count=5 -timeout=3m \
+checks=(-race -count=5)
+if [[ "${1:-}" == --asan ]]; then
+    checks=(-asan -count=1)
+fi
+
+# The wrapper's own package tests do not import cronet-go/all, which normally
+# brings in the native library. Link the same DSO explicitly for these tests.
+CGO_LDFLAGS="${CGO_LDFLAGS:-} -L$test_dir -Wl,-rpath,$test_dir -lcronet" \
+    go test -mod=readonly -modfile "$test_mod" "${checks[@]}" -timeout=3m \
+        -ldflags "$(cat release/LDFLAGS)" github.com/sagernet/cronet-go
+
+go test -mod=readonly -modfile "$test_mod" "${checks[@]}" -timeout=3m \
     -tags with_naive_outbound -ldflags "$(cat release/LDFLAGS)" \
     -run '^TestNative' ./protocol/naive
+
+if [[ "${1:-}" != --asan ]]; then
+    python3 "$ROOT/buildScript/december/cronet-terminal-overlay.py" "$ROOT" "$test_dir"
+    go test -mod=readonly -modfile "$test_mod" -race -count=1 -timeout=45s \
+        -overlay "$test_dir/terminal-overlay.json" -tags with_naive_outbound \
+        -ldflags "$(cat release/LDFLAGS)" -run '^TestS19BTerminalProbe$' ./protocol/naive
+fi

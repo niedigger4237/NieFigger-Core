@@ -57,6 +57,15 @@ func localNativeServer(t testing.TB) *httptest.Server {
 			}
 		}
 	}))
+	server.TLS = &tls.Config{Certificates: []tls.Certificate{nativeLoopbackCertificate(t)}}
+	server.EnableHTTP2 = true
+	server.StartTLS()
+	t.Cleanup(server.Close)
+	return server
+}
+
+func nativeLoopbackCertificate(t testing.TB) tls.Certificate {
+	t.Helper()
 	// httptest's built-in certificate has a century-long lifetime, which
 	// Chromium correctly rejects. Generate a short-lived loopback fixture.
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
@@ -78,11 +87,7 @@ func localNativeServer(t testing.TB) *httptest.Server {
 	if err != nil {
 		t.Fatal(err)
 	}
-	server.TLS = &tls.Config{Certificates: []tls.Certificate{{Certificate: [][]byte{der}, PrivateKey: key}}}
-	server.EnableHTTP2 = true
-	server.StartTLS()
-	t.Cleanup(server.Close)
-	return server
+	return tls.Certificate{Certificate: [][]byte{der}, PrivateKey: key}
 }
 
 func rootPEM(server *httptest.Server) string {
