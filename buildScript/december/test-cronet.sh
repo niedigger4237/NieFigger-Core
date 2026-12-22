@@ -46,8 +46,9 @@ go test -mod=readonly -modfile "$test_mod" "${checks[@]}" -timeout=3m \
     -run '^TestNative' ./protocol/naive
 
 if [[ "${1:-}" != --asan ]]; then
-    python3 "$ROOT/buildScript/december/cronet-terminal-overlay.py" "$ROOT" "$test_dir"
+    mkdir "$test_dir/terminal-probe"
+    python3 "$ROOT/buildScript/december/cronet-terminal-overlay.py" "$ROOT" "$test_dir/terminal-probe"
     go test -mod=readonly -modfile "$test_mod" -race -count=1 -timeout=45s \
-        -overlay "$test_dir/terminal-overlay.json" -tags with_naive_outbound \
+        -overlay "$test_dir/terminal-probe/terminal-overlay.json" -tags with_naive_outbound \
         -ldflags "$(cat release/LDFLAGS)" -run '^TestS19BTerminalProbe$' ./protocol/naive
 fi
