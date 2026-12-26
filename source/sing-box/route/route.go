@@ -201,12 +201,15 @@ func resolveOutbound(ctx context.Context, outbound adapter.Outbound, network str
 			outbound = group.Selected(network)
 		}
 		if outbound == nil {
+			if network == N.NetworkUDP && !common.Contains(group.Network(), network) {
+				return nil, &adapter.UnsupportedOutboundNetworkError{Network: network, Tag: group.Tag()}
+			}
 			return nil, E.New(strings.ToUpper(network), " is not supported by outbound: ", group.Tag())
 		}
 		chain = append(chain, outbound)
 	}
 	if !common.Contains(outbound.Network(), network) {
-		return nil, E.New(strings.ToUpper(network), " is not supported by outbound: ", outbound.Tag())
+		return nil, &adapter.UnsupportedOutboundNetworkError{Network: network, Tag: outbound.Tag()}
 	}
 	return chain, nil
 }
@@ -244,13 +247,22 @@ func (r *Router) RoutePacketConnection(ctx context.Context, conn N.PacketConn, m
 
 func (r *Router) RoutePacketConnectionEx(ctx context.Context, conn N.PacketConn, metadata adapter.InboundContext, onClose N.CloseHandlerFunc) {
 	err := r.routePacketConnection(ctx, conn, metadata, onClose)
-	if err != nil {
-		N.CloseOnHandshakeFailure(conn, onClose, err)
-		if E.IsClosedOrCanceled(err) || R.IsRejected(err) {
-			r.logger.DebugContext(ctx, "connection closed: ", err)
+	if err == nil {
+		return
+	}
+	N.CloseOnHandshakeFailure(conn, onClose, err)
+	var unsupported *adapter.UnsupportedOutboundNetworkError
+	switch {
+	case errors.As(err, &unsupported):
+		if r.udpRejectionLimiter.Allow() {
+			r.logger.WarnContext(ctx, "UDP rejected: ", unsupported, "; suppressed UDP rejections since last report: ", r.udpRejectionsSuppressed.Swap(0))
 		} else {
-			r.logger.ErrorContext(ctx, err)
+			r.udpRejectionsSuppressed.Add(1)
 		}
+	case E.IsClosedOrCanceled(err) || R.IsRejected(err):
+		r.logger.DebugContext(ctx, "connection closed: ", err)
+	default:
+		r.logger.ErrorContext(ctx, err)
 	}
 }
 
@@ -333,6 +345,10 @@ func (r *Router) routePacketConnection(ctx context.Context, conn N.PacketConn, m
 	chain, err := resolveOutbound(ctx, selectedOutbound, N.NetworkUDP, false)
 	if err != nil {
 		N.ReleaseMultiPacketBuffer(packetBuffers)
+		var unsupported *adapter.UnsupportedOutboundNetworkError
+		if errors.As(err, &unsupported) {
+			return &R.RejectedError{Cause: err}
+		}
 		return err
 	}
 	for _, buffer := range slices.Backward(packetBuffers) {

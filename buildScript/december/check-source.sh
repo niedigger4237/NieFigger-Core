@@ -2,18 +2,19 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 export GOTOOLCHAIN=local GOWORK=off
-test "$(go env GOVERSION)" = go1.26.4
+test "$(go env GOVERSION)" = go1.26.12
 cd "$ROOT/source/sing-box"
 go mod edit -json | python3 -c '
 import json, pathlib, sys
 m=json.load(sys.stdin)
 assert m["Module"]["Path"] == "github.com/sagernet/sing-box"
-assert m["Go"] == "1.26.4"
+assert m["Go"] == "1.26.12"
 r={x["Old"]["Path"]:x["New"] for x in m["Replace"]}
 expected={
     "github.com/sagernet/wireguard-go":"../wireguard-nf",
     "github.com/sagernet/sing-tun":"../sing-tun-nf",
     "github.com/metacubex/utls":"../utls-lx",
+    "github.com/sagernet/cronet-go":"../cronet-go-nf",
 }
 for name, path in expected.items():
     assert r[name]["Path"] == path and not r[name].get("Version"), name

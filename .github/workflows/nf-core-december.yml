@@ -1,7 +1,7 @@
 name: NF Core regression tests
 on:
   push:
-    branches: [main, experiment/nf-core-december]
+    branches: [main, experiment/nf-core-december, audit/nf-core-security]
     paths:
       - .github/workflows/nf-core-december.yml
       - source/**
@@ -14,8 +14,67 @@ concurrency:
   group: nf-core-regression-${{ github.ref }}
   cancel-in-progress: false
 jobs:
+  security-regression:
+    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/audit/nf-core-security' || github.ref == 'refs/heads/experiment/cronet-selective-backport'
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    env:
+      GOTOOLCHAIN: local
+      GOWORK: 'off'
+      NF_TAGS: with_gvisor,with_quic,with_dhcp,with_wireguard,with_utls,with_clash_api,badlinkname,tfogo_checklinkname0,with_masque
+    defaults:
+      run:
+        working-directory: source/sing-box
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.26.12'
+          cache-dependency-path: source/sing-box/go.sum
+      - name: Verify downloaded module checksums
+        run: go mod verify
+      - name: Run static vet checks
+        run: go vet -mod=readonly -tags "$NF_TAGS" ./...
+      - name: Run the core test suite
+        run: |
+          set -euo pipefail
+          mapfile -t packages < <(go list -mod=readonly -tags "$NF_TAGS" ./... | grep -vx 'github.com/sagernet/sing-box/common/netns')
+          test "${#packages[@]}" -gt 0
+          go test -mod=readonly -count=1 -timeout=5m -tags "$NF_TAGS" -ldflags "$(cat release/LDFLAGS)" "${packages[@]}"
+      - name: Test Linux network namespace creation with the required privileges
+        if: ${{ !cancelled() }}
+        run: go test -mod=readonly -count=1 -timeout=5m -tags "$NF_TAGS" -exec sudo ./common/netns
+      - name: Test the supported WireGuard and MASQUE paths with the race detector
+        if: ${{ !cancelled() }}
+        run: >-
+          go test -mod=readonly -race -count=1 -timeout=5m -tags "$NF_TAGS"
+          -ldflags "$(cat release/LDFLAGS)" ./transport/wireguard ./protocol/wireguard
+          ./transport/masque ./protocol/masque ./include ./option
+      - name: Verify optional protocol dependency updates
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
+          tags="$NF_TAGS,with_sudoku,with_openconnect,with_call,with_cloudflared,with_manager"
+          go test -mod=readonly -count=1 -timeout=5m -tags "$tags" \
+            -ldflags "$(cat release/LDFLAGS)" ./include ./protocol/sudoku \
+            ./transport/sudoku/... ./protocol/openconnect ./transport/call/... ./protocol/cloudflare \
+            ./service/manager/repository/main/postgresql
+          go test -mod=readonly -count=1 -timeout=5m -tags "$NF_TAGS,with_tailscale" \
+            -ldflags "$(cat release/LDFLAGS)" ./protocol/tailscale/tailssh
+      - name: Exercise Cronet CGO ownership with its native library
+        if: ${{ !cancelled() }}
+        run: bash ../../buildScript/december/test-cronet.sh
+      - name: Cross-compile the portable Windows target
+        if: ${{ !cancelled() }}
+        env:
+          GOOS: windows
+          GOARCH: amd64
+          CGO_ENABLED: '0'
+        run: go build -mod=readonly -tags "$NF_TAGS" -ldflags "$(cat release/LDFLAGS)" -o "$RUNNER_TEMP/nf-core-windows-amd64.exe" ./cmd/sing-box
   review:
-    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/experiment/nf-core-december'
+    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/experiment/nf-core-december' || github.ref == 'refs/heads/audit/nf-core-security' || github.ref == 'refs/heads/experiment/cronet-selective-backport'
     runs-on: ubuntu-latest
     env:
       GOTOOLCHAIN: local
@@ -25,7 +84,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-go@v6
         with:
-          go-version: '1.26.4'
+          go-version: '1.26.12'
           cache: false
       - name: Verify retired patch-based build is absent
         run: |
