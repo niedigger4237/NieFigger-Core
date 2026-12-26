@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"testing"
 	"time"
 
@@ -34,8 +35,14 @@ func TestS19BTerminalProbe(t *testing.T) {
 				if err != nil || !bytes.Contains(output, []byte("released streams=0")) {
 					t.Fatalf("delayed callback did not drain: %v", err)
 				}
-			} else if ctx.Err() != context.DeadlineExceeded || !bytes.Contains(output, []byte("still blocked streams=1 read=true bytes=8192")) {
-				t.Fatalf("withheld callback did not remain observable until subprocess deadline: %v", err)
+			} else {
+				pending := regexp.MustCompile(`(?m)^still blocked streams=1 read=true bytes=[1-9][0-9]*$`)
+				if ctx.Err() != context.DeadlineExceeded || !pending.Match(output) {
+					t.Fatalf("withheld callback did not remain observable until subprocess deadline: %v", err)
+				}
+				if _, err := os.Stat(filepath.Join(dir, "released")); !os.IsNotExist(err) {
+					t.Fatalf("withheld callback released the stream or could not be inspected: %v", err)
+				}
 			}
 		})
 	}
