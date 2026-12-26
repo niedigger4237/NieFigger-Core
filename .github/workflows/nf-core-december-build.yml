@@ -17,7 +17,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   root:
-    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/experiment/nf-core-december' || github.ref == 'refs/heads/audit/nf-core-security' || github.ref == 'refs/heads/experiment/cronet-selective-backport'
+    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/experiment/nf-core-december' || github.ref == 'refs/heads/audit/nf-core-security' || github.ref == 'refs/heads/experiment/cronet-selective-backport' || github.ref == 'refs/heads/experiment/s22-cronet-stability'
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:

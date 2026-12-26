@@ -33,8 +33,12 @@ replace_file(
 		count := len(bidirectionalStreamMap)
 		bidirectionalStreamAccess.RUnlock()
 		marker := filepath.Join(dir, "terminal")
-		if err := os.WriteFile(marker+".tmp", fmt.Appendf(nil, "streams=%d read=%t", count, b.read != nil), 0600); err == nil {
+		if err := os.WriteFile(marker+".tmp", fmt.Appendf(nil, "streams=%d read=%t bytes=%d", count, b.read != nil, len(b.readInto)), 0600); err == nil {
 			_ = os.Rename(marker+".tmp", marker)
+		}
+		// Withholding the notification must leave the native thread free.
+		if os.Getenv("NF_TEST_TERMINAL_MODE") == "withheld" {
+			return nil
 		}
 		for {
 			if _, err := os.Stat(filepath.Join(dir, "release")); err == nil { break }

@@ -34,7 +34,7 @@ func TestS19BTerminalProbe(t *testing.T) {
 				if err != nil || !bytes.Contains(output, []byte("released streams=0")) {
 					t.Fatalf("delayed callback did not drain: %v", err)
 				}
-			} else if ctx.Err() != context.DeadlineExceeded || !bytes.Contains(output, []byte("still blocked streams=1 read=true")) {
+			} else if ctx.Err() != context.DeadlineExceeded || !bytes.Contains(output, []byte("still blocked streams=1 read=true bytes=8192")) {
 				t.Fatalf("withheld callback did not remain observable until subprocess deadline: %v", err)
 			}
 		})
@@ -71,8 +71,14 @@ func runS19BTerminalChild(t *testing.T, dir string) {
 	}
 	fmt.Printf("still blocked %s\n", snapshot)
 	if os.Getenv("NF_TEST_TERMINAL_MODE") == "withheld" {
-		<-stopped
-		t.Fatal("client shutdown returned without a terminal callback")
+		// The parent bounds the deliberately stranded process. Observe both
+		// waiters until then, so a late completion cannot pass the test.
+		select {
+		case <-stopped:
+			t.Fatal("client shutdown returned without a terminal callback")
+		case <-read:
+			t.Fatal("read returned without a terminal callback")
+		}
 	}
 	if err := os.WriteFile(filepath.Join(dir, "release"), nil, 0600); err != nil {
 		t.Fatal(err)
@@ -85,7 +91,11 @@ func runS19BTerminalChild(t *testing.T, dir string) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("client failed to drain after callback")
 	}
-	<-read
+	select {
+	case <-read:
+	case <-time.After(5 * time.Second):
+		t.Fatal("read did not return after the callback")
+	}
 	fmt.Printf("released %s\n", waitS19BFile(t, filepath.Join(dir, "released")))
 }
 

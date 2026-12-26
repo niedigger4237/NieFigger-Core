@@ -15,7 +15,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   security-regression:
-    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/audit/nf-core-security' || github.ref == 'refs/heads/experiment/cronet-selective-backport'
+    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/audit/nf-core-security' || github.ref == 'refs/heads/experiment/cronet-selective-backport' || github.ref == 'refs/heads/experiment/s22-cronet-stability'
     runs-on: ubuntu-latest
     timeout-minutes: 35
     env:
@@ -74,7 +74,7 @@ jobs:
           CGO_ENABLED: '0'
         run: go build -mod=readonly -tags "$NF_TAGS" -ldflags "$(cat release/LDFLAGS)" -o "$RUNNER_TEMP/nf-core-windows-amd64.exe" ./cmd/sing-box
   review:
-    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/experiment/nf-core-december' || github.ref == 'refs/heads/audit/nf-core-security' || github.ref == 'refs/heads/experiment/cronet-selective-backport'
+    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/experiment/nf-core-december' || github.ref == 'refs/heads/audit/nf-core-security' || github.ref == 'refs/heads/experiment/cronet-selective-backport' || github.ref == 'refs/heads/experiment/s22-cronet-stability'
     runs-on: ubuntu-latest
     env:
       GOTOOLCHAIN: local

@@ -14,7 +14,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   dns:
-    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/experiment/nf-core-persistent-dns' || github.ref == 'refs/heads/experiment/nf-core-december'
+    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/experiment/nf-core-persistent-dns' || github.ref == 'refs/heads/experiment/nf-core-december' || github.ref == 'refs/heads/experiment/s22-cronet-stability'
     runs-on: ubuntu-latest
     env:
       GOTOOLCHAIN: local
