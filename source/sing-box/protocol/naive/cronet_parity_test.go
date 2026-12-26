@@ -115,19 +115,7 @@ func TestNativeNaiveTransportParity(t *testing.T) {
 					}
 					return
 				}
-				buffer := make([]byte, 16384)
-				for {
-					n, err := r.Body.Read(buffer)
-					if n > 0 {
-						if _, e := w.Write(buffer[:n]); e != nil {
-							return
-						}
-						flusher.Flush()
-					}
-					if err != nil {
-						return
-					}
-				}
+				echoNativeNaiveFrames(w, r)
 			}))
 			if err := client.Start(); err != nil {
 				t.Fatal(err)
@@ -260,6 +248,23 @@ func TestNativeNaiveClientStartCloseRace(t *testing.T) {
 		}
 		if err := client.Start(); !errors.Is(err, net.ErrClosed) {
 			t.Fatalf("Start after all Close calls: %v", err)
+		}
+	}
+}
+
+// Echo complete byte sequences, including the Naive framing around payloads.
+func echoNativeNaiveFrames(w http.ResponseWriter, r *http.Request) {
+	buffer := make([]byte, 16384)
+	for {
+		n, err := r.Body.Read(buffer)
+		if n > 0 {
+			if _, e := w.Write(buffer[:n]); e != nil {
+				return
+			}
+			w.(http.Flusher).Flush()
+		}
+		if err != nil {
+			return
 		}
 	}
 }

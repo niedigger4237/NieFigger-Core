@@ -5,7 +5,6 @@ package naive_test
 import (
 	"context"
 	"fmt"
-	"io"
 	"net/http"
 	"os"
 	"strings"
@@ -50,12 +49,7 @@ func checkNativeClientCycle(t *testing.T, h3 bool) {
 	client := parityClient(t, h3, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 		w.(http.Flusher).Flush()
-		payload := make([]byte, 4)
-		if _, err := io.ReadFull(r.Body, payload); err == nil {
-			_, _ = w.Write(payload)
-			w.(http.Flusher).Flush()
-		}
-		<-r.Context().Done()
+		echoNativeNaiveFrames(w, r)
 	}))
 	if err := client.Start(); err != nil {
 		t.Fatal(err)
