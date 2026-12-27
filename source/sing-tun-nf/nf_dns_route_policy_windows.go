@@ -119,6 +119,31 @@ func nfWindowsDNSAuxiliaryRoute(row nfWindowsDNSPolicyRoute, assigned []netip.Pr
 	return false
 }
 
+// Windows can return legacy site-local defaults with a site zone rather
+// than the adapter index. Compare address bytes only for this exact set,
+// never for a resolver we use or for gateway and unicast identity.
+func nfWindowsDNSAuxiliaryDefaults(first *windows.IpAdapterDnsServerAdapter) bool {
+	if first == nil {
+		return true
+	}
+	remaining := map[netip.Addr]bool{
+		netip.MustParseAddr("fec0:0:0:ffff::1"): true,
+		netip.MustParseAddr("fec0:0:0:ffff::2"): true,
+		netip.MustParseAddr("fec0:0:0:ffff::3"): true,
+	}
+	for d := first; d != nil; d = d.Next {
+		if d.Address.Sockaddr == nil || d.Address.SockaddrLength <= 0 {
+			return false
+		}
+		ip, ok := netip.AddrFromSlice(d.Address.IP())
+		if !ok || !remaining[ip] {
+			return false
+		}
+		delete(remaining, ip)
+	}
+	return len(remaining) == 0
+}
+
 // Native metadata must independently corroborate the auxiliary route.
 // Do not trust adapter names, private destinations alone, or a route
 // claimed to be local without a matching address on the same adapter.
@@ -159,19 +184,7 @@ func nfWindowsDNSReadAuxiliaryRoute(row nfWindowsDNSPolicyRoute, protocol winipc
 	check(adapter.IfType == ifrow.Type, "adapter-type-mismatch")
 	check(adapter.NetworkGUID == ifrow.NetworkGUID, "network-guid-mismatch")
 	check(adapter.FirstGatewayAddress == nil, "adapter-gateway-present")
-	// Ignore only legacy IPv6 DNS placeholders. Any real DNS service
-	// on the auxiliary adapter is a separate, not-yet-admitted policy.
-	for d := adapter.FirstDNSServerAddress; d != nil; d = d.Next {
-		ip, ok := nfWindowsDNSAddressForAdapter(d.Address, adapter.IPv6IfIndex)
-		if !ok {
-			check(false, "adapter-dns-address-invalid")
-			break
-		}
-		if !netip.MustParsePrefix("fec0::/10").Contains(ip) {
-			check(false, "adapter-real-dns-present")
-			break
-		}
-	}
+	check(nfWindowsDNSAuxiliaryDefaults(adapter.FirstDNSServerAddress), "adapter-dns-not-empty-or-default")
 	var assigned []netip.Prefix
 	for u := adapter.FirstUnicastAddress; u != nil; u = u.Next {
 		if u.DadState != windows.IpDadStatePreferred && u.DadState != windows.IpDadStateDeprecated {

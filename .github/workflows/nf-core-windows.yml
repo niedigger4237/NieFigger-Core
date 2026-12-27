@@ -124,6 +124,7 @@ jobs:
         with:
           go-version: '1.26.12'
           cache: false
+      - run: bash buildScript/december/check-source.sh
       - name: Shared DNS, persistence and route regressions
         working-directory: source/sing-box
         run: |
