@@ -51,11 +51,17 @@ func nfReadWindowsPhysical(owned []string) (string, uint32, error) {
 // Bracket the slower DNS Client provider read with fresh native snapshots.
 // Never publish a pre-handover path paired with post-handover suffixes.
 func nfSampleWindowsDNSFingerprint(owned []string) (string, error) {
+	var reader nfPolicyReader
+	defer reader.close()
+	return reader.sample(owned)
+}
+
+func (reader *nfPolicyReader) sample(owned []string) (string, error) {
 	fingerprint, index, err := nfReadWindowsPhysical(owned)
 	if err != nil {
 		return "", err
 	}
-	policy, err := nfReadWindowsPolicy(index)
+	policy, err := reader.read(index)
 	if err != nil {
 		return "", tun.ErrNFWindowsDNSUnderlayUnknown
 	}

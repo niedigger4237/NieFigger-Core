@@ -24,7 +24,7 @@ loopback daemon nor the actual server used by another application is observable 
 * The native path is checked before and after the provider call. Two matching
   samples are needed. Adapter events invalidate the generation immediately on
   delivery. Policy-only changes may lag until polling (2 s cadence, 5 s maximum
-  published age, 3.5 s process timeout). No atomic OS-wide snapshot or guarantee
+  published age, 5.5 s cold and 2 s warm timeout). No atomic OS-wide snapshot or guarantee
   against an undetected change and reversal between polls. PowerShell startup cost
   and enterprise application-control restrictions require physical testing.
   An unknown scope bypasses scoped RAM and disk, while normal exchanges continue.

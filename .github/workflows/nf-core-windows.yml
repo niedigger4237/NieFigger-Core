@@ -37,6 +37,9 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: '3.13'
+      - name: Verify read-only provider startup and repeat sampling
+        working-directory: source/sing-box/route
+        run: go test -mod=readonly -count=1 -v nf_dns_policy.go nf_dns_policy_windows.go nf_dns_reader_windows_test.go
       - name: Build release-pinned Windows CLI
         id: core_build
         shell: pwsh

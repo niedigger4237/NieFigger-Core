@@ -1,38 +1,101 @@
 package route
 
 import (
-	"context"
+	"bufio"
 	_ "embed"
+	"fmt"
+	"io"
+	"os"
 	"os/exec"
 	"path/filepath"
-	"strconv"
 	"syscall"
 	"time"
 
-	"github.com/sagernet/sing-tun"
 	"golang.org/x/sys/windows"
 )
 
 //go:embed nf_dns_policy.ps1
 var nfDNSPolicyScript string
 
-// Never search PATH or load user profiles/modules. A blocked provider,
-// timeout or malformed response disables cache admission only.
-func nfReadWindowsPolicy(index uint32) ([]byte, error) {
+// One reader per observer, exclusively owned by its sampling goroutine.
+// Reuse the host, never a policy result. EOF on parent exit ends the loop.
+type nfPolicyReader struct {
+	cmd *exec.Cmd
+	in  io.WriteCloser
+	out *bufio.Reader
+}
+
+func (r *nfPolicyReader) close() {
+	if r.cmd == nil {
+		return
+	}
+	r.in.Close()
+	_ = r.cmd.Process.Kill()
+	_ = r.cmd.Wait()
+	*r = nfPolicyReader{}
+}
+
+func (r *nfPolicyReader) start() error {
 	dir, err := windows.GetSystemDirectory()
 	if err != nil {
-		return nil, err
+		return err
 	}
 	home := filepath.Join(dir, "WindowsPowerShell", "v1.0")
-	ctx, cancel := context.WithTimeout(context.Background(), 3500*time.Millisecond)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, filepath.Join(home, "powershell.exe"), "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", "& {\n"+nfDNSPolicyScript+"\n} -CoreSample -SelectedIndex "+strconv.FormatUint(uint64(index), 10))
+	script := "$probe = {\n" + nfDNSPolicyScript + `
+}
+while ($null -ne ($line = [Console]::ReadLine())) {
+    $response = & $probe -CoreSample -SelectedIndex ([uint32]$line)
+    [Console]::WriteLine($response)
+}
+`
+	cmd := exec.Command(filepath.Join(home, "powershell.exe"), "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", script)
 	cmd.Dir = dir
 	cmd.Env = []string{"SystemRoot=" + filepath.Dir(dir), "WINDIR=" + filepath.Dir(dir), "PSModulePath=" + filepath.Join(home, "Modules"), "PATH=" + dir + ";" + home}
+	for _, key := range []string{"TEMP", "TMP", "USERPROFILE", "LOCALAPPDATA", "APPDATA", "ProgramData", "ProgramFiles", "SystemDrive", "COMPUTERNAME", "USERNAME", "USERDOMAIN"} {
+		if v, ok := os.LookupEnv(key); ok {
+			cmd.Env = append(cmd.Env, key+"="+v)
+		}
+	}
 	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
-	b, err := cmd.Output()
+	in, err := cmd.StdinPipe()
 	if err != nil {
-		return nil, tun.ErrNFWindowsDNSUnderlayUnknown
+		return err
+	}
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		in.Close()
+		return err
+	}
+	if err = cmd.Start(); err != nil {
+		in.Close()
+		out.Close()
+		return err
+	}
+	r.cmd, r.in, r.out = cmd, in, bufio.NewReader(out)
+	return nil
+}
+
+func (r *nfPolicyReader) read(index uint32) ([]byte, error) {
+	budget := 2 * time.Second
+	if r.cmd == nil {
+		if err := r.start(); err != nil {
+			return nil, err
+		}
+		budget = 5500 * time.Millisecond
+	}
+	proc := r.cmd.Process
+	timer := time.AfterFunc(budget, func() { _ = proc.Kill() })
+	_, err := fmt.Fprintln(r.in, index)
+	var b []byte
+	if err == nil {
+		b, err = r.out.ReadSlice('\n')
+	}
+	if !timer.Stop() {
+		err = os.ErrDeadlineExceeded
+	}
+	if err != nil {
+		r.close()
+		return nil, err
 	}
 	return b, nil
 }

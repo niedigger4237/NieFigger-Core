@@ -33,8 +33,9 @@ func nfNewWindowsDNSObserver(monitor tun.NetworkUpdateMonitor, owned func() []st
 	if monitor == nil || owned == nil {
 		return nil, fmt.Errorf("Windows DNS observer requires existing network monitor and owned interface provider")
 	}
+	var reader nfPolicyReader
 	return nfStartWindowsDNSObserver(func() (string, error) {
-		return nfSampleWindowsDNSFingerprint(owned())
+		return reader.sample(owned())
 	}, func(invalidate func()) (func() error, error) {
 		element := monitor.RegisterCallback(invalidate)
 		closeAddresses, err := tun.NFRegisterWindowsDNSAddressChange(invalidate)
@@ -46,10 +47,10 @@ func nfNewWindowsDNSObserver(monitor tun.NetworkUpdateMonitor, owned func() []st
 			monitor.UnregisterCallback(element)
 			return closeAddresses()
 		}, nil
-	}, 2*time.Second, 150*time.Millisecond, 5*time.Second)
+	}, 2*time.Second, 150*time.Millisecond, 5*time.Second, reader.close)
 }
 
-func nfStartWindowsDNSObserver(sample func() (string, error), subscribe func(func()) (func() error, error), poll, settle, maxAge time.Duration) (*nfWindowsDNSObserver, error) {
+func nfStartWindowsDNSObserver(sample func() (string, error), subscribe func(func()) (func() error, error), poll, settle, maxAge time.Duration, cleanup ...func()) (*nfWindowsDNSObserver, error) {
 	if sample == nil || subscribe == nil || poll <= 0 || settle <= 0 || maxAge <= poll+settle {
 		return nil, fmt.Errorf("invalid Windows DNS observer configuration")
 	}
@@ -76,7 +77,11 @@ func nfStartWindowsDNSObserver(sample func() (string, error), subscribe func(fun
 		return nil, fmt.Errorf("missing Windows DNS notification cleanup")
 	}
 	o.unsubscribe = unsubscribe
-	go o.run()
+	go func() {
+		defer close(o.done)
+		for _, release := range cleanup { defer release() }
+		o.run()
+	}()
 	o.signal()
 	return o, nil
 }
@@ -128,7 +133,6 @@ func nfValidWindowsDNSFingerprint(value string) bool {
 }
 
 func (o *nfWindowsDNSObserver) run() {
-	defer close(o.done)
 	ticker := time.NewTicker(o.poll)
 	defer ticker.Stop()
 	for {
