@@ -42,7 +42,13 @@ func (r *nfPolicyReader) start() error {
 		return err
 	}
 	home := filepath.Join(dir, "WindowsPowerShell", "v1.0")
-	script := "Import-Module '" + filepath.Join(home, "Modules", "DnsClient", "DnsClient.psd1") + "' -ErrorAction Stop; [Console]::WriteLine('@ready')\n$probe = {\n" + nfDNSPolicyScript + `
+	script := `$ErrorActionPreference = 'Stop'
+[Console]::WriteLine('@ready')
+Import-Module "$PSHOME\Modules\Microsoft.PowerShell.Utility\Microsoft.PowerShell.Utility.psd1" -ErrorAction Stop
+[Console]::WriteLine('@utility')
+Import-Module "$PSHOME\Modules\DnsClient\DnsClient.psd1" -ErrorAction Stop
+$probe = {
+` + nfDNSPolicyScript + `
 }
 while ($null -ne ($line = [Console]::ReadLine())) {
     [Console]::WriteLine('@request')
@@ -96,7 +102,7 @@ func (r *nfPolicyReader) read(index uint32) ([]byte, error) {
 			break
 		}
 		switch strings.TrimSpace(string(b)) {
-		case "@ready", "@request", "@module", "@rules", "@global", "@links", "@primary", "@digest":
+		case "@ready", "@utility", "@adapters", "@props", "@request", "@module", "@rules", "@global", "@links", "@primary", "@digest":
 			phase = strings.TrimSpace(string(b))
 		default:
 			err = io.ErrUnexpectedEOF
