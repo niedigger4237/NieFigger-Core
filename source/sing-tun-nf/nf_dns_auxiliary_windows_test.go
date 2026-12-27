@@ -6,6 +6,7 @@ import (
 	"testing"
 	"unsafe"
 
+	"github.com/sagernet/sing-tun/internal/winipcfg"
 	"golang.org/x/sys/windows"
 )
 
@@ -29,6 +30,24 @@ func TestNFWindowsDNSRoutePolicyAuxiliaryDNS(t *testing.T) {
 	}
 	if !nfWindowsDNSAuxiliaryDefaults(defaults()) || !nfWindowsDNSAuxiliaryDefaults(nil) {
 		t.Fatal("expected legacy site defaults or an empty list")
+	}
+	path := &NFWindowsDNSUnderlay{LUID: 7}
+	aux := &winipcfg.IPAdapterAddresses{IfType: winipcfg.IfTypeEthernetCSMACD, OperStatus: winipcfg.IfOperStatusUp, LUID: 8, FirstDNSServerAddress: defaults()}
+	adapters := []*winipcfg.IPAdapterAddresses{aux}
+	if !nfWindowsDNSSingleResolverPath(adapters, path, nil) {
+		t.Fatal("vEthernet defaults rejected")
+	}
+	if nfWindowsDNSSingleResolverPath(adapters, path, &NFWindowsDNSUnderlay{LUID: 9}) {
+		t.Fatal("different default interfaces admitted")
+	}
+	aux.FirstDNSServerAddress = server("fd00::53", 0)
+	if nfWindowsDNSSingleResolverPath(adapters, path, nil) {
+		t.Fatal("split DNS admitted")
+	}
+	aux.FirstDNSServerAddress = nil
+	aux.IfType = winipcfg.IfTypePPP
+	if nfWindowsDNSSingleResolverPath(adapters, path, nil) {
+		t.Fatal("VPN admitted")
 	}
 	for name, change := range map[string]func(*windows.IpAdapterDnsServerAdapter){
 		"partial":          func(d *windows.IpAdapterDnsServerAdapter) { d.Next = nil },

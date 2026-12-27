@@ -55,7 +55,7 @@ jobs:
         run: python buildScript/windows/wireguard_smoke.py dist/nf-core-windows/nf-core.exe
       - name: Read-only effective DNS policy
         shell: powershell
-        run: ./source/sing-box/route/nf_dns_policy.ps1
+        run: ./buildScript/windows/test-dns-policy.ps1
       - name: Native Windows route policy diagnostics
         working-directory: source/sing-tun-nf
         shell: pwsh

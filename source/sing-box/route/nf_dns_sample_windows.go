@@ -7,15 +7,15 @@ import (
 	"github.com/sagernet/sing-tun"
 )
 
-// nfSampleWindowsDNSFingerprint uses a DNS-specific strict neighbor
+// nfReadWindowsPhysical uses a DNS-specific strict neighbor
 // lookup. Ordinary sing-box network environment behavior is unchanged.
 // The sample remains passive: a cached MAC is not proof of reachability.
-func nfSampleWindowsDNSFingerprint(owned []string) (string, error) {
+func nfReadWindowsPhysical(owned []string) (string, uint32, error) {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 	v4, v6, err := tun.NFReadWindowsDNSUnderlay(owned)
 	if err != nil {
-		return "", err
+		return "", 0, err
 	}
 	s := nfWindowsDNSSnapshot{Complete: true}
 	for _, p := range []*tun.NFWindowsDNSUnderlay{v4, v6} {
@@ -24,7 +24,7 @@ func nfSampleWindowsDNSFingerprint(owned []string) (string, error) {
 		}
 		mac, err := nfWindowsDNSGatewayHardwareAddress(p.Index, p.LUID, p.Gateway)
 		if err != nil {
-			return "", err
+			return "", 0, err
 		}
 		path := nfWindowsDNSPath{
 			AdapterGUID: p.AdapterGUID, NetworkGUID: p.NetworkGUID,
@@ -39,15 +39,33 @@ func nfSampleWindowsDNSFingerprint(owned []string) (string, error) {
 	}
 	fingerprint := nfWindowsDNSPhysicalFingerprint(s)
 	if fingerprint == "" {
-		return "", fmt.Errorf("%w: incomplete physical identity", tun.ErrNFWindowsDNSUnderlayUnknown)
+		return "", 0, fmt.Errorf("%w: incomplete physical identity", tun.ErrNFWindowsDNSUnderlayUnknown)
 	}
-	policy, err := nfReadWindowsPolicy()
+	selected := v4
+	if selected == nil {
+		selected = v6
+	}
+	return fingerprint, selected.Index, nil
+}
+
+// Bracket the slower DNS Client provider read with fresh native snapshots.
+// Never publish a pre-handover path paired with post-handover suffixes.
+func nfSampleWindowsDNSFingerprint(owned []string) (string, error) {
+	fingerprint, index, err := nfReadWindowsPhysical(owned)
+	if err != nil {
+		return "", err
+	}
+	policy, err := nfReadWindowsPolicy(index)
 	if err != nil {
 		return "", tun.ErrNFWindowsDNSUnderlayUnknown
 	}
-	fingerprint = nfDNSPolicyScope(fingerprint, policy)
-	if fingerprint == "" {
+	scope := nfDNSPolicyScope(fingerprint, policy)
+	if scope == "" {
 		return "", tun.ErrNFWindowsDNSUnderlayUnknown
 	}
-	return fingerprint, nil
+	current, nextIndex, err := nfReadWindowsPhysical(owned)
+	if err != nil || current != fingerprint || index != nextIndex {
+		return "", tun.ErrNFWindowsDNSUnderlayUnknown
+	}
+	return scope, nil
 }

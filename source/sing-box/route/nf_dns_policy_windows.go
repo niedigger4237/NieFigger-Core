@@ -5,6 +5,7 @@ import (
 	_ "embed"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"syscall"
 	"time"
 
@@ -17,7 +18,7 @@ var nfDNSPolicyScript string
 
 // Never search PATH or load user profiles/modules. A blocked provider,
 // timeout or malformed response disables cache admission only.
-func nfReadWindowsPolicy() ([]byte, error) {
+func nfReadWindowsPolicy(index uint32) ([]byte, error) {
 	dir, err := windows.GetSystemDirectory()
 	if err != nil {
 		return nil, err
@@ -25,7 +26,7 @@ func nfReadWindowsPolicy() ([]byte, error) {
 	home := filepath.Join(dir, "WindowsPowerShell", "v1.0")
 	ctx, cancel := context.WithTimeout(context.Background(), 3500*time.Millisecond)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, filepath.Join(home, "powershell.exe"), "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", "& {\n"+nfDNSPolicyScript+"\n} -CoreSample")
+	cmd := exec.CommandContext(ctx, filepath.Join(home, "powershell.exe"), "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", "& {\n"+nfDNSPolicyScript+"\n} -CoreSample -SelectedIndex "+strconv.FormatUint(uint64(index), 10))
 	cmd.Dir = dir
 	cmd.Env = []string{"SystemRoot=" + filepath.Dir(dir), "WINDIR=" + filepath.Dir(dir), "PSModulePath=" + filepath.Join(home, "Modules"), "PATH=" + dir + ";" + home}
 	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
