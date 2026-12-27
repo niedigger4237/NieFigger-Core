@@ -34,15 +34,21 @@ function Get-NFPolicySample($g, $clients, $primary, $ruleCount, $includeDigest) 
 }
 try {
     Import-Module "$PSHOME\Modules\DnsClient\DnsClient.psd1" -ErrorAction Stop
+    if ($CoreSample) { [Console]::WriteLine('@module') }
     $rules = @(DnsClient\Get-DnsClientNrptPolicy -Effective -ErrorAction Stop)
+    if ($CoreSample) { [Console]::WriteLine('@rules') }
     $globalSettings = @(DnsClient\Get-DnsClientGlobalSetting -ErrorAction Stop)
+    if ($CoreSample) { [Console]::WriteLine('@global') }
     $clients = @(DnsClient\Get-DnsClient -ErrorAction Stop | Sort-Object InterfaceIndex)
+    if ($CoreSample) { [Console]::WriteLine('@links') }
     if ($globalSettings.Count -ne 1 -or !$clients.Count) { throw 'Incomplete' }
     if ($CoreSample -and (!$SelectedIndex -or @($clients | Where-Object { $_.InterfaceIndex -eq $SelectedIndex }).Count -ne 1)) {
         throw 'Ambiguous interface'
     }
     $primary = [System.Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().DomainName
+    if ($CoreSample) { [Console]::WriteLine('@primary') }
     $result = Get-NFPolicySample $globalSettings[0] $clients $primary $rules.Count $CoreSample
+    if ($CoreSample) { [Console]::WriteLine('@digest') }
     $result | ConvertTo-Json -Compress
 } catch {
     [Console]::Error.WriteLine('DNS policy unknown. Verify DnsClient availability and permissions.')

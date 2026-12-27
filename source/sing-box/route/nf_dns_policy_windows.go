@@ -41,17 +41,18 @@ func (r *nfPolicyReader) start() error {
 		return err
 	}
 	home := filepath.Join(dir, "WindowsPowerShell", "v1.0")
-	script := "$probe = {\n" + nfDNSPolicyScript + `
+	script := "[Console]::WriteLine('@ready')\n$probe = {\n" + nfDNSPolicyScript + `
 }
 while ($null -ne ($line = [Console]::ReadLine())) {
+    [Console]::WriteLine('@request')
     $response = & $probe -CoreSample -SelectedIndex ([uint32]$line)
     [Console]::WriteLine($response)
 }
 `
 	cmd := exec.Command(filepath.Join(home, "powershell.exe"), "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", script)
 	cmd.Dir = dir
-	cmd.Env = []string{"SystemRoot=" + filepath.Dir(dir), "WINDIR=" + filepath.Dir(dir), "PSModulePath=" + filepath.Join(home, "Modules"), "PATH=" + dir + ";" + home}
-	for _, key := range []string{"TEMP", "TMP", "USERPROFILE", "LOCALAPPDATA", "APPDATA", "ProgramData", "ProgramFiles", "SystemDrive", "COMPUTERNAME", "USERNAME", "USERDOMAIN"} {
+	cmd.Env = []string{"SystemRoot=" + filepath.Dir(dir), "WINDIR=" + filepath.Dir(dir), "PSModulePath=" + filepath.Join(home, "Modules"), "PATH=" + dir + ";" + filepath.Join(dir, "Wbem") + ";" + home}
+	for _, key := range []string{"TEMP", "TMP", "USERPROFILE", "LOCALAPPDATA", "APPDATA", "ProgramData", "ProgramFiles", "SystemDrive", "COMPUTERNAME", "USERNAME", "USERDOMAIN", "PROCESSOR_ARCHITECTURE", "NUMBER_OF_PROCESSORS", "OS", "ProgramW6432", "CommonProgramFiles", "PUBLIC", "ALLUSERSPROFILE", "HOMEDRIVE", "HOMEPATH"} {
 		if v, ok := os.LookupEnv(key); ok {
 			cmd.Env = append(cmd.Env, key+"="+v)
 		}
@@ -87,11 +88,21 @@ func (r *nfPolicyReader) read(index uint32) ([]byte, error) {
 	timer := time.AfterFunc(budget, func() { _ = proc.Kill() })
 	_, err := fmt.Fprintln(r.in, index)
 	var b []byte
-	if err == nil {
+	phase := "start"
+	for err == nil {
 		b, err = r.out.ReadSlice('\n')
+		if err != nil || len(b) == 0 || b[0] != '@' {
+			break
+		}
+		switch strings.TrimSpace(string(b)) {
+		case "@ready", "@request", "@module", "@rules", "@global", "@links", "@primary", "@digest":
+			phase = strings.TrimSpace(string(b))
+		default:
+			err = io.ErrUnexpectedEOF
+		}
 	}
 	if !timer.Stop() {
-		err = os.ErrDeadlineExceeded
+		err = fmt.Errorf("DNS policy %s: %w", phase, os.ErrDeadlineExceeded)
 	}
 	if err != nil {
 		r.close()
