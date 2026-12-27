@@ -16,23 +16,23 @@ import (
 // NFWindowsDNSUnderlay is a read-only candidate, not a routing policy.
 // Interface indices are transient lookup keys, not persistent identities.
 type NFWindowsDNSUnderlay struct {
-	AdapterGUID windows.GUID
-	NetworkGUID windows.GUID
-	Index       uint32
-	LUID        uint64 // transient native cross-check, never a persistent key
-	Gateway     netip.Addr
-	Prefixes    []netip.Prefix
-	DNSServers  []netip.Addr
+	AdapterGUID     windows.GUID
+	NetworkGUID     windows.GUID
+	Index           uint32
+	LUID            uint64 // transient native cross-check, never a persistent key
+	Gateway         netip.Addr
+	Prefixes        []netip.Prefix
+	DNSServers      []netip.Addr
 	AuxiliaryRoutes []string // canonical admitted local auxiliary routes
 }
 
 var ErrNFWindowsDNSUnderlayUnknown = errors.New("Windows DNS underlay unavailable")
 
 type nfWindowsRouteCandidate struct {
-	index uint32
-	luid winipcfg.LUID
+	index   uint32
+	luid    winipcfg.LUID
 	gateway netip.Addr
-	metric uint64
+	metric  uint64
 }
 
 func nfWindowsChooseDNSRoute(candidates []nfWindowsRouteCandidate) (*nfWindowsRouteCandidate, error) {
@@ -207,9 +207,8 @@ func nfWindowsDNSReadPath(route *nfWindowsRouteCandidate, family winipcfg.Addres
 		if !ok {
 			return nil, fmt.Errorf("%w: invalid DNS address", ErrNFWindowsDNSUnderlayUnknown)
 		}
-		// Same legacy placeholder exclusion as upstream local transport.
-		if ip.Is6() && netip.MustParsePrefix("fec0::/10").Contains(ip) {
-			continue
+		if netip.MustParsePrefix("fec0::/10").Contains(ip) || ip.IsLinkLocalUnicast() {
+			return nil, fmt.Errorf("%w: ambiguous resolver", ErrNFWindowsDNSUnderlayUnknown)
 		}
 		result.DNSServers = append(result.DNSServers, ip)
 	}
@@ -244,7 +243,7 @@ func NFReadWindowsDNSUnderlay(owned []string) (ipv4, ipv6 *NFWindowsDNSUnderlay,
 	if r4 == nil && r6 == nil {
 		return nil, nil, fmt.Errorf("%w: no physical default", ErrNFWindowsDNSUnderlayUnknown)
 	}
-	adapters, err := winipcfg.GetAdaptersAddresses(windows.AF_UNSPEC, winipcfg.GAAFlagIncludeGateways | winipcfg.GAAFlagIncludePrefix)
+	adapters, err := winipcfg.GetAdaptersAddresses(windows.AF_UNSPEC, winipcfg.GAAFlagIncludeGateways|winipcfg.GAAFlagIncludePrefix)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -256,6 +255,9 @@ func NFReadWindowsDNSUnderlay(owned []string) (ipv4, ipv6 *NFWindowsDNSUnderlay,
 	if err != nil {
 		return nil, nil, err
 	}
+	if !nfWindowsDNSSingleResolverPath(adapters, ipv4, ipv6) {
+		return nil, nil, fmt.Errorf("%w: ambiguous DNS interfaces", ErrNFWindowsDNSUnderlayUnknown)
+	}
 	// Default selection alone misses split-default and host routes.
 	// The current admission does not support owned TUN exclusions.
 	if len(owned) != 0 {
@@ -264,7 +266,7 @@ func NFReadWindowsDNSUnderlay(owned []string) (ipv4, ipv6 *NFWindowsDNSUnderlay,
 	var auxiliary []string
 	for _, check := range []struct {
 		family winipcfg.AddressFamily
-		path *NFWindowsDNSUnderlay
+		path   *NFWindowsDNSUnderlay
 	}{{windows.AF_INET, ipv4}, {windows.AF_INET6, ipv6}} {
 		if err := nfWindowsDNSCheckRoutePolicy(check.family, check.path, adapters, uint32(value), &auxiliary); err != nil {
 			return nil, nil, err
@@ -273,7 +275,33 @@ func NFReadWindowsDNSUnderlay(owned []string) (ipv4, ipv6 *NFWindowsDNSUnderlay,
 	slices.Sort(auxiliary)
 	auxiliary = slices.Compact(auxiliary)
 	for _, path := range []*NFWindowsDNSUnderlay{ipv4, ipv6} {
-		if path != nil { path.AuxiliaryRoutes = auxiliary }
+		if path != nil {
+			path.AuxiliaryRoutes = auxiliary
+		}
 	}
 	return ipv4, ipv6, nil
+}
+
+// A secondary resolver can participate in Windows multi-homed resolution
+// even without an eligible default route.
+func nfWindowsDNSSingleResolverPath(adapters []*winipcfg.IPAdapterAddresses, v4, v6 *NFWindowsDNSUnderlay) bool {
+	selected := v4
+	if selected == nil {
+		selected = v6
+	}
+	if selected == nil || (v6 != nil && selected.LUID != v6.LUID) {
+		return false
+	}
+	for _, a := range adapters {
+		if a.OperStatus != winipcfg.IfOperStatusUp || uint64(a.LUID) == selected.LUID {
+			continue
+		}
+		if a.IfType != winipcfg.IfTypeSoftwareLoopback && a.IfType != winipcfg.IfTypeEthernetCSMACD {
+			return false
+		}
+		if a.FirstGatewayAddress != nil || a.DNSSuffix() != "" || a.FirstDNSSuffix != nil || !nfWindowsDNSAuxiliaryDefaults(a.FirstDNSServerAddress) {
+			return false
+		}
+	}
+	return true
 }

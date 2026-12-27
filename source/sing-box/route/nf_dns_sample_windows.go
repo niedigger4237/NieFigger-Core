@@ -41,5 +41,13 @@ func nfSampleWindowsDNSFingerprint(owned []string) (string, error) {
 	if fingerprint == "" {
 		return "", fmt.Errorf("%w: incomplete physical identity", tun.ErrNFWindowsDNSUnderlayUnknown)
 	}
+	policy, err := nfReadWindowsPolicy()
+	if err != nil {
+		return "", tun.ErrNFWindowsDNSUnderlayUnknown
+	}
+	fingerprint = nfDNSPolicyScope(fingerprint, policy)
+	if fingerprint == "" {
+		return "", tun.ErrNFWindowsDNSUnderlayUnknown
+	}
 	return fingerprint, nil
 }

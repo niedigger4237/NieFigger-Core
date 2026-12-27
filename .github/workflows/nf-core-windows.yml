@@ -1,7 +1,7 @@
 name: NF Core Windows x64 experiment
 on:
   push:
-    branches: [experiment/nf-core-windows, experiment/windows-s22-sync]
+    branches: [experiment/nf-core-windows, experiment/windows-s22-sync, experiment/windows-dns-policy]
     paths:
       - '.github/workflows/nf-core-windows.yml'
       - 'buildScript/windows/**'
@@ -15,7 +15,7 @@ permissions:
   contents: read
 jobs:
   windows:
-    if: (github.ref == 'refs/heads/experiment/nf-core-windows' || github.ref == 'refs/heads/experiment/windows-s22-sync')
+    if: (github.ref == 'refs/heads/experiment/nf-core-windows' || (github.ref == 'refs/heads/experiment/windows-s22-sync' || github.ref == 'refs/heads/experiment/windows-dns-policy'))
     runs-on: windows-latest
     timeout-minutes: 35
     env:
@@ -53,6 +53,9 @@ jobs:
         run: python buildScript/windows/protocol_smoke.py dist/nf-core-windows/nf-core.exe
       - name: Native Windows WireGuard and AmneziaWG endpoint loopbacks
         run: python buildScript/windows/wireguard_smoke.py dist/nf-core-windows/nf-core.exe
+      - name: Read-only effective DNS policy
+        shell: powershell
+        run: ./source/sing-box/route/nf_dns_policy.ps1
       - name: Native Windows route policy diagnostics
         working-directory: source/sing-tun-nf
         shell: pwsh
@@ -111,7 +114,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
   shared:
-    if: github.ref == 'refs/heads/experiment/windows-s22-sync'
+    if: (github.ref == 'refs/heads/experiment/windows-s22-sync' || github.ref == 'refs/heads/experiment/windows-dns-policy')
     runs-on: ubuntu-latest
     env:
       GOWORK: 'off'

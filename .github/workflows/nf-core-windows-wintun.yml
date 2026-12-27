@@ -1,7 +1,7 @@
 name: NF Core Windows Wintun
 on:
   push:
-    branches: [experiment/nf-core-windows, experiment/windows-s22-sync]
+    branches: [experiment/nf-core-windows, experiment/windows-s22-sync, experiment/windows-dns-policy]
     paths:
       - '.github/workflows/nf-core-windows-wintun.yml'
       - 'source/**'
@@ -29,7 +29,7 @@ env:
 jobs:
   rollback:
     name: Wintun lifecycle and rollback
-    if: ${{ (github.ref == 'refs/heads/experiment/nf-core-windows' || github.ref == 'refs/heads/experiment/windows-s22-sync') && (github.event_name != 'workflow_dispatch' || inputs.stack == 'all') }}
+    if: ${{ (github.ref == 'refs/heads/experiment/nf-core-windows' || (github.ref == 'refs/heads/experiment/windows-s22-sync' || github.ref == 'refs/heads/experiment/windows-dns-policy')) && (github.event_name != 'workflow_dispatch' || inputs.stack == 'all') }}
     runs-on: windows-latest
     timeout-minutes: 15
     steps:
@@ -55,7 +55,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
   stacks:
     name: Wintun / ${{ matrix.stack }}
-    if: (github.ref == 'refs/heads/experiment/nf-core-windows' || github.ref == 'refs/heads/experiment/windows-s22-sync')
+    if: (github.ref == 'refs/heads/experiment/nf-core-windows' || (github.ref == 'refs/heads/experiment/windows-s22-sync' || github.ref == 'refs/heads/experiment/windows-dns-policy'))
     runs-on: windows-latest
     timeout-minutes: 25
     strategy:
