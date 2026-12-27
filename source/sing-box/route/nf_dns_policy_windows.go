@@ -42,7 +42,7 @@ func (r *nfPolicyReader) start() error {
 		return err
 	}
 	home := filepath.Join(dir, "WindowsPowerShell", "v1.0")
-	script := "[Console]::WriteLine('@ready')\n$probe = {\n" + nfDNSPolicyScript + `
+	script := "Import-Module '" + filepath.Join(home, "Modules", "DnsClient", "DnsClient.psd1") + "' -ErrorAction Stop; [Console]::WriteLine('@ready')\n$probe = {\n" + nfDNSPolicyScript + `
 }
 while ($null -ne ($line = [Console]::ReadLine())) {
     [Console]::WriteLine('@request')
@@ -83,7 +83,7 @@ func (r *nfPolicyReader) read(index uint32) ([]byte, error) {
 		if err := r.start(); err != nil {
 			return nil, err
 		}
-		budget = 5500 * time.Millisecond
+		budget = 6500 * time.Millisecond
 	}
 	proc := r.cmd.Process
 	timer := time.AfterFunc(budget, func() { _ = proc.Kill() })

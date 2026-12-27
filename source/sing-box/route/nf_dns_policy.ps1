@@ -33,13 +33,23 @@ function Get-NFPolicySample($g, $clients, $primary, $ruleCount, $includeDigest) 
     return $result
 }
 try {
-    Import-Module "$PSHOME\Modules\DnsClient\DnsClient.psd1" -ErrorAction Stop
+    if (!$CoreSample) { Import-Module "$PSHOME\Modules\DnsClient\DnsClient.psd1" -ErrorAction Stop }
     if ($CoreSample) { [Console]::WriteLine('@module') }
     $rules = @(DnsClient\Get-DnsClientNrptPolicy -Effective -ErrorAction Stop)
     if ($CoreSample) { [Console]::WriteLine('@rules') }
     $globalSettings = @(DnsClient\Get-DnsClientGlobalSetting -ErrorAction Stop)
     if ($CoreSample) { [Console]::WriteLine('@global') }
-    $clients = @(DnsClient\Get-DnsClient -ErrorAction Stop | Sort-Object InterfaceIndex)
+    $clients = @(foreach ($adapter in [System.Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces()) {
+        if ($adapter.OperationalStatus -ne 'Up') { continue }
+        $props = $adapter.GetIPProperties()
+        if ($adapter.Supports([System.Net.NetworkInformation.NetworkInterfaceComponent]::IPv4)) {
+            $index = $props.GetIPv4Properties().Index
+        } else {
+            $index = $props.GetIPv6Properties().Index
+        }
+        [pscustomobject]@{ InterfaceIndex = $index; ConnectionSpecificSuffix = $props.DnsSuffix }
+    })
+    $clients = @($clients | Sort-Object InterfaceIndex)
     if ($CoreSample) { [Console]::WriteLine('@links') }
     if ($globalSettings.Count -ne 1 -or !$clients.Count) { throw 'Incomplete' }
     if ($CoreSample -and (!$SelectedIndex -or @($clients | Where-Object { $_.InterfaceIndex -eq $SelectedIndex }).Count -ne 1)) {
