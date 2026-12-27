@@ -17,13 +17,13 @@ function Invoke-Checked {
 Invoke-Checked { git -C $root merge-base --is-ancestor $baseline HEAD }
 $revision = (git -C $root rev-parse HEAD).Trim()
 if ($LASTEXITCODE -ne 0) { throw 'Cannot determine source revision' }
-if ((go env GOVERSION).Trim() -ne 'go1.26.4') { throw 'Expected Go 1.26.4' }
+if ((go env GOVERSION).Trim() -ne 'go1.26.12') { throw 'Expected Go 1.26.12' }
 if (Test-Path $out) { throw "Remove previous output: $out" }
 New-Item -ItemType Directory -Path $out | Out-Null
 Push-Location $source
 try {
     $modules = go mod edit -json | ConvertFrom-Json
-    if ($LASTEXITCODE -ne 0 -or $modules.Go -ne '1.26.4') { throw 'Unexpected Go module' }
+    if ($LASTEXITCODE -ne 0 -or $modules.Go -ne '1.26.12') { throw 'Unexpected Go module' }
     $expected = @{
         'github.com/sagernet/wireguard-go' = '../wireguard-nf'
         'github.com/sagernet/sing-tun' = '../sing-tun-nf'
@@ -53,7 +53,7 @@ try {
     foreach ($name in $expected.Keys) {
         if (($metadata -join "`n") -notmatch [regex]::Escape($name)) { throw "Missing binary module: $name" }
     }
-    @("release-baseline=$baseline", "source=$revision", "go=1.26.4", "target=windows/amd64", "cgo=0", "tags=$tags", "ldflags=$shared") |
+    @("release-baseline=$baseline", "source=$revision", "go=1.26.12", "target=windows/amd64", "cgo=0", "tags=$tags", "ldflags=$shared") |
         Set-Content -Encoding utf8 (Join-Path $out 'build-info.txt')
     foreach ($module in @('sing-box','wireguard-nf','sing-tun-nf','utls-lx')) {
         $license = Join-Path $root "source/$module/LICENSE"

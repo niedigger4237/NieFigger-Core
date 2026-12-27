@@ -52,6 +52,10 @@ func TestNFWindowsDNSRoutePolicyNativeInventory(t *testing.T) {
 		}
 		for d := a.FirstDNSServerAddress; d != nil; d = d.Next {
 			ip, ok := nfWindowsDNSAddressForAdapter(d.Address, a.IPv6IfIndex)
+			if !ok && d.Address.Sockaddr != nil {
+					raw, err := d.Address.Sockaddr.Sockaddr()
+					t.Logf("DNS raw=%+v err=%v ipv6-index=%d", raw, err, a.IPv6IfIndex)
+				}
 			t.Logf("  luid=%d dns=%s decoded=%t", a.LUID, ip, ok)
 		}
 		for g := a.FirstGatewayAddress; g != nil; g = g.Next {

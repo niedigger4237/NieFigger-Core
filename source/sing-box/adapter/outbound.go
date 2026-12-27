@@ -3,6 +3,7 @@ package adapter
 import (
 	"context"
 	"net/netip"
+	"strings"
 
 	"github.com/sagernet/sing-box/log"
 	"github.com/sagernet/sing-box/option"
@@ -19,6 +20,19 @@ type Outbound interface {
 	Dependencies() []string
 	N.Dialer
 }
+
+// UnsupportedOutboundNetworkError reports a capability mismatch, not a dial failure.
+type UnsupportedOutboundNetworkError struct {
+	Network string
+	Tag     string
+	Cause   error
+}
+
+func (e *UnsupportedOutboundNetworkError) Error() string {
+	return strings.ToUpper(e.Network) + " is not supported by outbound: " + e.Tag
+}
+
+func (e *UnsupportedOutboundNetworkError) Unwrap() error { return e.Cause }
 
 type OutboundWithPreferredRoutes interface {
 	Outbound

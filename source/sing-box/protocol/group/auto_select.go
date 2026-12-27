@@ -209,6 +209,9 @@ func (s *AutoSelect) SelectForConnection(ctx context.Context, network string) (a
 		return nil, fmt.Errorf("%w: group %q inactive", ErrNoEligibleMember, s.Tag())
 	}
 	network = N.NetworkName(network)
+	if network == N.NetworkUDP && len(s.bound.udp) == 0 {
+		return nil, &adapter.UnsupportedOutboundNetworkError{Network: network, Tag: s.Tag(), Cause: ErrNoEligibleMember}
+	}
 	var rotation *smoothRotation
 	if s.plan.weights != nil {
 		s.rotation.Lock()

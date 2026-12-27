@@ -1,7 +1,7 @@
 name: NF Core Windows x64 experiment
 on:
   push:
-    branches: [experiment/nf-core-windows]
+    branches: [experiment/nf-core-windows, experiment/windows-s22-sync]
     paths:
       - '.github/workflows/nf-core-windows.yml'
       - 'buildScript/windows/**'
@@ -15,7 +15,7 @@ permissions:
   contents: read
 jobs:
   windows:
-    if: github.ref == 'refs/heads/experiment/nf-core-windows'
+    if: (github.ref == 'refs/heads/experiment/nf-core-windows' || github.ref == 'refs/heads/experiment/windows-s22-sync')
     runs-on: windows-latest
     timeout-minutes: 35
     env:
@@ -32,7 +32,7 @@ jobs:
           fetch-depth: 0
       - uses: actions/setup-go@v6
         with:
-          go-version: '1.26.4'
+          go-version: '1.26.12'
           cache: false
       - uses: actions/setup-python@v6
         with:
@@ -109,3 +109,22 @@ jobs:
         run: |
           go test -mod=readonly -count=1 -timeout=3m -run '^Test(NF|NieFigger)' -v .
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+  shared:
+    if: github.ref == 'refs/heads/experiment/windows-s22-sync'
+    runs-on: ubuntu-latest
+    env:
+      GOWORK: 'off'
+      GOTOOLCHAIN: local
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.26.12'
+          cache: false
+      - name: Shared DNS, persistence and route regressions
+        working-directory: source/sing-box
+        run: |
+          go test -mod=readonly -race -count=1 -ldflags "$(cat release/LDFLAGS)" -tags 'with_gvisor,with_quic,with_dhcp,with_wireguard,with_utls,with_clash_api,badlinkname,tfogo_checklinkname0' ./experimental/cachefile ./common/nfdnsscope ./dns ./dns/transport/local ./dns/transport/local/systemconfig ./route

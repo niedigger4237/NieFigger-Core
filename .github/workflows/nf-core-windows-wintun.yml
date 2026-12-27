@@ -1,7 +1,7 @@
 name: NF Core Windows Wintun
 on:
   push:
-    branches: [experiment/nf-core-windows]
+    branches: [experiment/nf-core-windows, experiment/windows-s22-sync]
     paths:
       - '.github/workflows/nf-core-windows-wintun.yml'
       - 'source/**'
@@ -29,7 +29,7 @@ env:
 jobs:
   rollback:
     name: Wintun lifecycle and rollback
-    if: ${{ github.ref == 'refs/heads/experiment/nf-core-windows' && (github.event_name != 'workflow_dispatch' || inputs.stack == 'all') }}
+    if: ${{ (github.ref == 'refs/heads/experiment/nf-core-windows' || github.ref == 'refs/heads/experiment/windows-s22-sync') && (github.event_name != 'workflow_dispatch' || inputs.stack == 'all') }}
     runs-on: windows-latest
     timeout-minutes: 15
     steps:
@@ -38,7 +38,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-go@v6
         with:
-          go-version: '1.26.4'
+          go-version: '1.26.12'
           cache: false
       - name: Require elevated disposable Windows runner
         shell: pwsh
@@ -55,7 +55,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
   stacks:
     name: Wintun / ${{ matrix.stack }}
-    if: github.ref == 'refs/heads/experiment/nf-core-windows'
+    if: (github.ref == 'refs/heads/experiment/nf-core-windows' || github.ref == 'refs/heads/experiment/windows-s22-sync')
     runs-on: windows-latest
     timeout-minutes: 25
     strategy:
@@ -70,7 +70,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-go@v6
         with:
-          go-version: '1.26.4'
+          go-version: '1.26.12'
           cache: false
       - name: Require elevated disposable Windows runner
         shell: pwsh
