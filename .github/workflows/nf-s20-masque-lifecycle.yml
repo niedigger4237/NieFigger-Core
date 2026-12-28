@@ -4,6 +4,7 @@ on:
     branches: [experiment/s20-masque-session-lifecycle]
     paths:
       - source/sing-box/transport/masque/**
+      - source/sing-box/protocol/masque/**
       - .github/workflows/nf-s20-masque-lifecycle.yml
   workflow_dispatch:
 permissions:
@@ -33,9 +34,9 @@ jobs:
           cache-dependency-path: source/sing-box/go.sum
       - name: Verify dependency checksums
         run: go mod verify
-      - name: Test mock session lifecycle and existing network reset
+      - name: Test session lifecycle, outbound snapshots and network reset
         run: |
           go test -mod=readonly -race -count=10 -timeout=5m -tags "$NF_TAGS" \
             -ldflags "$(cat release/LDFLAGS)" \
             -run '^(TestNFS20Masque|TestNFMasqueNetworkReset|TestNFMasqueSetupBackoff|TestNFMasqueSetupRetry)' \
-            -v ./transport/masque
+            -v ./transport/masque ./protocol/masque
