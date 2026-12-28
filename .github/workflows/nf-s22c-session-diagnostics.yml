@@ -1,0 +1,61 @@
+name: S22C joint local session diagnostics
+on:
+  push:
+    branches: [experiment/s22c-session-diagnostics]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: nf-s22c-session-diagnostics-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  local-diagnostics:
+    if: github.ref == 'refs/heads/experiment/s22c-session-diagnostics'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      GOTOOLCHAIN: local
+      GOWORK: 'off'
+      NF_TAGS: with_gvisor,with_quic,with_dhcp,with_wireguard,with_utls,with_clash_api,badlinkname,tfogo_checklinkname0,with_masque
+    defaults:
+      run:
+        working-directory: source/sing-box
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.26.12'
+          cache-dependency-path: |
+            source/sing-box/go.sum
+            source/wireguard-nf/go.sum
+      - name: Verify WireGuard dependencies
+        working-directory: source/wireguard-nf
+        run: go mod verify
+      - name: WireGuard authenticated loopback, recovery and passive snapshots
+        working-directory: source/wireguard-nf
+        run: |
+          go test -mod=readonly -race -count=5 -timeout=5m \
+            -run '^(TestNFS20WireGuardLoopbackRoaming|TestNFS22WireGuardLocalSessionObserver|TestNFS22WireGuardPeerSessionSnapshot|TestNieFiggerRecoveryBindConfiguredPort|TestNieFiggerRecoveryNativeBindRollback)$' \
+            -v ./device
+      - name: Verify NF Core dependencies
+        run: go mod verify
+      - name: MASQUE lifecycle and passive snapshots
+        run: |
+          go test -mod=readonly -race -count=10 -timeout=5m -tags "$NF_TAGS" \
+            -ldflags "$(cat release/LDFLAGS)" \
+            -run '^(TestNFS20Masque|TestNFMasqueNetworkReset|TestNFMasqueSetupBackoff|TestNFMasqueSetupRetry)' \
+            -v ./transport/masque ./protocol/masque
+      - name: MASQUE authenticated loopback H2/H3 packet and close regressions
+        run: |
+          go test -mod=readonly -race -count=3 -timeout=3m -tags "$NF_TAGS" \
+            -ldflags "$(cat release/LDFLAGS)" \
+            -run '^TestNFMasque(H2LocalConnectIP|H3LocalConnectIP|H3WrongPeerRejectedBeforeConnect|H3ExchangeTimeout)$' \
+            -v ./transport/masque
+      - name: Joint passive diagnostics and independent provider contracts
+        run: |
+          go test -mod=readonly -race -count=3 -timeout=4m -tags "$NF_TAGS" \
+            -ldflags "$(cat release/LDFLAGS)" \
+            -run '^(TestNFS21MasqueStatus|TestNFS22WireGuard|TestNFS22JointSessionDiagnostics)' \
+            -v ./protocol/masque ./transport/wireguard ./protocol/wireguard ./experimental/libbox
