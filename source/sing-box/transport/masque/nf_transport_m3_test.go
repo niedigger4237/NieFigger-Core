@@ -105,24 +105,33 @@ func TestNFMasqueH2CapsuleBounds(t *testing.T) {
 
 func TestNFMasqueH2LocalConnectIP(t *testing.T) {
 	conf,cert:=nfTLS(t)
+	peerWaiting := make(chan struct{}, 1)
+	peerResult := make(chan error, 1)
 	server:=httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){
 		if r.Method!=http.MethodConnect||r.Header.Get("cf-connect-proto")!="cf-connect-ip"||r.Header.Get("Capsule-Protocol")!="?1"||r.Header.Get("pq-enabled")!="false"||r.ProtoMajor!=2||len(r.TLS.PeerCertificates)!=1{
 			w.WriteHeader(http.StatusBadRequest);return
 		}
 		w.WriteHeader(http.StatusOK);w.(http.Flusher).Flush()
 		reader:=h2DatagramStream{responseBody:r.Body}
+		var peerErr error
+		defer func() { select { case peerResult <- peerErr: default: } }()
 		for i:=0;i<2;i++ {
 			p,err:=reader.ReceiveDatagram(r.Context());if err!=nil{return}
 			if _,err=w.Write(nfCapsule(0,p));err!=nil{return};w.(http.Flusher).Flush()
 		}
+		select { case peerWaiting <- struct{}{}: default: }
+		_, peerErr = reader.ReceiveDatagram(r.Context())
 	}))
 	server.EnableHTTP2=true
 	server.TLS=&tls.Config{Certificates:[]tls.Certificate{cert},ClientAuth:tls.RequireAnyClientCert}
 	server.StartTLS();defer server.Close()
 	ctx,cancel:=context.WithTimeout(t.Context(),5*time.Second);defer cancel()
 	closer,conn,rsp,err:=ConnectTunnel(ctx,nfLoopDialer{},conf,nil,"https://localhost",server.Listener.Addr(),true,nil)
-	if err!=nil||rsp.StatusCode!=200{t.Fatal("H2 connect failed",err)}
-	defer closer.Close();defer conn.Close()
+	if conn != nil { defer conn.Close() }
+	if closer != nil { defer closer.Close() }
+	if err != nil || rsp == nil || rsp.StatusCode != http.StatusOK || closer == nil || conn == nil {
+		t.Fatalf("H2 connect failed: response=%v error=%v", rsp, err)
+	}
 	cancel() // successful CONNECT must outlive its handshake context
 	timer:=time.AfterFunc(5*time.Second,func(){_ = closer.Close()});defer timer.Stop()
 	for _,v6:=range []bool{false,true}{
@@ -133,6 +142,10 @@ func TestNFMasqueH2LocalConnectIP(t *testing.T) {
 		if len(got)!=len(p)||got[pos]!=63{t.Fatal("H2 packet mismatch")}
 	}
 	if conf.NextProtos()[0]!="h3"{t.Fatal("shared ALPN changed")}
+	if !timer.Stop() { t.Fatal("H2 fixture watchdog fired before explicit close") }
+	t.Run("S21C_close_pending_IO", func(t *testing.T) {
+		nfS21AssertSessionClose(t, closer, conn, peerWaiting, peerResult)
+	})
 }
 
 // Reject the listener API to prove the H3 path uses a destination-aware UDP dial.
@@ -148,12 +161,16 @@ func TestNFMasqueH3LocalConnectIP(t *testing.T) {
 	defer udp.Close()
 	const rounds = 12
 	var requests, echoed atomic.Int32
+	peerWaiting := make(chan struct{}, 1)
+	peerResult := make(chan error, 1)
 	server:=http3.Server{TLSConfig:&tls.Config{Certificates:[]tls.Certificate{cert},ClientAuth:tls.RequireAnyClientCert},EnableDatagrams:true,
 		Handler:http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){
 			requests.Add(1)
 			if r.Method!=http.MethodConnect||r.Proto!="cf-connect-ip"||r.TLS==nil||len(r.TLS.PeerCertificates)!=1{w.WriteHeader(400);return}
 			proxy:=connectip.Proxy{}
 			conn,err:=proxy.Proxy(w,&connectip.Request{});if err!=nil{return}
+			var peerErr error
+			defer func() { select { case peerResult <- peerErr: default: } }()
 			defer conn.Close()
 			b:=make([]byte,65535)
 			for i:=0;i<2*rounds;i++ {
@@ -161,7 +178,8 @@ func TestNFMasqueH3LocalConnectIP(t *testing.T) {
 				echoed.Add(1)
 				if _,err=conn.WritePacket(b[:n]);err!=nil{return}
 			}
-			<-r.Context().Done()
+			select { case peerWaiting <- struct{}{}: default: }
+			_, peerErr = conn.ReadPacket(b, true)
 		})}
 	defer server.Close()
 	go func(){_ = server.Serve(udp)}()
@@ -236,6 +254,93 @@ func TestNFMasqueH3LocalConnectIP(t *testing.T) {
 		t.Fatalf("server received %d CONNECT requests, want one", n)
 	}
 	t.Logf("S21B local H3 continuity: %d IPv4/IPv6 packet round trips, one CONNECT, setup cancelled", 2*rounds)
+	if !timer.Stop() { t.Fatal("H3 fixture watchdog fired before explicit close") }
+	t.Run("S21C_close_pending_IO", func(t *testing.T) {
+		nfS21AssertSessionClose(t, closer, conn, peerWaiting, peerResult)
+	})
+}
+
+// nfS21AssertSessionClose checks the production session close contract against
+// two live, idle CONNECT-IP peers. No packet is forwarded outside the fixture.
+func nfS21AssertSessionClose(t *testing.T, closer io.Closer, conn IpConn, peerWaiting <-chan struct{}, peerResult <-chan error) {
+	t.Helper()
+	deadline, cancel := context.WithTimeout(t.Context(), 4*time.Second)
+	defer cancel()
+	select {
+	case <-peerWaiting:
+	case <-deadline.Done():
+		t.Fatal("peer did not reach its final read")
+	}
+
+	started := make(chan struct{})
+	readResult := make(chan error, 1)
+	go func() {
+		close(started)
+		_, err := conn.ReadPacket()
+		readResult <- err
+	}()
+	select {
+	case <-started:
+	case <-deadline.Done():
+		t.Fatal("client read did not start")
+	}
+
+	// Neither peer sends another packet. A read ending before close indicates
+	// that the otherwise live fixture was already broken.
+	pending := time.NewTimer(25 * time.Millisecond)
+	defer pending.Stop()
+	select {
+	case err := <-readResult:
+		t.Fatalf("client read returned before close: %v", err)
+	case err := <-peerResult:
+		t.Fatalf("peer read returned before close: %v", err)
+	case <-pending.C:
+	case <-deadline.Done():
+		t.Fatal("timed out before close")
+	}
+
+	const callers = 4
+	session := &tunnelSession{conn: conn, closer: closer}
+	startClose := make(chan struct{})
+	closeResults := make(chan error, callers)
+	for i := 0; i < callers; i++ {
+		go func() {
+			<-startClose
+			closeResults <- session.close()
+		}()
+	}
+	close(startClose)
+	var first error
+	for i := 0; i < callers; i++ {
+		select {
+		case err := <-closeResults:
+			if i == 0 {
+				first = err
+			} else if (err == nil) != (first == nil) || (first != nil && err.Error() != first.Error()) {
+				t.Fatalf("concurrent close results differ: first=%v current=%v", first, err)
+			}
+		case <-deadline.Done():
+			t.Fatalf("only %d/%d close calls completed", i, callers)
+		}
+	}
+
+	select {
+	case err := <-readResult:
+		if err == nil {
+			t.Fatal("client unexpectedly read a packet after close")
+		}
+	case <-deadline.Done():
+		t.Fatal("client read was not interrupted")
+	}
+	select {
+	case err := <-peerResult:
+		if err == nil {
+			t.Fatal("peer unexpectedly read a packet after close")
+		}
+	case <-deadline.Done():
+		t.Fatal("peer did not finish its blocked read and handler cleanup")
+	}
+	t.Logf("S21C: %d close callers completed; client and peer reads terminated; close result=%v", callers, first)
 }
 
 func TestNFMasqueTransportMismatch(t *testing.T) {
