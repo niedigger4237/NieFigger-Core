@@ -64,7 +64,10 @@ while ($null -ne ($line = [Console]::ReadLine())) {
 			cmd.Env = append(cmd.Env, key+"="+v)
 		}
 	}
-	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
+	// Desktop's signal helper refuses to broadcast Ctrl+C if a third
+	// process is attached. Keep the observer on pipes and in the same
+	// private job, but never let it inherit the Core console.
+	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: windows.CREATE_NO_WINDOW}
 	in, err := cmd.StdinPipe()
 	if err != nil {
 		return err
