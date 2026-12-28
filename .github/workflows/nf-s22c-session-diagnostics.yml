@@ -1,4 +1,4 @@
-name: S24A independent local lifecycle regression
+name: S24B live local session snapshot regression
 on:
   push:
     branches: [experiment/s22c-session-diagnostics]
@@ -45,7 +45,7 @@ jobs:
         run: |
           go test -mod=readonly -race -count=10 -timeout=5m -tags "$NF_TAGS" \
             -ldflags "$(cat release/LDFLAGS)" \
-            -run '^(TestNFS20Masque|TestNFMasqueNetworkReset|TestNFMasqueSetupBackoff|TestNFMasqueSetupRetry)' \
+            -run '^(TestNFS20Masque|TestNFMasqueNetworkReset|TestNFMasqueSetupBackoff|TestNFMasqueSetupRetry|TestNFS24MasqueLiveLoopbackSnapshot)' \
             -v ./transport/masque ./protocol/masque
       - name: MASQUE authenticated loopback H2/H3 packet and close regressions
         run: |
