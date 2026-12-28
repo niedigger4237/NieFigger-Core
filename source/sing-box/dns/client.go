@@ -37,6 +37,7 @@ var (
 var _ adapter.DNSClient = (*Client)(nil)
 
 type Client struct {
+	desktopTTL uint32
 	ctx               context.Context
 	timeout           time.Duration
 	disableCache      bool
@@ -62,6 +63,7 @@ type Client struct {
 }
 
 type ClientOptions struct {
+	DesktopTTL uint32
 	Context           context.Context
 	Timeout           time.Duration
 	DisableCache      bool
@@ -90,6 +92,7 @@ func NewClient(options ClientOptions) *Client {
 		disableExpire:     options.DisableExpire,
 		optimisticTimeout: options.OptimisticTimeout,
 		cacheCapacity:     cacheCapacity,
+		desktopTTL: options.DesktopTTL,
 		clientSubnet:      options.ClientSubnet,
 		initRDRCFunc:      options.RDRC,
 		initDNSCacheFunc:  options.DNSCache,
@@ -601,6 +604,7 @@ func sortAddresses(response4 []netip.Addr, response6 []netip.Addr, strategy C.Do
 }
 
 func (c *Client) storeCache(key dnsCacheKey, message *dns.Msg, timeToLive uint32) {
+	if c.desktopTTL != 0 && timeToLive > c.desktopTTL { timeToLive = c.desktopTTL }
 	if timeToLive == 0 || !c.persistentQuestionCacheAllowed(key.Qclass) {
 		return
 	}

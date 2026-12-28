@@ -96,6 +96,20 @@ func (c *CacheFile) putDNSCache(tx *bbolt.Tx, saveKey saveCacheKey, rawMessage [
 	key := make([]byte, 2+len(saveKey.QuestionName))
 	binary.BigEndian.PutUint16(key, saveKey.QType)
 	copy(key[2:], saveKey.QuestionName)
+	if c.DesktopLimit > 0 && bucket.Get(key) == nil && bucket.Stats().KeyN >= c.DesktopLimit {
+		// Evict the earliest expiry in the same transaction as the insert.
+		var victim []byte
+		var first uint64
+		if err := bucket.ForEach(func(k,v []byte) error {
+			var expiry uint64
+			if len(v) >= 8 { expiry = binary.BigEndian.Uint64(v[:8]) }
+			if victim == nil || expiry < first { victim = k; first = expiry }
+			return nil
+		}); err != nil { return err }
+		if victim != nil {
+			if err := bucket.Delete(append([]byte(nil), victim...)); err != nil { return err }
+		}
+	}
 	return bucket.Put(key, value)
 }
 

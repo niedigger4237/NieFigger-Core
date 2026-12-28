@@ -42,6 +42,7 @@ var (
 var _ adapter.CacheFile = (*CacheFile)(nil)
 
 type CacheFile struct {
+	DesktopLimit int
 	ctx                context.Context
 	logger             logger.Logger
 	path               string
@@ -210,6 +211,9 @@ func (c *CacheFile) optionalDNSLabel() string {
 
 func (c *CacheFile) start() error {
 	if c.optionalWindowsDNSOpen != nil {
+		if c.DesktopLimit > 0 {
+			if err := prepareDesktopDNS(c.path); err != nil { return err }
+		}
 		db, err := c.optionalWindowsDNSOpen(c.path)
 		if err != nil {
 			return err

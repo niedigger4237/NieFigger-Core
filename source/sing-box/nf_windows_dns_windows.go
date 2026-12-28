@@ -15,6 +15,9 @@ import (
 // Initial experimental activation admits one literal loopback wire DNS
 // server and one direct detour, no TUN or external routing dependencies.
 func nfConfigureWindowsDNS(ctx context.Context, options option.Options) (context.Context, error) {
+	if options.DNS != nil && options.DNS.NFDesktopCache != nil {
+		return desktopScope(ctx, options)
+	}
 	if options.DNS == nil || len(options.DNS.Servers) != 1 || len(options.DNS.Rules) != 0 ||
 		len(options.Inbounds) != 0 || len(options.Outbounds) != 1 ||
 		options.NTP != nil || options.Experimental == nil ||

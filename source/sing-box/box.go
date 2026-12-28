@@ -3,6 +3,8 @@ package box
 import (
 	"context"
 	"io"
+	"os"
+	"path/filepath"
 	"time"
 
 	"github.com/sagernet/sing-box/adapter"
@@ -156,6 +158,16 @@ func New(options Options) (*Box, error) {
 
 	ctx = pause.WithDefaultManager(ctx)
 	experimentalOptions := common.PtrValueOrDefault(options.Experimental)
+	if options.DNS != nil && options.DNS.NFDesktopCache != nil {
+		if !options.DNS.NFWindowsPersistentDNS || experimentalOptions.CacheFile != nil {
+			return nil, E.New("desktop DNS cache requires dedicated Windows storage")
+		}
+		// Path and cache ID are internal. The JSON caller cannot redirect a write.
+		baseDir, pathErr := os.Getwd()
+		if pathErr != nil { return nil, pathErr }
+		experimentalOptions.CacheFile = &option.CacheFileOptions{Enabled:true, StoreDNS:true,
+			Path:filepath.Join(baseDir,"data","nf-windows-dns-cache-v1","cache.db"), CacheID:"desktop-v1"}
+	}
 	debugOptions := common.PtrValueOrDefault(experimentalOptions.Debug)
 	err := checkDebugOptions(debugOptions)
 	if err != nil {
@@ -452,6 +464,9 @@ func New(options Options) (*Box, error) {
 	if needCacheFile {
 		cacheFile := cachefile.New(ctx, logFactory.NewLogger("cache-file"), common.PtrValueOrDefault(experimentalOptions.CacheFile))
 		if dnsOptions.NFWindowsPersistentDNS {
+			if dnsOptions.NFDesktopCache != nil {
+				cacheFile.DesktopLimit = dnsOptions.NFDesktopCache.Entries
+			}
 			if err := cacheFile.EnableOptionalWindowsDNS(); err != nil {
 				return nil, E.Cause(err, "admit Windows persistent DNS storage")
 			}
