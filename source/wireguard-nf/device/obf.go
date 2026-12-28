@@ -39,6 +39,7 @@ func newObfChain(spec string) (*obfChain, error) {
 	)
 
 	remaining := spec[:]
+	total := 0
 	for {
 		start := strings.IndexByte(remaining, '<')
 		if start == -1 {
@@ -79,6 +80,12 @@ func newObfChain(spec string) (*obfChain, error) {
 			continue
 		}
 
+		length := o.ObfuscatedLen(0)
+		const maxCPSSize = 65507 // maximum IPv4 UDP payload
+		if length < 0 || length > maxCPSSize-total {
+			return nil, errors.New("invalid CPS packet length")
+		}
+		total += length
 		obfs = append(obfs, o)
 		remaining = remaining[end+1:]
 	}

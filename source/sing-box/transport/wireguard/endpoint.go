@@ -28,6 +28,7 @@ import (
 )
 
 type Endpoint struct {
+	nfAWGInitialGenerator func() ([]byte, error)
 	nfPeerCounterRegistry *chainstats.Registry
 	nfPeerCounterReader *chainstats.Reader
 	options        EndpointOptions
@@ -46,6 +47,35 @@ type Endpoint struct {
 }
 
 func NewEndpoint(options EndpointOptions) (*Endpoint, error) {
+	var initialGenerator func() ([]byte, error)
+	if options.Amnezia != nil {
+		generated, err := nfAWGI1(options.Amnezia.IP, options.Amnezia.ID, options.Amnezia.IB, options.Amnezia.I1)
+		if err != nil {
+			return nil, err
+		}
+		if strings.EqualFold(strings.TrimSpace(options.Amnezia.IP), "quic") {
+			domain := strings.TrimSuffix(options.Amnezia.ID, ".")
+			browser := strings.ToLower(strings.TrimSpace(options.Amnezia.IB))
+			initialGenerator = func() ([]byte, error) {
+				if browser == "" {
+					return nfAWGQUICInitial(domain)
+				}
+				return nfAWGQUICInitialProfile(domain, browser, func(name string, scid []byte) ([]byte, error) {
+					return nfQUICBrowserHello(name, scid, browser)
+				})
+			}
+			// Reject an invalid or oversized ClientHello during endpoint admission.
+			if _, err := initialGenerator(); err != nil {
+				return nil, err
+			}
+		}
+		if generated != "" {
+			// Keep the caller-owned options and explicit legacy CPS unchanged.
+			amnezia := *options.Amnezia
+			amnezia.I1 = generated
+			options.Amnezia = &amnezia
+		}
+	}
 	if options.PrivateKey == "" {
 		return nil, E.New("missing private key")
 	}
@@ -126,6 +156,7 @@ func NewEndpoint(options EndpointOptions) (*Endpoint, error) {
 		return nil, E.Cause(err, "create WireGuard device")
 	}
 	return &Endpoint{
+		nfAWGInitialGenerator: initialGenerator,
 		options:        options,
 		reserved:       reserved,
 		peers:          peers,
@@ -164,6 +195,9 @@ func (e *Endpoint) Start(postStart bool) error {
 	logger := newNFDeviceLogger(e.options.Logger, e.options.Amnezia != nil)
 	wgDevice := device.NewDevice(e.nfRecoveryContext(isUDPListener), e.returnDevice, bind, logger, e.options.Workers, e.options.PreallocatedBuffersPerPool, e.options.DisablePauses)
 	wgDevice.SetNieFiggerReserved(e.reserved)
+	if e.nfAWGInitialGenerator != nil {
+		wgDevice.SetNieFiggerAWGInitialGenerator(e.nfAWGInitialGenerator)
+	}
 	recoveryEnabled := e.nfRecoveryEnabled(isUDPListener)
 	wgDevice.EnableNieFiggerHandshakeDetection(e.options.NFHandshakeDetection && isUDPListener)
 	if e.options.Amnezia != nil {
@@ -301,7 +335,7 @@ func (e *Endpoint) Start(postStart bool) error {
 	err = wgDevice.IpcSet(ipcConf.String())
 	if err != nil {
 		wgDevice.Close()
-		return E.Cause(err, "setup wireguard: \n", ipcConf.String())
+		return E.New("setup wireguard failed") // IPC contains private keys and peer credentials.
 	}
 	e.device = wgDevice
 	// Enable destructive recovery only after successful IPC setup.
