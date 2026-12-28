@@ -1,0 +1,39 @@
+name: S20 WireGuard loopback recovery
+on:
+  push:
+    branches: [experiment/s20-wireguard-roaming]
+    paths:
+      - source/wireguard-nf/**
+      - .github/workflows/nf-s20-wireguard-roaming.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: nf-s20-wireguard-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  loopback-roaming:
+    if: github.ref == 'refs/heads/experiment/s20-wireguard-roaming'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      GOTOOLCHAIN: local
+      GOWORK: 'off'
+    defaults:
+      run:
+        working-directory: source/wireguard-nf
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.26.12'
+          cache-dependency-path: source/wireguard-nf/go.sum
+      - name: Verify dependency checksums
+        run: go mod verify
+      - name: Repeat loopback and native recovery regression tests
+        run: |
+          go test -mod=readonly -race -count=5 -timeout=5m \
+            -run '^(TestNFS20WireGuardLoopbackRoaming|TestNieFiggerRecoveryBindConfiguredPort|TestNieFiggerRecoveryNativeBindRollback)$' \
+            -v ./device
