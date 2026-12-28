@@ -21,7 +21,27 @@ type tunnelSession struct {
 	closer io.Closer
 	once sync.Once
 	err error
+	publishedAt time.Time
+	httpMajor int
 }
+
+// SessionSnapshot reports local CONNECT session state only. A published
+// session is not a guarantee that the remote path passes application traffic.
+type SessionSnapshot struct {
+	State string
+	HTTPMajor int
+	PublishedAt time.Time
+	RetryAt time.Time
+	ConsecutiveSetupFailures uint8
+}
+
+const (
+	SessionNoSession = "no_session"
+	SessionConnecting = "connecting"
+	SessionRetryWait = "retry_wait"
+	SessionPublished = "session_published"
+	SessionCancelled = "cancelled"
+)
 
 func (s *tunnelSession) close() error {
 	s.once.Do(func() {
@@ -57,6 +77,33 @@ type Tunnel struct {
 	setupFailures uint8 // protected by stateMu
 	networkCtx context.Context // protected by stateMu
 	networkCancel context.CancelFunc
+	activeSetup context.Context // protected by stateMu; tied to networkCtx
+}
+
+// SessionSnapshot never starts or waits for a CONNECT attempt and contains no
+// addresses, keys, credentials or raw errors. Cancellation is not a promise
+// that all background worker cleanup has completed.
+func (e *Tunnel) SessionSnapshot() SessionSnapshot {
+	e.stateMu.Lock()
+	defer e.stateMu.Unlock()
+	if e.ctx != nil && e.ctx.Err() != nil {
+		return SessionSnapshot{State: SessionCancelled}
+	}
+	snapshot := SessionSnapshot{
+		State: SessionNoSession,
+		ConsecutiveSetupFailures: e.setupFailures,
+	}
+	if session := e.session; session != nil {
+		snapshot.State = SessionPublished
+		snapshot.HTTPMajor = session.httpMajor
+		snapshot.PublishedAt = session.publishedAt
+	} else if e.activeSetup != nil && e.activeSetup == e.networkCtx && e.networkCtx.Err() == nil {
+		snapshot.State = SessionConnecting
+	} else if e.nextAttempt.After(time.Now()) {
+		snapshot.State = SessionRetryWait
+		snapshot.RetryAt = e.nextAttempt
+	}
+	return snapshot
 }
 
 func NewTunnel(ctx context.Context, logger logger.ContextLogger, options TunnelOptions) (*Tunnel, error) {
@@ -155,6 +202,7 @@ func (e *Tunnel) Close() error {
 		e.stateMu.Lock()
 		session:=e.session
 		e.session=nil
+		e.activeSetup=nil
 		e.stateMu.Unlock()
 		var sessionErr error
 		if session!=nil{sessionErr=session.close()}
@@ -177,6 +225,7 @@ func (e *Tunnel) ResetNetwork() {
 		e.networkCancel()
 	}
 	e.networkCtx, e.networkCancel = nil, nil
+	e.activeSetup = nil
 	session := e.session
 	e.session = nil
 	e.setupFailures = 0
@@ -308,7 +357,17 @@ func (e *Tunnel) getSession() (*tunnelSession,error){
 		} else {
 			connectCtx, cancel = context.WithTimeout(networkCtx, e.handshakeTimeout())
 		}
+		e.stateMu.Lock()
+		if e.networkCtx == networkCtx && networkCtx.Err() == nil {
+			e.activeSetup = networkCtx
+		}
+		e.stateMu.Unlock()
 		closer,conn,rsp,err:=e.connect(connectCtx)
+		e.stateMu.Lock()
+		if e.activeSetup == networkCtx {
+			e.activeSetup = nil
+		}
+		e.stateMu.Unlock()
 		if err==nil&&connectCtx.Err()!=nil{err=connectCtx.Err()}
 		cancel()
 		if err==nil&&(rsp==nil||rsp.StatusCode!=http.StatusOK||conn==nil||closer==nil){
@@ -316,8 +375,12 @@ func (e *Tunnel) getSession() (*tunnelSession,error){
 		}
 		if err==nil{
 			s:=&tunnelSession{conn:conn,closer:closer}
+			if rsp.ProtoMajor == 2 || rsp.ProtoMajor == 3 {
+				s.httpMajor = rsp.ProtoMajor
+			}
 			e.stateMu.Lock()
 			if e.ctx.Err()==nil && networkCtx.Err()==nil{
+				s.publishedAt = time.Now()
 				e.session=s
 				e.setupFailures=0
 				e.nextAttempt=time.Time{}
