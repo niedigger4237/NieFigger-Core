@@ -1,0 +1,37 @@
+name: S35 independent session observation prototype
+on:
+  push:
+    branches: [experiment/s35-session-observer]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  observer:
+    if: github.ref == 'refs/heads/experiment/s35-session-observer'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GOTOOLCHAIN: local
+      GOWORK: 'off'
+      GOPROXY: 'off'
+      GOSUMDB: 'off'
+    defaults:
+      run:
+        working-directory: source/sing-box
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.26.12'
+          cache: false
+      - name: Verify observer source formatting
+        run: |
+          set -euo pipefail
+          gofmt -d experimental/nfsessionobserver
+          test -z "$(gofmt -l experimental/nfsessionobserver)"
+      - name: Observer tests and race detection
+        run: go test -mod=readonly -race -count=10 -timeout=3m -v ./experimental/nfsessionobserver
+      - name: Observer static checks
+        run: go vet -mod=readonly ./experimental/nfsessionobserver
