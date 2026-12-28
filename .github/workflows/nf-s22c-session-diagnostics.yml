@@ -1,4 +1,4 @@
-name: S22C joint local session diagnostics
+name: S24A independent local lifecycle regression
 on:
   push:
     branches: [experiment/s22c-session-diagnostics]
@@ -57,8 +57,33 @@ jobs:
         run: |
           go test -mod=readonly -race -count=3 -timeout=4m -tags "$NF_TAGS" \
             -ldflags "$(cat release/LDFLAGS)" \
-            -run '^(TestNFS21MasqueStatus|TestNFS22WireGuard|TestNFS22JointSessionDiagnostics)' \
+            -run '^(TestNFS21MasqueStatus|TestNFS22WireGuard|TestNFS22JointSessionDiagnostics|TestNFS24)' \
             -v ./protocol/masque ./transport/wireguard ./protocol/wireguard ./experimental/libbox
+      - name: Concurrent independent authenticated loopback fixture regression
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/nf-s24"
+          (
+            cd ../wireguard-nf
+            go test -mod=readonly -race -count=3 -timeout=5m \
+              -run '^(TestNFS20WireGuardLoopbackRoaming|TestNFS22WireGuardLocalSessionObserver)$' \
+              -v ./device
+          ) > "$RUNNER_TEMP/nf-s24/wireguard.log" 2>&1 &
+          wg_pid=$!
+          (
+            go test -mod=readonly -race -count=3 -timeout=5m -tags "$NF_TAGS" \
+              -ldflags "$(cat release/LDFLAGS)" \
+              -run '^TestNFMasque(H2LocalConnectIP|H3LocalConnectIP|H3ExchangeTimeout)$' \
+              -v ./transport/masque
+          ) > "$RUNNER_TEMP/nf-s24/masque.log" 2>&1 &
+          masque_pid=$!
+          wg_status=0
+          masque_status=0
+          wait "$wg_pid" || wg_status=$?
+          wait "$masque_pid" || masque_status=$?
+          cat "$RUNNER_TEMP/nf-s24/wireguard.log"
+          cat "$RUNNER_TEMP/nf-s24/masque.log"
+          test "$wg_status" -eq 0 && test "$masque_status" -eq 0
   feature-compatibility:
     if: github.ref == 'refs/heads/experiment/s22c-session-diagnostics'
     runs-on: ubuntu-latest
@@ -96,7 +121,7 @@ jobs:
           esac
           go test -mod=readonly -race -count=3 -timeout=4m -tags "$tags" \
             -ldflags "$(cat release/LDFLAGS)" \
-            -run '^(TestNFS21MasqueStatus|TestNFS22WireGuard|TestNFS22JointSessionDiagnostics|TestNFS22D)' \
+            -run '^(TestNFS21MasqueStatus|TestNFS22WireGuard|TestNFS22JointSessionDiagnostics|TestNFS22D|TestNFS24)' \
             -v ./experimental/libbox
   java-binding-contract:
     if: github.ref == 'refs/heads/experiment/s22c-session-diagnostics'
