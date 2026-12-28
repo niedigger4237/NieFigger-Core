@@ -37,6 +37,12 @@ func (t *nfS20CaptureTUN) Write(bufs [][]byte, offset int) (int, error) {
 
 func nfS20LocalDevice(t *testing.T, name, privateKey, peerKey, allowed string) (*device.Device, *nfS20CaptureTUN) {
 	t.Helper()
+	return nfS22LocalDeviceObserved(t, name, privateKey, peerKey, allowed, nil)
+}
+
+// Install an optional read-only observer before peer creation and startup.
+func nfS22LocalDeviceObserved(t *testing.T, name, privateKey, peerKey, allowed string, observer device.PeerSessionStateFunc) (*device.Device, *nfS20CaptureTUN) {
+	t.Helper()
 	virtual := &nfS20CaptureTUN{
 		testTUN: &testTUN{
 			name: name,
@@ -48,6 +54,9 @@ func nfS20LocalDevice(t *testing.T, name, privateKey, peerKey, allowed string) (
 	}
 	d := device.NewDevice(context.Background(), virtual, conn.NewStdNetBind(nil), device.NewLogger(device.LogLevelError, name+": "), 0, 0, true)
 	t.Cleanup(d.Close)
+	if observer != nil {
+		d.SetSessionStateFunc(observer)
+	}
 	if err := d.IpcSet("private_key=" + privateKey + "\npublic_key=" + peerKey + "\nallowed_ip=" + allowed); err != nil {
 		t.Fatal(err)
 	}

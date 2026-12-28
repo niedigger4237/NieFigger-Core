@@ -35,5 +35,5 @@ jobs:
       - name: Repeat loopback and native recovery regression tests
         run: |
           go test -mod=readonly -race -count=5 -timeout=5m \
-            -run '^(TestNFS20WireGuardLoopbackRoaming|TestNieFiggerRecoveryBindConfiguredPort|TestNieFiggerRecoveryNativeBindRollback)$' \
+            -run '^(TestNFS20WireGuardLoopbackRoaming|TestNFS22WireGuardLocalSessionObserver|TestNieFiggerRecoveryBindConfiguredPort|TestNieFiggerRecoveryNativeBindRollback)$' \
             -v ./device
