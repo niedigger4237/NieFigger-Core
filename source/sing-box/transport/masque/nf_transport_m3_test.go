@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -145,15 +146,19 @@ func TestNFMasqueH3LocalConnectIP(t *testing.T) {
 	udp,err:=net.ListenUDP("udp4",&net.UDPAddr{IP:net.IPv4(127,0,0,1)})
 	if err!=nil{t.Fatal(err)}
 	defer udp.Close()
+	const rounds = 12
+	var requests, echoed atomic.Int32
 	server:=http3.Server{TLSConfig:&tls.Config{Certificates:[]tls.Certificate{cert},ClientAuth:tls.RequireAnyClientCert},EnableDatagrams:true,
 		Handler:http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){
+			requests.Add(1)
 			if r.Method!=http.MethodConnect||r.Proto!="cf-connect-ip"||r.TLS==nil||len(r.TLS.PeerCertificates)!=1{w.WriteHeader(400);return}
 			proxy:=connectip.Proxy{}
 			conn,err:=proxy.Proxy(w,&connectip.Request{});if err!=nil{return}
 			defer conn.Close()
 			b:=make([]byte,65535)
-			for i:=0;i<2;i++ {
+			for i:=0;i<2*rounds;i++ {
 				n,err:=conn.ReadPacket(b,true);if err!=nil{return}
+				echoed.Add(1)
 				if _,err=conn.WritePacket(b[:n]);err!=nil{return}
 			}
 			<-r.Context().Done()
@@ -164,20 +169,73 @@ func TestNFMasqueH3LocalConnectIP(t *testing.T) {
 	var local net.Addr
 	var stages, diagnostics []string
 	closer,conn,rsp,err:=connectTunnel(ctx,nfConnectedUDPDialer{},conf,tunnelQUICConfig(0,0),"https://localhost",udp.LocalAddr(),false,nil,func(addr net.Addr){local=addr},h3ExchangeOptions{stage:func(s string){stages=append(stages,s)},diagnostic:func(s string){diagnostics=append(diagnostics,s)}})
+	if conn != nil {
+		defer conn.Close()
+	}
+	if closer != nil {
+		defer closer.Close()
+	}
 	if got:=strings.Join(diagnostics,"|"); !strings.Contains(got,"phase=settings_ready") || !strings.Contains(got,"settings_created=1") || !strings.Contains(got,"phase=connect_ready") || !strings.Contains(got,"udp_observed=true") {t.Fatalf("missing setup trace: %s",got)}
 	if got:=strings.Join(stages,"|");got!="QUIC ready|waiting HTTP/3 SETTINGS|HTTP/3 SETTINGS ready|CONNECT-IP request/response|CONNECT-IP HTTP 200; advertising routes|CONNECT-IP routes ready"{t.Fatalf("H3 stages: %s",got)}
 	if a,ok:=local.(*net.UDPAddr); !ok || a.Port==0 { t.Fatalf("missing actual H3 UDP local endpoint: %v",local) }
-	if err!=nil||rsp.StatusCode!=200{t.Fatal("H3 connect failed",err)}
-	defer closer.Close();defer conn.Close()
-	cancel()
-	timer:=time.AfterFunc(8*time.Second,func(){_ = closer.Close()});defer timer.Stop()
-	for _,v6:=range []bool{false,true}{
-		p:=nfPacket(v6)
-		if _,err:=conn.WritePacket(p);err!=nil{t.Fatal(err)}
-		got,err:=conn.ReadPacket();if err!=nil{t.Fatal(err)}
-		pos:=8;if v6{pos=7}
-		if len(got)!=len(p)||got[pos]!=62{t.Fatal("H3 packet mismatch")}
+	if err != nil || rsp == nil || rsp.StatusCode != http.StatusOK || closer == nil || conn == nil {
+		t.Fatalf("H3 connect failed: response=%v error=%v", rsp, err)
 	}
+	timer := time.AfterFunc(8*time.Second, func() { _ = closer.Close() })
+	defer timer.Stop()
+
+	// S21B: distinguish an ongoing packet exchange from repeated CONNECT setup.
+	// This is a single local path, not a migration or public VPN test.
+	exchange := func(t *testing.T, first, last int) {
+		t.Helper()
+		for round := first; round < last; round++ {
+			for family, v6 := range []bool{false, true} {
+				p := nfPacket(v6)
+				pos, addrStart, udpStart := 8, 12, 20
+				if v6 {
+					pos, addrStart, udpStart = 7, 8, 40
+				}
+				// Unique UDP source port for every synthetic packet. The IP
+				// header checksum is unaffected by this transport field.
+				binary.BigEndian.PutUint16(p[udpStart:udpStart+2], uint16(1024+round*2+family))
+				if _, err := conn.WritePacket(p); err != nil {
+					t.Fatalf("round %d IPv6=%t: write: %v", round, v6, err)
+				}
+				got, err := conn.ReadPacket()
+				if err != nil {
+					t.Fatalf("round %d IPv6=%t: read: %v", round, v6, err)
+				}
+				if len(got) != len(p) || got[pos] != 62 || !bytes.Equal(got[addrStart:], p[addrStart:]) {
+					t.Fatalf("round %d IPv6=%t: H3 packet identity mismatch", round, v6)
+				}
+				if n := requests.Load(); n != 1 {
+					t.Fatalf("round %d: expected one CONNECT, got %d", round, n)
+				}
+			}
+		}
+	}
+
+	if !t.Run("S21B_before_setup_cancel", func(t *testing.T) {
+		exchange(t, 0, 1)
+	}) {
+		return
+	}
+	cancel()
+	if !errors.Is(ctx.Err(), context.Canceled) {
+		t.Fatalf("setup context was not cancelled: %v", ctx.Err())
+	}
+	if !t.Run("S21B_after_setup_cancel", func(t *testing.T) {
+		exchange(t, 1, rounds)
+	}) {
+		return
+	}
+	if n := echoed.Load(); n != 2*rounds {
+		t.Fatalf("server echoed %d packets, want %d", n, 2*rounds)
+	}
+	if n := requests.Load(); n != 1 {
+		t.Fatalf("server received %d CONNECT requests, want one", n)
+	}
+	t.Logf("S21B local H3 continuity: %d IPv4/IPv6 packet round trips, one CONNECT, setup cancelled", 2*rounds)
 }
 
 func TestNFMasqueTransportMismatch(t *testing.T) {
