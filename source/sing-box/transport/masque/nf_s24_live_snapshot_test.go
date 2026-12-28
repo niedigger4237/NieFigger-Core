@@ -8,6 +8,8 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -153,6 +155,22 @@ func TestNFS24MasqueLiveLoopbackSnapshot(t *testing.T) {
 					t.Fatalf("published snapshot = %+v, attempts=%d", got, attempts.Load())
 				}
 			}
+			// S26B runs only the HTTP/3 subtest with this optional barrier.
+			// Wait for an unrelated authenticated loopback WireGuard fixture.
+			// Neither connection is used to transport packets of the other.
+			barrier := os.Getenv("NF_S26B_LOCAL_TEST_DIR")
+			if major == 3 && barrier != "" {
+				nfS26BMark(t, barrier, "masque_ready")
+				nfS26BWait(t, barrier, "wireguard_ready")
+				if got := nfS20ReadSnapshot(t, e); got.State != SessionPublished || got.HTTPMajor != 3 {
+					t.Fatalf("local MASQUE was not published at synchronized checkpoint: %+v", got)
+				}
+				select {
+				case err := <-peerDone:
+					t.Fatalf("local MASQUE peer ended before explicit retirement: %v", err)
+				default:
+				}
+			}
 			// Retirement is explicit. Do not claim that a cancelled snapshot
 			// alone proves the peer closed; also wait for its pending I/O.
 			if err := e.Close(); err != nil {
@@ -172,6 +190,39 @@ func TestNFS24MasqueLiveLoopbackSnapshot(t *testing.T) {
 			if attempts.Load() != 1 {
 				t.Fatalf("passive observation or close initiated another connection: %d", attempts.Load())
 			}
+			if major == 3 && barrier != "" {
+				nfS26BMark(t, barrier, "masque_closed")
+				t.Log("S26B: independent local MASQUE fixture closed and peer read ended")
+			}
 		})
+	}
+}
+
+// These markers coordinate two independent test processes in a fresh CI-only
+// directory. They never influence a transport, endpoint, or packet path.
+func nfS26BMark(t *testing.T, dir, marker string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(dir, marker), []byte("ready\n"), 0600); err != nil {
+		t.Fatalf("local fixture marker %s: %v", marker, err)
+	}
+}
+
+func nfS26BWait(t *testing.T, dir, marker string) {
+	t.Helper()
+	deadline := time.NewTimer(20 * time.Second)
+	defer deadline.Stop()
+	tick := time.NewTicker(10 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		if _, err := os.Stat(filepath.Join(dir, marker)); err == nil {
+			return
+		} else if !os.IsNotExist(err) {
+			t.Fatalf("local fixture marker %s: %v", marker, err)
+		}
+		select {
+		case <-tick.C:
+		case <-deadline.C:
+			t.Fatalf("timed out waiting for independent fixture marker %s", marker)
+		}
 	}
 }

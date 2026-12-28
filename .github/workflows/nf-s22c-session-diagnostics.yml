@@ -1,4 +1,4 @@
-name: S26A local unavailable-peer safety regression
+name: S26B synchronized independent local lifecycle
 on:
   push:
     branches: [experiment/s22c-session-diagnostics]
@@ -84,6 +84,37 @@ jobs:
           cat "$RUNNER_TEMP/nf-s24/wireguard.log"
           cat "$RUNNER_TEMP/nf-s24/masque.log"
           test "$wg_status" -eq 0 && test "$masque_status" -eq 0
+      - name: Synchronized independent local fixture retirement
+        run: |
+          set -euo pipefail
+          root="$(mktemp -d "$RUNNER_TEMP/nf-s26b.XXXXXX")"
+          trap 'rm -rf "$root"' EXIT
+          (cd ../wireguard-nf && go test -mod=readonly -race -c -o "$root/wireguard.test" ./device)
+          go test -mod=readonly -race -c -tags "$NF_TAGS" -ldflags "$(cat release/LDFLAGS)" -o "$root/masque.test" ./transport/masque
+          for round in 1 2 3; do
+            dir="$root/round-$round"
+            mkdir "$dir"
+            (
+              cd ../wireguard-nf/device
+              NF_S26B_LOCAL_TEST_DIR="$dir" "$root/wireguard.test" -test.v -test.timeout=60s \
+                -test.run '^TestNFS22WireGuardLocalSessionObserver$'
+            ) > "$dir/wireguard.log" 2>&1 &
+            wg_pid=$!
+            (
+              cd transport/masque
+              NF_S26B_LOCAL_TEST_DIR="$dir" "$root/masque.test" -test.v -test.timeout=60s \
+                -test.run '^TestNFS24MasqueLiveLoopbackSnapshot$/^HTTP3$'
+            ) > "$dir/masque.log" 2>&1 &
+            masque_pid=$!
+            wg_status=0
+            masque_status=0
+            wait "$wg_pid" || wg_status=$?
+            wait "$masque_pid" || masque_status=$?
+            cat "$dir/masque.log"
+            cat "$dir/wireguard.log"
+            test "$wg_status" -eq 0 && test "$masque_status" -eq 0 || exit 1
+            test -f "$dir/masque_ready" && test -f "$dir/wireguard_ready" && test -f "$dir/masque_closed" && test -f "$dir/wireguard_after_other_close" || exit 1
+          done
   feature-compatibility:
     if: github.ref == 'refs/heads/experiment/s22c-session-diagnostics'
     runs-on: ubuntu-latest
