@@ -20,7 +20,26 @@ import (
 // A strictly local integration test of the pinned QUIC transport, not a WARP
 // or proxy test. Every socket is bound to loopback and the peer certificate is
 // generated and trusted only within this test.
+type nfS20SilentLocalPacketConn struct {
+	net.PacketConn
+}
+
+// Only used on a loopback socket by the negative test. Simulate complete
+// loss on a candidate path without depending on firewall rules or a peer.
+func (c nfS20SilentLocalPacketConn) WriteTo(b []byte, _ net.Addr) (int, error) {
+	return len(b), nil
+}
+
 func TestNFS20MasqueQUICLoopbackPath(t *testing.T) {
+	nfS20QUICLoopbackPath(t, false)
+}
+
+func TestNFS20MasqueQUICLoopbackRejectedPath(t *testing.T) {
+	nfS20QUICLoopbackPath(t, true)
+}
+
+func nfS20QUICLoopbackPath(t *testing.T, rejectCandidate bool) {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 	defer cancel()
 
@@ -61,20 +80,24 @@ func TestNFS20MasqueQUICLoopbackPath(t *testing.T) {
 		NextProtos: []string{alpn},
 		MinVersion: tls.VersionTLS13,
 	}
-	openLocal := func() (*quic.Transport, *net.UDPConn) {
+	openLocal := func(silent bool) (*quic.Transport, *net.UDPConn) {
 		t.Helper()
 		socket, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
 		if err != nil {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { _ = socket.Close() })
-		transport := &quic.Transport{Conn: socket}
+		var packetConn net.PacketConn = socket
+		if silent {
+			packetConn = nfS20SilentLocalPacketConn{PacketConn: socket}
+		}
+		transport := &quic.Transport{Conn: packetConn}
 		t.Cleanup(func() { _ = transport.Close() })
 		return transport, socket
 	}
-	serverTransport, serverSocket := openLocal()
-	firstTransport, firstSocket := openLocal()
-	nextTransport, nextSocket := openLocal()
+	serverTransport, serverSocket := openLocal(false)
+	firstTransport, firstSocket := openLocal(false)
+	nextTransport, nextSocket := openLocal(rejectCandidate)
 	config := func() *quic.Config {
 		return &quic.Config{
 			EnableDatagrams: true,
@@ -136,11 +159,28 @@ func TestNFS20MasqueQUICLoopbackPath(t *testing.T) {
 	if err := path.Switch(); !errors.Is(err, quic.ErrPathNotValidated) {
 		t.Fatalf("unvalidated path was not rejected: %v", err)
 	}
-	if err := path.Probe(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if err := path.Switch(); err != nil {
-		t.Fatal(err)
+	expectedPeer := nextSocket.LocalAddr().String()
+	if rejectCandidate {
+		probeCtx, cancelProbe := context.WithTimeout(ctx, 400*time.Millisecond)
+		probeErr := path.Probe(probeCtx)
+		cancelProbe()
+		if !errors.Is(probeErr, context.DeadlineExceeded) {
+			t.Fatalf("silent path validation: %v", probeErr)
+		}
+		if err := path.Switch(); !errors.Is(err, quic.ErrPathNotValidated) {
+			t.Fatalf("failed path was not rejected: %v", err)
+		}
+		if err := path.Close(); err != nil {
+			t.Fatalf("abandon candidate: %v", err)
+		}
+		expectedPeer = firstSocket.LocalAddr().String()
+	} else {
+		if err := path.Probe(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if err := path.Switch(); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if _, err := stream.Write([]byte("after")); err != nil {
 		t.Fatal(err)
@@ -150,8 +190,8 @@ func TestNFS20MasqueQUICLoopbackPath(t *testing.T) {
 		t.Fatal(err)
 	}
 	readString(stream, "reply")
-	if got := server.RemoteAddr().String(); got != nextSocket.LocalAddr().String() {
-		t.Fatalf("peer did not adopt validated local address: %s", got)
+	if got := server.RemoteAddr().String(); got != expectedPeer {
+		t.Fatalf("unexpected peer after path validation: got %s want %s", got, expectedPeer)
 	}
 	if err := client.SendDatagram([]byte("local-datagram")); err != nil {
 		t.Fatal(err)
@@ -162,5 +202,18 @@ func TestNFS20MasqueQUICLoopbackPath(t *testing.T) {
 	}
 	if string(datagram) != "local-datagram" {
 		t.Fatalf("unexpected datagram: %q", datagram)
+	}
+	if err := client.CloseWithError(0, "local test complete"); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-client.Context().Done():
+	case <-ctx.Done():
+		t.Fatal("client did not stop")
+	}
+	select {
+	case <-server.Context().Done():
+	case <-ctx.Done():
+		t.Fatal("server did not stop")
 	}
 }
