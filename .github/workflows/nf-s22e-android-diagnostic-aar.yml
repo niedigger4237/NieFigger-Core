@@ -1,0 +1,101 @@
+name: S22E Android diagnostic AAR
+on:
+  push:
+    branches: [experiment/s22c-session-diagnostics]
+    paths:
+      - .github/workflows/nf-s22e-android-diagnostic-aar.yml
+      - buildScript/december/check_nf_s22e_android_aar.py
+      - source/sing-box/adapter/nf_*session_status.go
+      - source/sing-box/experimental/libbox/nf_*session_status*.go
+      - source/sing-box/protocol/masque/nf_*session_status*.go
+      - source/sing-box/protocol/wireguard/nf_*session_status*.go
+      - source/sing-box/transport/wireguard/nf_*session_status*.go
+      - source/wireguard-nf/device/nf_s22_peer_session_snapshot*.go
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: nf-s22e-android-aar-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  diagnostic-aar:
+    if: github.ref == 'refs/heads/experiment/s22c-session-diagnostics'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      GOTOOLCHAIN: local
+      GOWORK: 'off'
+      NF_TAGS: with_gvisor,with_quic,with_wireguard,with_utls,with_clash_api,badlinkname,tfogo_checklinkname0,with_masque
+      NDK_VERSION: '28.0.13004108'
+    defaults:
+      run:
+        working-directory: source/sing-box
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.26.12'
+          cache-dependency-path: |
+            source/sing-box/go.sum
+            source/wireguard-nf/go.sum
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Bootstrap Android SDK command-line tools
+        uses: android-actions/setup-android@v4.0.3
+        with:
+          cmdline-tools-version: '11076708'
+          packages: ''
+          log-accepted-android-sdk-licenses: false
+      - name: Install the existing NF Core pinned Android toolchain
+        run: |
+          set -euo pipefail
+          sdkmanager "ndk;$NDK_VERSION" 'platforms;android-36' 'build-tools;36.0.0'
+          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          NDK_PATH="$SDK/ndk/$NDK_VERSION"
+          test -f "$SDK/platforms/android-36/android.jar"
+          test -f "$NDK_PATH/source.properties"
+          grep -Eq '^Pkg\.Revision[[:space:]]*=[[:space:]]*28\.0\.13004108[[:space:]]*$' "$NDK_PATH/source.properties"
+          echo "ANDROID_NDK_HOME=$NDK_PATH" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_ROOT=$NDK_PATH" >> "$GITHUB_ENV"
+          echo "NDK=$NDK_PATH" >> "$GITHUB_ENV"
+      - name: Verify source dependency checksums
+        run: go mod verify
+      - name: Install pinned mobile binding tools
+        run: |
+          mkdir -p "$RUNNER_TEMP/nf-s22e-tools"
+          GOBIN="$RUNNER_TEMP/nf-s22e-tools" go install github.com/sagernet/gomobile/cmd/gomobile@v0.1.13
+          GOBIN="$RUNNER_TEMP/nf-s22e-tools" go install github.com/sagernet/gomobile/cmd/gobind@v0.1.13
+          echo "$RUNNER_TEMP/nf-s22e-tools" >> "$GITHUB_PATH"
+      - name: Build isolated ARM64 diagnostic libbox AAR
+        run: |
+          set -euo pipefail
+          mkdir -p "$GITHUB_WORKSPACE/dist/nf-s22e"
+          gomobile bind -v -target android/arm64 -androidapi 24 \
+            -javapkg=io.nekohasekai -libname=box -trimpath -buildvcs=false \
+            -tags "$NF_TAGS" -ldflags "$(cat release/LDFLAGS)" \
+            -o "$GITHUB_WORKSPACE/dist/nf-s22e/libbox-s22e-arm64.aar" \
+            ./experimental/libbox
+          git -C "$GITHUB_WORKSPACE" diff --exit-code -- source/sing-box/go.mod source/sing-box/go.sum source/wireguard-nf/go.mod source/wireguard-nf/go.sum
+      - name: Verify compiled Java API, AAR layout and native ARM64 ELF
+        run: |
+          set -euo pipefail
+          out="$GITHUB_WORKSPACE/dist/nf-s22e"
+          python3 "$GITHUB_WORKSPACE/buildScript/december/check_nf_s22e_android_aar.py" \
+            "$out/libbox-s22e-arm64.aar" "$out/android-api-contract.json"
+          {
+            printf 'source=%s\n' "$GITHUB_SHA"
+            printf 'target=android/arm64\napi=24\nndk=%s\n' "$NDK_VERSION"
+            printf 'go=%s\ngomobile=v0.1.13\n' "$(go env GOVERSION)"
+            printf 'tags=%s\n' "$NF_TAGS"
+            printf 'scope=diagnostic-only, not production feature parity or physical acceptance\n'
+          } > "$out/build-info.txt"
+          (cd "$out" && sha256sum libbox-s22e-arm64.aar android-api-contract.json build-info.txt > SHA256SUMS && sha256sum -c SHA256SUMS)
+      - uses: actions/upload-artifact@v6
+        with:
+          name: nf-s22e-android-diagnostic-arm64
+          path: dist/nf-s22e/
+          if-no-files-found: error
