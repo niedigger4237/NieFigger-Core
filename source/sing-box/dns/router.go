@@ -92,7 +92,12 @@ func NewRouter(ctx context.Context, logFactory log.Factory, options option.DNSOp
 			persistentContext = func() (uint64, string) { return 0, "" }
 		}
 	}
+	var desktopTTL uint32
+	if cache := options.NFDesktopCache; cache != nil {
+		desktopTTL = uint32(cache.TTL)
+	}
 	router.client = NewClient(ClientOptions{
+		DesktopTTL: desktopTTL,
 		PersistentNetworkContext: persistentContext,
 		PersistentWindowsNamespace: options.NFWindowsPersistentDNS,
 		Context:           ctx,

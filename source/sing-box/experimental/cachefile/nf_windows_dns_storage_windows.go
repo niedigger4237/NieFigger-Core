@@ -1,6 +1,7 @@
 package cachefile
 
 import (
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"os"
@@ -408,4 +409,34 @@ func nfWindowsDNSWalk(path string, prepare bool) (*os.File, error) {
 		return file, nil
 	}
 	return nil, os.ErrInvalid
+}
+
+func prepareDesktopDNS(path string) error { return PrepareWindowsDNSStorage(path) }
+
+// DesktopCache operates only on the pre-existing, exclusive private database.
+// Never create or truncate a database during inspection or recovery.
+func DesktopCache(clear bool) (int,error) {
+	dir,err:=os.Getwd()
+	if err!=nil { return 0,err }
+	path:=filepath.Join(dir,"data",nfWindowsDNSCacheDir,"cache.db")
+	db,err:=nfOpenWindowsDNSDatabase(path)
+	if err!=nil{return 0,err}
+	defer db.Close()
+	count:=0
+	access:=db.View
+	if clear {access=db.Update}
+	err=access(func(tx *bbolt.Tx) error {
+		parent:=tx.Bucket([]byte("\x00desktop-v1"))
+		if parent==nil {return nil}
+		root:=parent.Bucket(bucketDNSCache)
+		if root==nil {return nil}
+		if clear {return parent.DeleteBucket(bucketDNSCache)}
+		return root.ForEachBucket(func(k []byte)error{
+			return root.Bucket(k).ForEach(func(_,v []byte)error{
+				if len(v)>=8 && int64(binary.BigEndian.Uint64(v[:8]))>time.Now().Unix(){ count++ }
+				return nil
+			})
+		})
+	})
+	return count,err
 }

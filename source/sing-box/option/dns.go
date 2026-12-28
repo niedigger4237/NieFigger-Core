@@ -59,7 +59,15 @@ func (o DNSOptions) DescribeSchema(builder schema.Builder) (*schema.Node, error)
 	})
 }
 
+type NFDesktopCache struct {
+	Entries int    `json:"entries"`
+	TTL int        `json:"ttl"`
+	Profile string `json:"profile"`
+	Revision string `json:"revision"`
+}
+
 type DNSClientOptions struct {
+	NFDesktopCache *NFDesktopCache `json:"nf_desktop_cache,omitempty"`
 	NFRootPersistentDNS bool `json:"nf_root_persistent_dns,omitempty"`
 	NFWindowsPersistentDNS bool `json:"nf_windows_persistent_dns,omitempty"`
 	Strategy         DomainStrategy        `json:"strategy,omitempty"`
