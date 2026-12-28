@@ -221,11 +221,12 @@ func nfWindowsDNSReadAuxiliaryRoute(row nfWindowsDNSPolicyRoute, protocol winipc
 // Read-only conservative admission for the current single-underlay
 // experimental mode. Do not use the default-route disable flag to ignore
 // more-specific routes. No route or interface is changed by this check.
-func nfWindowsDNSCheckRoutePolicy(family winipcfg.AddressFamily, path *NFWindowsDNSUnderlay, adapters []*winipcfg.IPAdapterAddresses, compartment uint32, auxiliary *[]string) error {
+func nfWindowsDNSCheckRoutePolicy(family winipcfg.AddressFamily, path *NFWindowsDNSUnderlay, adapters []*winipcfg.IPAdapterAddresses, compartment uint32, auxiliary *[]string, physical *NFWindowsDNSUnderlay) error {
 	rows, err := winipcfg.GetIPForwardTable2(family)
 	if err != nil {
 		return err
 	}
+	var site nfDNSULASet
 	defaultSeen := false
 	for _, row := range rows {
 		if row.ValidLifetime == 0 {
@@ -262,6 +263,11 @@ func nfWindowsDNSCheckRoutePolicy(family winipcfg.AddressFamily, path *NFWindows
 			prefix:prefix,nextHop:hop,index:row.InterfaceIndex,luid:uint64(row.InterfaceLUID),
 		}
 		if !nfWindowsDNSAdmitPolicyRoute(candidate,path) {
+			if family == windows.AF_INET6 && path == nil && physical != nil &&
+				ifrow.InterfaceGUID == physical.AdapterGUID && ifrow.NetworkGUID == physical.NetworkGUID &&
+				site.collect(candidate, row.Protocol, row.Origin, physical) {
+				continue
+			}
 			identity, ok, reason := nfWindowsDNSReadAuxiliaryRoute(candidate, row.Protocol, row.Origin, ifrow, adapters, compartment)
 			if ok {
 				*auxiliary = append(*auxiliary, identity)
@@ -281,6 +287,13 @@ func nfWindowsDNSCheckRoutePolicy(family winipcfg.AddressFamily, path *NFWindows
 		if prefix.Bits() == 0 {
 			defaultSeen = true
 		}
+	}
+	if site.site.IsValid() || site.link.IsValid() || len(site.hosts) > 0 {
+		identity, ok := site.bind(physical, adapters, compartment)
+		if !ok {
+			return fmt.Errorf("%w: incomplete IPv6 site", ErrNFWindowsDNSUnderlayUnknown)
+		}
+		*auxiliary = append(*auxiliary, identity)
 	}
 	if (path != nil) != defaultSeen {
 		return fmt.Errorf("%w: default route changed during policy read family=%d selected=%t observed=%t", ErrNFWindowsDNSUnderlayUnknown, family, path != nil, defaultSeen)

@@ -1,6 +1,7 @@
 package route
 
 import (
+	"bytes"
 	"fmt"
 	"runtime"
 
@@ -25,6 +26,12 @@ func nfReadWindowsPhysical(owned []string) (string, uint32, error) {
 		mac, err := nfWindowsDNSGatewayHardwareAddress(p.Index, p.LUID, p.Gateway)
 		if err != nil {
 			return "", 0, err
+		}
+		if p.SiteGateway.IsValid() {
+			site, siteErr := nfWindowsDNSGatewayHardwareAddress(p.Index, p.LUID, p.SiteGateway)
+			if siteErr != nil || len(mac) != 6 || !bytes.Equal(mac, site) {
+				return "", 0, fmt.Errorf("%w: IPv6 site gateway not verified", tun.ErrNFWindowsDNSUnderlayUnknown)
+			}
 		}
 		path := nfWindowsDNSPath{
 			AdapterGUID: p.AdapterGUID, NetworkGUID: p.NetworkGUID,

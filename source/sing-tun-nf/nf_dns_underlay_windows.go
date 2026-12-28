@@ -20,6 +20,7 @@ type NFWindowsDNSUnderlay struct {
 	NetworkGUID     windows.GUID
 	Index           uint32
 	LUID            uint64 // transient native cross-check, never a persistent key
+	SiteGateway     netip.Addr // link-local RA next hop, validated by DNS observer
 	Gateway         netip.Addr
 	Prefixes        []netip.Prefix
 	DNSServers      []netip.Addr
@@ -268,7 +269,7 @@ func NFReadWindowsDNSUnderlay(owned []string) (ipv4, ipv6 *NFWindowsDNSUnderlay,
 		family winipcfg.AddressFamily
 		path   *NFWindowsDNSUnderlay
 	}{{windows.AF_INET, ipv4}, {windows.AF_INET6, ipv6}} {
-		if err := nfWindowsDNSCheckRoutePolicy(check.family, check.path, adapters, uint32(value), &auxiliary); err != nil {
+		if err := nfWindowsDNSCheckRoutePolicy(check.family, check.path, adapters, uint32(value), &auxiliary, ipv4); err != nil {
 			return nil, nil, err
 		}
 	}
