@@ -1,4 +1,4 @@
-name: S24B live local session snapshot regression
+name: S26A local unavailable-peer safety regression
 on:
   push:
     branches: [experiment/s22c-session-diagnostics]
@@ -37,7 +37,7 @@ jobs:
         working-directory: source/wireguard-nf
         run: |
           go test -mod=readonly -race -count=5 -timeout=5m \
-            -run '^(TestNFS20WireGuardLoopbackRoaming|TestNFS22WireGuardLocalSessionObserver|TestNFS22WireGuardPeerSessionSnapshot|TestNieFiggerRecoveryBindConfiguredPort|TestNieFiggerRecoveryNativeBindRollback)$' \
+            -run '^(TestNFS20WireGuardLoopbackRoaming|TestNFS22WireGuardLocalSessionObserver|TestNFS22WireGuardPeerSessionSnapshot|TestNieFiggerRecoveryBindConfiguredPort|TestNieFiggerRecoveryNativeBindRollback|TestNFS26WireGuardUnavailablePeerNoPlaintext)$' \
             -v ./device
       - name: Verify NF Core dependencies
         run: go mod verify
