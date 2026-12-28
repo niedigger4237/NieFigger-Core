@@ -40,3 +40,9 @@ jobs:
             -ldflags "$(cat release/LDFLAGS)" \
             -run '^(TestNFS20Masque|TestNFMasqueNetworkReset|TestNFMasqueSetupBackoff|TestNFMasqueSetupRetry)' \
             -v ./transport/masque ./protocol/masque
+      - name: S21A local H2/H3 CONNECT-IP baseline and authentication
+        run: |
+          go test -mod=readonly -race -count=3 -timeout=3m -tags "$NF_TAGS" \
+            -ldflags "$(cat release/LDFLAGS)" \
+            -run '^TestNFMasque(H2LocalConnectIP|H3LocalConnectIP|H3WrongPeerRejectedBeforeConnect|H3ExchangeTimeout)$' \
+            -v ./transport/masque
