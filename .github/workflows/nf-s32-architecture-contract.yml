@@ -1,0 +1,28 @@
+name: S32 offline architecture contract
+on:
+  push:
+    branches: [experiment/s32-architecture-contract]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  offline-contract:
+    if: github.ref == 'refs/heads/experiment/s32-architecture-contract'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Offline unit tests
+        run: python3 -m unittest discover -s buildScript/december/s32 -p 'test_*.py' -v
+      - name: Assess checked-in Core source metadata
+        run: |
+          set -euo pipefail
+          python3 buildScript/december/s32/architecture_contract.py --core-root source/sing-box | tee "$RUNNER_TEMP/nf-s32-report.json"
+          python3 -c 'import json,sys; r=json.load(open(sys.argv[1])); assert r["verdict"]=="NO_GO_DIRECT_BACKPORT" and r["runtime_compatibility"]=="NOT_ESTABLISHED"' "$RUNNER_TEMP/nf-s32-report.json"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: nf-s32-offline-architecture-report
+          path: ${{ runner.temp }}/nf-s32-report.json
+          if-no-files-found: error

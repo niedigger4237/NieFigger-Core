@@ -1,0 +1,19 @@
+{
+  "revision": "6ba37d218d97e905da47f1e1430f01a7c38b1592",
+  "source": "https://github.com/Leadaxe/sing-box-lx/tree/6ba37d218d97e905da47f1e1430f01a7c38b1592",
+  "go": "1.26.11",
+  "masque_roles": [
+    "endpoint"
+  ],
+  "wireguard_backend": "sing-wireguard-submodule",
+  "selected_modules": {
+    "github.com/sagernet/quic-go": "v0.66.0-sing-box-mod.1.0.20261130042949-65dfae751cb1",
+    "github.com/sagernet/sing": "v0.9.7-0.20261221092956-36ef201ba833",
+    "github.com/sagernet/sing-tun": "v0.9.7-0.20261222125858-302c4921e72c",
+    "github.com/sagernet/cronet-go": "v0.0.0-20261219121230-29b0a1b87e3e",
+    "github.com/sagernet/wireguard-go": "v0.0.8-0.20261213132850-1f513125c8ed",
+    "github.com/sagernet/sing-wireguard": "v0.0.0-20261224114454-d60b035e83bc",
+    "github.com/Diniboy1123/connect-ip-go": null
+  },
+  "evidence_scope": "Declared source roles and dependency versions only; no external configuration or runtime behavior imported."
+}
