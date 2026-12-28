@@ -1,0 +1,38 @@
+name: S36 read-only diagnostic provider adapter
+on:
+  push:
+    branches: [experiment/s36-diagnostic-adapter]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  adapter:
+    if: github.ref == 'refs/heads/experiment/s36-diagnostic-adapter'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      GOTOOLCHAIN: local
+      GOWORK: 'off'
+      NF_TAGS: with_gvisor,with_quic,with_dhcp,with_wireguard,with_utls,with_clash_api,badlinkname,tfogo_checklinkname0,with_masque
+    defaults:
+      run:
+        working-directory: source/sing-box
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.26.12'
+          cache-dependency-path: source/sing-box/go.sum
+      - name: Verify dependency integrity
+        run: go mod verify
+      - name: Verify formatting
+        run: |
+          set -euo pipefail
+          gofmt -d experimental/nfsessionobserver
+          test -z "$(gofmt -l experimental/nfsessionobserver)"
+      - name: Observer and provider adapter with race detection
+        run: go test -mod=readonly -race -count=5 -timeout=4m -tags "$NF_TAGS" -v ./experimental/nfsessionobserver/...
+      - name: Observer and adapter static checks
+        run: go vet -mod=readonly -tags "$NF_TAGS" ./experimental/nfsessionobserver/...
