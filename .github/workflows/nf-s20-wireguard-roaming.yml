@@ -4,6 +4,10 @@ on:
     branches: [experiment/s20-wireguard-roaming]
     paths:
       - source/wireguard-nf/**
+      - source/sing-box/adapter/nf_wireguard_session_status.go
+      - source/sing-box/transport/wireguard/nf_s22_session_status*.go
+      - source/sing-box/protocol/wireguard/nf_s22_session_status.go
+      - source/sing-box/experimental/libbox/nf_wireguard_session_status*.go
       - .github/workflows/nf-s20-wireguard-roaming.yml
   workflow_dispatch:
 permissions:
@@ -15,7 +19,7 @@ jobs:
   loopback-roaming:
     if: github.ref == 'refs/heads/experiment/s20-wireguard-roaming'
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     env:
       GOTOOLCHAIN: local
       GOWORK: 'off'
@@ -35,5 +39,17 @@ jobs:
       - name: Repeat loopback and native recovery regression tests
         run: |
           go test -mod=readonly -race -count=5 -timeout=5m \
-            -run '^(TestNFS20WireGuardLoopbackRoaming|TestNFS22WireGuardLocalSessionObserver|TestNieFiggerRecoveryBindConfiguredPort|TestNieFiggerRecoveryNativeBindRollback)$' \
+            -run '^(TestNFS20WireGuardLoopbackRoaming|TestNFS22WireGuardLocalSessionObserver|TestNFS22WireGuardPeerSessionSnapshot|TestNieFiggerRecoveryBindConfiguredPort|TestNieFiggerRecoveryNativeBindRollback)$' \
             -v ./device
+      - name: S22B verify NF Core dependency checksums
+        working-directory: source/sing-box
+        run: go mod verify
+      - name: S22B passive WireGuard diagnostics
+        working-directory: source/sing-box
+        env:
+          NF_TAGS: with_gvisor,with_quic,with_dhcp,with_wireguard,with_utls,with_clash_api,badlinkname,tfogo_checklinkname0,with_masque
+        run: |
+          go test -mod=readonly -race -count=3 -timeout=4m -tags "$NF_TAGS" \
+            -ldflags "$(cat release/LDFLAGS)" \
+            -run '^TestNFS22WireGuard' \
+            -v ./transport/wireguard ./protocol/wireguard ./experimental/libbox

@@ -100,6 +100,8 @@ func TestNFS22WireGuardLocalSessionObserver(t *testing.T) {
 	nfS20Transfer(t, serverTUN, clientTUN, "observer-local-reply", true)
 	clientObserver.waitState(t, device.PeerSessionEstablished)
 	serverObserver.waitState(t, device.PeerSessionEstablished)
+	nfS22WaitAggregate(t, client, true)
+	nfS22WaitAggregate(t, server, true)
 
 	// Stop both devices explicitly. The observer must report the local peer
 	// session as gone rather than retain a stale "established" status.
@@ -113,5 +115,31 @@ func TestNFS22WireGuardLocalSessionObserver(t *testing.T) {
 	serverObserver.waitState(t, device.PeerSessionNone)
 	clientObserver.assertRetired(t)
 	serverObserver.assertRetired(t)
+	nfS22WaitAggregate(t, client, false)
+	nfS22WaitAggregate(t, server, false)
 	t.Log("S22A: authenticated peer established and retired on both local devices; no keys or endpoint values retained by observer")
+}
+
+func nfS22WaitAggregate(t *testing.T, d *device.Device, established bool) {
+	t.Helper()
+	timer := time.NewTimer(3 * time.Second)
+	defer timer.Stop()
+	tick := time.NewTicker(10 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		got := d.NFPeerSessionSnapshot()
+		if got.Status == "sampled" && got.PeerCount == 1 {
+			if established && got.Established == 1 && got.DeviceState == "up" {
+				return
+			}
+			if !established && got.None == 1 && got.Established == 0 && got.DeviceState == "down" {
+				return
+			}
+		}
+		select {
+		case <-tick.C:
+		case <-timer.C:
+			t.Fatalf("aggregate established=%t: last observation=%+v", established, got)
+		}
+	}
 }
