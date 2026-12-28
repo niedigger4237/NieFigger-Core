@@ -5,6 +5,8 @@ on:
     paths:
       - source/sing-box/transport/masque/**
       - source/sing-box/protocol/masque/**
+      - source/sing-box/adapter/nf_masque_session_status.go
+      - source/sing-box/experimental/libbox/nf_masque_session_status*.go
       - .github/workflows/nf-s20-masque-lifecycle.yml
   workflow_dispatch:
 permissions:
@@ -16,7 +18,7 @@ jobs:
   session-lifecycle:
     if: github.ref == 'refs/heads/experiment/s20-masque-session-lifecycle'
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     env:
       GOTOOLCHAIN: local
       GOWORK: 'off'
@@ -46,3 +48,9 @@ jobs:
             -ldflags "$(cat release/LDFLAGS)" \
             -run '^TestNFMasque(H2LocalConnectIP|H3LocalConnectIP|H3WrongPeerRejectedBeforeConnect|H3ExchangeTimeout)$' \
             -v ./transport/masque
+      - name: S21D passive outbound and libbox MASQUE diagnostics
+        run: |
+          go test -mod=readonly -race -count=3 -timeout=4m -tags "$NF_TAGS" \
+            -ldflags "$(cat release/LDFLAGS)" \
+            -run '^TestNFS21MasqueStatus' \
+            -v ./protocol/masque ./experimental/libbox
