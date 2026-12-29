@@ -30,7 +30,7 @@ jobs:
       - name: Build and vet
         working-directory: source/sing-box
         run: |
-          go build -mod=readonly -tags "$NF_TAGS" -ldflags "$(cat release/LDFLAGS)" -o "$RUNNER_TEMP/nf" ./cmd/sing-box
+          bash ../../buildScript/lx/reproduce.sh
           "$RUNNER_TEMP/nf" version
           python3 "$GITHUB_WORKSPACE/buildScript/lx/check-client.py" "$RUNNER_TEMP/nf"
           go vet -mod=readonly -tags "$NF_TAGS" . ./common/wgbudget ./transport/masque ./protocol/masque ./protocol/group ./route github.com/sagernet/sing-tun ./protocol/wireguard ./transport/wireguard
@@ -99,5 +99,5 @@ jobs:
           GOARCH: ${{ matrix.arch }}
           CGO_ENABLED: '0'
         run: |
-          go build -mod=readonly -tags "$NF_TAGS" -ldflags "$(cat release/LDFLAGS)" -o "$RUNNER_TEMP/nf" ./cmd/sing-box
+          bash ../../buildScript/lx/reproduce.sh
           file "$RUNNER_TEMP/nf"

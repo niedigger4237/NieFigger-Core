@@ -36,6 +36,12 @@ case "$1" in
     check Lab "${isolated[@]}" -mod=readonly -tags "$NF_TAGS,nf_pgo_lab" -pgo=off \
       -ldflags "$(cat release/LDFLAGS)" -run '^TestNFS65' "${lab[@]}"
     test "$(grep -c '^NF65,' "$log")" -eq 9
+    go vet -mod=readonly -tags "$NF_TAGS" "$scripts/compat.go"
+    go vet -mod=readonly -tags "$NF_TAGS,nf_lifecycle_lab" ./internal/nflifetime ./include
+    check Lifetime "${isolated[@]}" -mod=readonly -tags "$NF_TAGS,nf_lifecycle_lab" \
+      -ldflags "$(cat release/LDFLAGS)" -run '^TestNFS67Lifecycle$' ./include
+    grep -q '^NF67,100,settle' "$log"
+    echo "::notice title=Lifetime::$(grep '^NF67,' "$log" | tail -1)"
     ;;
   network)
     # The existing loopback integration tests use tcpdump. Install it
@@ -85,6 +91,13 @@ case "$1" in
     check Credentials go test "${flags[@]}" -race -count=3 -timeout=5m -v -exec "$scripts/isolated.sh" \
       -run '^TestNFS64' ./service/ccm ./service/ocm ./protocol/tor ./transport/call/vk
     test "$(grep -c '^--- PASS: TestNFS64' "$log")" -eq 12
+    go vet -mod=readonly -tags "$NF_TAGS,with_manager" ./service/manager/... ./include
+    check Manager go test -race -count=3 -mod=readonly -tags "$NF_TAGS,with_manager" -v -timeout=5m \
+      -ldflags "$(cat release/LDFLAGS)" -exec "$scripts/isolated.sh" -run '^TestNFS66ManagerOwnership$' ./include
+    test "$(grep -c '^--- PASS: TestNFS66ManagerOwnership ' "$log")" -eq 3
+    check Shutdown go test "${flags[@]}" -race -count=5 -timeout=3m -v -exec "$scripts/isolated.sh" \
+      -run '^TestNFS67' ./include
+    test "$(grep -c '^--- PASS: TestNFS67' "$log")" -ge 10
     ;;
   optional)
     tags="$NF_TAGS,with_sudoku,with_openconnect,with_call,with_cloudflared,with_manager"
