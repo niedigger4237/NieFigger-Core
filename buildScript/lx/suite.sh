@@ -52,13 +52,23 @@ case "$1" in
     fi
     echo "::notice title=ICMP::$(grep -c -- '--- PASS: TestPing/ipv[46]/unprivileged/' "$log") unprivileged loopback cases"
     ;;
+  faults)
+    go test -c "${flags[@]}" -o "$RUNNER_TEMP/nf61.test" ./include
+    # No host routes or qdiscs. Both veth peers die with their namespaces.
+    sudo -n env NF61_PARENT_NET="$(readlink /proc/self/ns/net)" unshare --net -- \
+      python3 "$scripts/fault.py" "$RUNNER_TEMP/nf61.test" | tee "$log"
+    grep -q '^qdisc netem ' "$log"
+    grep -q '^--- PASS: TestNFS61Link ' "$log"
+    grep -E '^NF61 train|^NF58,closed|^ Sent ' "$log" |
+      while read -r line; do echo "::notice title=Network faults::$line"; done
+    ;;
   race)
     check Race "${isolated[@]}" -race "${flags[@]}" "${reliability[@]}" . ./adapter ./adapter/outbound ./boxapi \
       ./common/androidcli/flowmeta ./common/androidcli/manageddns ./common/chainstats \
       ./common/dialer ./common/tls ./common/trafficcontrol ./common/wgbudget \
       ./dns ./dns/transport/local ./dns/transport/local/systemconfig ./experimental/clashapi \
       ./include ./option ./protocol/group/... ./protocol/masque ./protocol/socks ./protocol/tun \
-      ./protocol/vless/encryption ./protocol/wireguard ./route ./transport/masque ./transport/wireguard \
+      ./protocol/vless/encryption ./protocol/wireguard ./route ./route/rule ./transport/masque ./transport/wireguard \
       github.com/sagernet/wireguard-go/... github.com/sagernet/sing-tun
     ;;
   optional)
@@ -84,13 +94,16 @@ case "$1" in
       ./protocol/wireguard ./transport/wireguard ./protocol/group ./transport/masque ./protocol/masque
     cp "$log" "$RUNNER_TEMP/previous.log"
     check Reliability go test "${flags[@]}" -race -count=3 -timeout=5m -v -exec "$scripts/isolated.sh" \
-      -run '^TestNFS5[1-7]' ./include "${reliability[@]}"
+      -run '^TestNFS(5[1-9]|6[0-3])' ./include ./dns ./route ./route/rule "${reliability[@]}"
     cat "$RUNNER_TEMP/previous.log" >> "$log"
     totals=""
-    for stage in {38..57}; do
+    for stage in {38..63}; do
       passed=$(grep -Ec "^--- PASS: TestNFS${stage}[^0-9]" "$log")
       test "$passed" -ge 3
       totals+=" S$stage=$passed"
+    done
+    for name in 58LivePool 58LongSessions 59Transports 59CacheIsolation 60OrderedRoutes 60DomainEquivalence 61Recovery 62ConfigRoundTrip 63StreamReuse; do
+      test "$(grep -c "^--- PASS: TestNFS${name} " "$log")" -eq 3
     done
     for extension in 571 572; do
       passed=$(grep -Ec "^--- PASS: TestNFS${extension}[^0-9]" "$log")

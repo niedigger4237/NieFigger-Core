@@ -66,6 +66,9 @@ jobs:
       - name: Exercise root-only networking and file ownership checks offline
         if: ${{ !cancelled() && matrix.suite == 'core' }}
         run: bash ../../buildScript/lx/suite.sh network
+      - name: Exercise veth failover, MTU changes and netem in private namespaces
+        if: ${{ !cancelled() && matrix.suite == 'core' }}
+        run: bash ../../buildScript/lx/suite.sh faults
       - name: Check native Cronet lifetime with cgocheck2
         if: ${{ !cancelled() && matrix.suite == 'optional' }}
         run: bash ../../buildScript/lx/suite.sh cronet
