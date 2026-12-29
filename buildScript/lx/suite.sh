@@ -11,7 +11,7 @@ check() {
   shift
   if ! "$@" 2>&1 | tee "$log"; then
     echo "::error title=$name::Failed packages $(awk '$1 == "FAIL" && NF > 1 {print $2}' "$log" | paste -sd ' ')"
-    grep -E '^(--- FAIL|panic:|WARNING: DATA RACE|# |go: [^d]|[^[:space:]]+\.go:[0-9]+:)' "$log" |
+    grep -E '^([[:space:]]*--- FAIL|[[:space:]]+nf_h2_health_test\.go:[0-9]+: retained [0-9]+ closed sockets|panic:|WARNING: DATA RACE|# |go: [^d]|[^[:space:]]+\.go:[0-9]+:)' "$log" |
       grep -vE 'https?://|\?Signature=' | head -8 | cut -c1-240 |
       while read -r line; do echo "::error title=$name::$line"; done || true
     return 1
@@ -59,7 +59,13 @@ case "$1" in
       python3 "$scripts/fault.py" "$RUNNER_TEMP/nf61.test" | tee "$log"
     grep -q '^qdisc netem ' "$log"
     grep -q '^--- PASS: TestNFS61Link ' "$log"
-    grep -E '^NF61,|^NF61 train|^NF58,closed|^ Sent ' "$log" |
+    # Keep the complete matrix within Actions' per-step annotation limit.
+    for phase in online outage switched impaired recovered; do
+      rows=$(grep "^NF61,$phase," "$log")
+      test "$(wc -l <<< "$rows")" -eq 5
+      echo "::notice title=Network faults::$(paste -sd '|' <<< "$rows")"
+    done
+    grep -E '^NF61 train|^NF58,closed|^ Sent ' "$log" |
       while read -r line; do echo "::notice title=Network faults::$line"; done
     ;;
   race)
@@ -102,7 +108,7 @@ case "$1" in
       test "$passed" -ge 3
       totals+=" S$stage=$passed"
     done
-    for name in 58LivePool 58LongSessions 58MieruIdleClose 58MieruDeadlines 59Transports 59CacheIsolation 60OrderedRoutes 60NestedHTTP 60DomainEquivalence 61Recovery 62ConfigRoundTrip 63StreamReuse; do
+    for name in 58LivePool 58LongSessions 58MieruIdleClose 58MieruDeadlines 59Transports 59CacheIsolation 59RequestOptions 59UDPSize 60OrderedRoutes 60NestedHTTP 60DomainEquivalence 61Recovery 62ConfigRoundTrip 63StreamReuse; do
       test "$(grep -c "^--- PASS: TestNFS${name} " "$log")" -eq 3
     done
     for extension in 571 572; do
