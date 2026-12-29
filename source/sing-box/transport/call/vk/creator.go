@@ -3,7 +3,6 @@ package vk
 import (
 	"encoding/json"
 	"fmt"
-	"strings"
 	"sync"
 	"time"
 
@@ -215,8 +214,8 @@ func (b *Bridge) readLoop() error {
 }
 
 func (b *Bridge) Run(callInfo *CallInfo, cookieStr string, cfg VKConfig) {
-	b.logger.Info(fmt.Sprintf("CALL CREATED join_link=%s turn=%s protocol=v%s sdk=%s",
-		callInfo.JoinLink, strings.Join(callInfo.TurnServer.URLs, ", "), cfg.ProtocolVersion, cfg.SDKVersion))
+	b.logger.Info(fmt.Sprintf("CALL CREATED turn_servers=%d protocol=v%s sdk=%s",
+		len(callInfo.TurnServer.URLs), cfg.ProtocolVersion, cfg.SDKVersion))
 	b.iceServers = buildWebRTCICEServers(BuildICEServers(callInfo))
 	wtEndpoint := callInfo.WtEndpoint
 	capabilities := "2F7F"

@@ -146,7 +146,7 @@ func (h *VKJoiner) RunWithParams(jsonParams string) error {
 	h.vp8Batch = params.VP8Batch
 	h.reliable = params.Reliable
 	h.logger.Debug("vk-joiner: auth params received")
-	h.logger.Debug(fmt.Sprintf("vk-joiner: obf key-source=%q localEpoch=0x%08x", params.JoinLink, obf.LocalEpoch()))
+	h.logger.Debug(fmt.Sprintf("vk-joiner: localEpoch=0x%08x", obf.LocalEpoch()))
 	h.logger.Debug(fmt.Sprintf("vk-joiner:   appVersion=%s protocolVersion=%s vp8Fps=%d vp8Batch=%d reliable=%v",
 		params.AppVersion, params.ProtocolVersion, params.VP8FPS, params.VP8Batch, params.Reliable))
 	h.logger.Info("vk-joiner: connecting")
@@ -341,16 +341,16 @@ func (h *VKJoiner) joinCall() error {
 	}
 	var joinResp VKJoinResponse
 	if jsonErr := json.Unmarshal(raw, &joinResp); jsonErr != nil {
-		return fmt.Errorf("decode join response: %w (body: %s)", jsonErr, common.BodySnippet(raw))
+		return fmt.Errorf("decode join response: %w", jsonErr)
 	}
 	if joinResp.Endpoint == "" {
 		if rotten := detectVKAuthRotten(raw); rotten != nil {
 			return rotten
 		}
-		return fmt.Errorf("empty endpoint in join response: %s", common.BodySnippet(raw))
+		return fmt.Errorf("empty endpoint in join response")
 	}
 	h.joinResp = &joinResp
-	h.logger.Debug(fmt.Sprintf("vk-joiner: joined, turn=%v", joinResp.TurnServer.URLs))
+	h.logger.Debug(fmt.Sprintf("vk-joiner: joined, turn_servers=%d", len(joinResp.TurnServer.URLs)))
 	return nil
 }
 

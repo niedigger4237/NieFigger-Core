@@ -171,8 +171,6 @@ func (t *Outbound) configure(controlConn *control.Conn, events chan<- control.Ev
 	proxyUsername := t.proxy.Username()
 	proxyPassword := t.proxy.Password()
 	t.logger.Trace("created upstream proxy at ", proxyPort)
-	t.logger.Trace("upstream proxy username ", proxyUsername)
-	t.logger.Trace("upstream proxy password ", proxyPassword)
 	confOptions := []*control.KeyVal{
 		control.NewKeyVal("Socks5Proxy", proxyPort),
 		control.NewKeyVal("Socks5ProxyUsername", proxyUsername),
@@ -192,7 +190,7 @@ func (t *Outbound) configure(controlConn *control.Conn, events chan<- control.Ev
 			}
 			err = controlConn.SetConf(control.NewKeyVal(key, value))
 			if err != nil {
-				return E.Cause(err, "set ", key, "=", value)
+				return E.Cause(err, "set ", key)
 			}
 		}
 	}
