@@ -3,6 +3,7 @@ package mieru
 import (
 	"context"
 	"errors"
+	"io"
 	"net"
 	"sync"
 	"testing"
@@ -14,6 +15,7 @@ import (
 	M "github.com/sagernet/sing/common/metadata"
 	N "github.com/sagernet/sing/common/network"
 
+	mieruclient "github.com/enfein/mieru/v3/apis/client"
 	mieruserver "github.com/enfein/mieru/v3/apis/server"
 )
 
@@ -126,5 +128,31 @@ func TestNFS572StartupRollback(t *testing.T) {
 	_ = scope.Close()
 	if server.stopped != 1 {
 		t.Fatalf("partial startup cleaned %d times", server.stopped)
+	}
+}
+
+type nfHandshakeClient struct {
+	mieruclient.Client
+	candidate net.Conn
+	failure   error
+}
+
+func (c nfHandshakeClient) DialContext(context.Context, net.Addr) (net.Conn, error) {
+	return c.candidate, c.failure
+}
+
+// Mieru can return the allocated session together with an error from the
+// SOCKS handshake. Neither TCP nor UoT may lose that reference.
+func TestNFS572DiscardFailedSession(t *testing.T) {
+	a, b := net.Pipe()
+	defer a.Close()
+	defer b.Close()
+	client := scopedClient{Client: nfHandshakeClient{candidate: a, failure: io.ErrUnexpectedEOF}, lifetime: t.Context()}
+	if c, err := client.DialContext(t.Context(), &net.TCPAddr{}); c != nil || !errors.Is(err, io.ErrUnexpectedEOF) {
+		t.Fatal(c, err)
+	}
+	_ = b.SetReadDeadline(time.Now().Add(time.Second))
+	if _, err := b.Read(make([]byte, 1)); !errors.Is(err, io.EOF) {
+		t.Fatalf("peer still open after failure: %v", err)
 	}
 }

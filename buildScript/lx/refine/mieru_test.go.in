@@ -54,22 +54,40 @@ func TestNFS572Lifecycle(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			var group sync.WaitGroup
-			for worker := range 8 {
-				group.Go(func() {
-					for i := worker; i < count; i += 8 {
-						if ctx.Err() != nil {
-							return
-						}
-						if err := nfExchange(ctx, out, dst, payload); err != nil {
-							cancel()
-							t.Errorf("cycle %d: %v", i, err)
-							return
-						}
-					}
-				})
+			cycles := 1
+			if mode == "steady" {
+				cycles = 250
 			}
-			group.Wait()
+			for cycle := range cycles {
+				if mode == "steady" {
+					wait(3 * cycle)
+				}
+				var group sync.WaitGroup
+				for worker := range 8 {
+					group.Go(func() {
+						for i := worker; i < count/cycles; i += 8 {
+							if ctx.Err() != nil {
+								return
+							}
+							if err := nfExchange(ctx, out, dst, payload); err != nil {
+								cancel()
+								t.Errorf("cycle %d: %v", i, err)
+								return
+							}
+						}
+					})
+				}
+				group.Wait()
+				if t.Failed() {
+					return
+				}
+				if mode == "steady" {
+					switch cycle {
+					case 0, 60, 119, 121, 180, 239, 242:
+						snapshot(fmt.Sprintf("steady%d", cycle*3))
+					}
+				}
+			}
 			snapshot(name + "-live")
 		}) {
 			t.FailNow()
@@ -83,7 +101,7 @@ func TestNFS572Lifecycle(t *testing.T) {
 	snapshot("start")
 	burst("batch0", n)
 	switch mode {
-	case "short":
+	case "short", "steady":
 	case "active":
 		for i := 1; i <= 3; i++ {
 			wait(370*i - 15)
