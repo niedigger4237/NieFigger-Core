@@ -22,6 +22,8 @@ check() {
   echo "::notice title=$name::Packages passed $(grep -c '^ok[[:space:]]' "$log" || true), top-level tests $(grep -c '^--- PASS:' "$log" || true), skips $(grep -c '^--- SKIP:' "$log" || true)"
 }
 isolated=(go test -count=1 -v -timeout=5m -exec "$scripts/isolated.sh")
+reliability=(./dns/transport ./protocol/ssh ./protocol/bond ./protocol/failover
+  ./transport/v2raygrpclite ./transport/v2rayxhttp ./transport/v2rayquic)
 case "$1" in
   core)
     go list -mod=readonly -tags "$NF_TAGS" ./... "${deps[@]}" > "$RUNNER_TEMP/packages"
@@ -51,7 +53,7 @@ case "$1" in
     echo "::notice title=ICMP::$(grep -c -- '--- PASS: TestPing/ipv[46]/unprivileged/' "$log") unprivileged loopback cases"
     ;;
   race)
-    check Race "${isolated[@]}" -race "${flags[@]}" . ./adapter ./adapter/outbound ./boxapi \
+    check Race "${isolated[@]}" -race "${flags[@]}" "${reliability[@]}" . ./adapter ./adapter/outbound ./boxapi \
       ./common/androidcli/flowmeta ./common/androidcli/manageddns ./common/chainstats \
       ./common/dialer ./common/tls ./common/trafficcontrol ./common/wgbudget \
       ./dns ./dns/transport/local ./dns/transport/local/systemconfig ./experimental/clashapi \
@@ -64,20 +66,28 @@ case "$1" in
     check Optional "${isolated[@]}" -mod=readonly -tags "$tags" -ldflags "$(cat release/LDFLAGS)" \
       ./include ./protocol/sudoku ./transport/sudoku/... ./protocol/openconnect ./transport/call/... \
       ./protocol/cloudflare ./service/manager/repository/main/postgresql
+    check Extra "${isolated[@]}" -mod=readonly -tags "$NF_TAGS,with_trusttunnel,with_openvpn,with_mtproxy,with_grpc" \
+      -ldflags "$(cat release/LDFLAGS)" ./include ./protocol/trusttunnel ./protocol/openvpn ./protocol/mtproxy ./transport/v2raygrpc
     check Tailscale "${isolated[@]}" -mod=readonly -tags "$NF_TAGS,with_tailscale" \
       -ldflags "$(cat release/LDFLAGS)" ./protocol/tailscale/tailssh
     ;;
   cronet)
     export GOFLAGS="-exec=$scripts/isolated.sh -v"
     check Cronet bash "$GITHUB_WORKSPACE/buildScript/december/test-cronet.sh"
+    grep -E 'released streams=|still blocked streams=|batch 2: heap=' "$log" | tail -4 |
+      while read -r line; do echo "::notice title=Native::$line"; done
     ;;
   repeat)
     check Repeat go test "${flags[@]}" -race -count=3 -timeout=5m -v -exec "$scripts/isolated.sh" \
       -run '^Test(NFS(38|39|4[0-9]|50)|NFPatch0020|NFPatch0021|NFPatchZZRecovery|NFRecoveryNativeWireGuard|NFAWG|NFProtonTCP|NFMasque|NFH3HandshakeTrace|AutoSelectResolveNestedOnce|AutoSelectNetworkFiltering|NFPatch0015|NFPatch0025|NFAWGOwnerClientBindSocketLifecycle|NieFigger(Recovery(SocketErrorWhileBusy|SocketFollowupBound|ConcurrentIPCPeerReplacement|CloseJoinsWorkers|FailedNativeUpAfterPeerReplacement|VerifiedEventWhileBusy)|TimerPause))' \
       ./route github.com/sagernet/sing-tun github.com/sagernet/wireguard-go/conn github.com/sagernet/wireguard-go/device \
       ./protocol/wireguard ./transport/wireguard ./protocol/group ./transport/masque ./protocol/masque
+    cp "$log" "$RUNNER_TEMP/previous.log"
+    check Reliability go test "${flags[@]}" -race -count=3 -timeout=5m -v -exec "$scripts/isolated.sh" \
+      -run '^TestNFS5[1-7]' ./include "${reliability[@]}"
+    cat "$RUNNER_TEMP/previous.log" >> "$log"
     totals=""
-    for stage in {38..50}; do
+    for stage in {38..57}; do
       passed=$(grep -Ec "^--- PASS: TestNFS${stage}[^0-9]" "$log")
       test "$passed" -ge 3
       totals+=" S$stage=$passed"
