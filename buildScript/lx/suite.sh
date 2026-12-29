@@ -84,7 +84,7 @@ case "$1" in
     check Race "${isolated[@]}" -race "${flags[@]}" "${reliability[@]}" . ./adapter ./adapter/outbound ./boxapi \
       ./common/androidcli/flowmeta ./common/androidcli/manageddns ./common/chainstats \
       ./common/dialer ./common/tls ./common/trafficcontrol ./common/wgbudget \
-      ./dns ./dns/transport/local ./dns/transport/local/systemconfig ./experimental/clashapi \
+      ./dns ./dns/transport/local ./dns/transport/local/systemconfig ./experimental/clashapi ./experimental/libbox \
       ./include ./option ./protocol/group/... ./protocol/masque ./protocol/socks ./protocol/tun \
       ./protocol/vless/encryption ./protocol/wireguard ./route ./route/rule ./transport/masque ./transport/wireguard \
       github.com/sagernet/wireguard-go/... github.com/sagernet/sing-tun
@@ -120,6 +120,9 @@ case "$1" in
       -run '^Test(NFS(38|39|4[0-9]|50|631)|NFPatch0020|NFPatch0021|NFPatchZZRecovery|NFRecoveryNativeWireGuard|NFAWG|NFProtonTCP|NFMasque|NFH3HandshakeTrace|AutoSelectResolveNestedOnce|AutoSelectNetworkFiltering|NFPatch0015|NFPatch0025|NFAWGOwnerClientBindSocketLifecycle|NieFigger(Recovery(SocketErrorWhileBusy|SocketFollowupBound|ConcurrentIPCPeerReplacement|CloseJoinsWorkers|FailedNativeUpAfterPeerReplacement|VerifiedEventWhileBusy)|TimerPause))' \
       ./route github.com/sagernet/sing-tun github.com/sagernet/wireguard-go/conn github.com/sagernet/wireguard-go/device \
       ./protocol/wireguard ./transport/wireguard ./protocol/group ./transport/masque ./protocol/masque
+    for name in SessionDiagnostics ConcurrentSessionReads LateSettings PassiveBlockedSetup FailureDiagnostics ManagedSnapshots; do
+      test "$(grep -c "^--- PASS: TestNFMasque${name} " "$log")" -eq 3
+    done
     cp "$log" "$RUNNER_TEMP/previous.log"
     check Reliability go test "${flags[@]}" -race -count=3 -timeout=5m -v -exec "$scripts/isolated.sh" \
       -run '^TestNFS(5[1-9]|6[0-3])' ./include ./dns ./route ./route/rule "${reliability[@]}"
