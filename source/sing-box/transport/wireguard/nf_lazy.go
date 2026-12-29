@@ -61,3 +61,5 @@ func (e *Endpoint) EnsureTransport(ctx context.Context) error {
 	}
 	return e.buildErr
 }
+
+func (e *Endpoint) LazyBuildPending() bool { return e.lazyAllowed.Load() && !e.TransportReady() }

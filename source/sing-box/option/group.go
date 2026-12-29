@@ -9,6 +9,9 @@ type SelectorOutboundOptions struct {
 }
 
 type URLTestOutboundOptions struct {
+	NFSelection     string  `json:"nf_selection,omitempty"`
+	NFPoolTolerance *uint16 `json:"nf_pool_tolerance,omitempty"`
+	NFStickyHash    string  `json:"nf_sticky_hash,omitempty"`
 	GroupCommonOption
 	URL                       string             `json:"url,omitempty"`
 	Interval                  badoption.Duration `json:"interval,omitempty"`
