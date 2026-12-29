@@ -1,0 +1,21 @@
+package metrics
+
+// NFHistory counts entries, without advancing Counter.op or forcing rollups.
+func NFHistory() (groups, counters, records, slots int) {
+	metricMap.Range(func(_, v any) bool {
+		groups++
+		for _, m := range v.(*MetricGroup).GetAll() {
+			if c, ok := m.(*Counter); ok {
+				c.mu.Lock()
+				if c.timeSeries {
+					counters++
+					records += len(c.history)
+					slots += cap(c.history)
+				}
+				c.mu.Unlock()
+			}
+		}
+		return true
+	})
+	return
+}
