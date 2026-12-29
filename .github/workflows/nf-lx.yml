@@ -8,15 +8,15 @@ on:
       - '.github/workflows/nf-lx.yml'
 permissions:
   contents: read
+env:
+  GOWORK: 'off'
+  GOTOOLCHAIN: local
+  NF_TAGS: with_gvisor,with_quic,with_dhcp,with_wireguard,with_utls,with_clash_api,badlinkname,tfogo_checklinkname0,with_masque
 jobs:
   local:
     if: github.ref == 'refs/heads/experiment/lxbox-core-improvements'
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    env:
-      GOWORK: 'off'
-      GOTOOLCHAIN: local
-      NF_TAGS: with_gvisor,with_quic,with_dhcp,with_wireguard,with_utls,with_clash_api,badlinkname,tfogo_checklinkname0,with_masque
     steps:
       - uses: actions/checkout@v5
         with:
@@ -32,7 +32,8 @@ jobs:
         run: |
           go build -mod=readonly -tags "$NF_TAGS" -ldflags "$(cat release/LDFLAGS)" -o "$RUNNER_TEMP/nf" ./cmd/sing-box
           "$RUNNER_TEMP/nf" version
-          go vet -mod=readonly -tags "$NF_TAGS" ./transport/masque ./protocol/masque ./protocol/group ./route github.com/sagernet/sing-tun ./protocol/wireguard ./transport/wireguard
+          python3 "$GITHUB_WORKSPACE/buildScript/lx/check-client.py" "$RUNNER_TEMP/nf"
+          go vet -mod=readonly -tags "$NF_TAGS" . ./common/wgbudget ./transport/masque ./protocol/masque ./protocol/group ./route github.com/sagernet/sing-tun ./protocol/wireguard ./transport/wireguard
           go mod verify
       - name: Run local regressions with race detector and only loopback
         working-directory: source/sing-box
@@ -40,9 +41,42 @@ jobs:
           set -euo pipefail
           go test -mod=readonly -race -count=3 -timeout=3m -v -tags "$NF_TAGS" -ldflags "$(cat release/LDFLAGS)" \
             -exec "bash $GITHUB_WORKSPACE/buildScript/lx/isolated.sh" \
-            -run '^Test(NFS43|NFMasque|NFH3HandshakeTrace|NFS42|AutoSelectResolveNestedOnce|AutoSelectNetworkFiltering|NFS41|NFS40|NFS38|NFPatch0015|NFS39|NFPatch0025|NFAWGOwnerClientBindSocketLifecycle)' ./route github.com/sagernet/sing-tun ./protocol/wireguard ./transport/wireguard ./protocol/group ./transport/masque ./protocol/masque | tee "$RUNNER_TEMP/lx.log"
-          for stage in 38 39 40 41 42 43; do
+            -run '^Test(NFS4[4-7]|NFPatch0020|NFPatch0021|NFPatchZZRecovery|NFRecoveryNativeWireGuard|NFAWG|NFProtonTCP|NFS43|NFMasque|NFH3HandshakeTrace|NFS42|AutoSelectResolveNestedOnce|AutoSelectNetworkFiltering|NFS41|NFS40|NFS38|NFPatch0015|NFS39|NFPatch0025|NFAWGOwnerClientBindSocketLifecycle)' ./route github.com/sagernet/sing-tun ./protocol/wireguard ./transport/wireguard ./protocol/group ./transport/masque ./protocol/masque | tee "$RUNNER_TEMP/lx.log"
+          for stage in 38 39 40 41 42 43 44 45 46 47; do
             passed=$(grep -c "^--- PASS: TestNFS$stage" "$RUNNER_TEMP/lx.log")
             test "$passed" -gt 0
             echo "::notice title=S$stage::Passed top-level race test executions including repeats: $passed"
           done
+          echo "::notice title=Total::$(grep -c '^--- PASS:' "$RUNNER_TEMP/lx.log") top-level executions"
+          grep -E 'cycles=12 opens=|limit=3 accepted=' "$RUNNER_TEMP/lx.log" | while read -r line; do
+            echo "::notice title=Lifecycle::$line"
+          done
+  cross:
+    if: github.ref == 'refs/heads/experiment/lxbox-core-improvements'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: android
+            arch: arm64
+          - os: windows
+            arch: amd64
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.26.12'
+          cache-dependency-path: source/sing-box/go.sum
+      - name: Cross-compile CLI
+        working-directory: source/sing-box
+        env:
+          GOOS: ${{ matrix.os }}
+          GOARCH: ${{ matrix.arch }}
+          CGO_ENABLED: '0'
+        run: |
+          go build -mod=readonly -tags "$NF_TAGS" -ldflags "$(cat release/LDFLAGS)" -o "$RUNNER_TEMP/nf" ./cmd/sing-box
+          file "$RUNNER_TEMP/nf"
