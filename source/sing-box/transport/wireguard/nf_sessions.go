@@ -16,18 +16,22 @@ import (
 // A live socket, including silent UDP, owns its generation until Close returns.
 type clientLifecycle struct {
 	idleState
-	ctx         context.Context
-	cancel      context.CancelFunc
-	pending     sync.WaitGroup
-	opening     int
-	live        map[*clientSession]bool // true for TCP
-	chainOwners int
-	forwarding  bool
-	close       sync.Once
-	closeErr    error
+	stackOptions DeviceOptions
+	ctx          context.Context
+	cancel       context.CancelFunc
+	pending      sync.WaitGroup
+	opening      int
+	live         map[*clientSession]bool // true for TCP
+	chainOwners  int
+	forwarding   bool
+	close        sync.Once
+	closeErr     error
 }
 
 func validateClient(o EndpointOptions) error {
+	if o.NFIdleTeardown != 0 && (o.NFIdleSuspend == 0 || o.NFIdleTeardown < time.Second) {
+		return errors.New("nf_idle_teardown requires nf_idle_suspend and a duration of at least 1s")
+	}
 	if o.NFIdleSuspend != 0 && (!o.NFManagedClient || o.NFIdleSuspend < time.Second) {
 		return errors.New("nf_idle_suspend requires nf_managed_client and a duration of at least 1s")
 	}

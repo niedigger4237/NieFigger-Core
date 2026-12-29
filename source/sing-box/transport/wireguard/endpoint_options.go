@@ -15,6 +15,7 @@ import (
 )
 
 type EndpointOptions struct {
+	NFIdleTeardown time.Duration
 	NFIdleSuspend time.Duration
 	NFManagedClient bool
 	NFLazyBuild bool

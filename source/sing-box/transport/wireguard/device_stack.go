@@ -42,6 +42,7 @@ type stackDevice struct {
 	packetOutbound chan *buf.Buffer
 	done           chan struct{}
 	closeOnce      sync.Once
+	outputAccess   sync.RWMutex
 	dispatcher     stack.NetworkDispatcher
 	inet4Address   netip.Addr
 	inet6Address   netip.Addr
@@ -79,6 +80,8 @@ func newStackDevice(options DeviceOptions) (*stackDevice, error) {
 		}
 		gErr := ipStack.AddProtocolAddress(tun.DefaultNIC, protoAddr, stack.AddressProperties{})
 		if gErr != nil {
+			ipStack.Close()
+			ipStack.Wait()
 			return nil, E.New("parse local address ", protoAddr.AddressWithPrefix, ": ", gErr.String())
 		}
 	}
@@ -301,6 +304,20 @@ func (w *stackDevice) Close() error {
 			endpoint.Abort()
 		}
 		w.stack.Wait()
+		// Join producers that were already inside WritePackets when
+		// done closed. Consumers and this drain share queue ownership.
+		w.outputAccess.Lock()
+		defer w.outputAccess.Unlock()
+		for {
+			select {
+			case packet := <-w.outbound:
+				packet.DecRef()
+			case packet := <-w.packetOutbound:
+				packet.Release()
+			default:
+				return
+			}
+		}
 	})
 	return nil
 }
@@ -358,11 +375,19 @@ func (ep *wireEndpoint) ParseHeader(ptr *stack.PacketBuffer) bool {
 }
 
 func (ep *wireEndpoint) WritePackets(list stack.PacketBufferList) (int, tcpip.Error) {
-	for _, packetBuffer := range list.AsSlice() {
+	ep.outputAccess.RLock()
+	defer ep.outputAccess.RUnlock()
+	select {
+	case <-ep.done:
+		return 0, &tcpip.ErrClosedForSend{}
+	default:
+	}
+	for i, packetBuffer := range list.AsSlice() {
 		packetBuffer.IncRef()
 		select {
 		case <-ep.done:
-			return 0, &tcpip.ErrClosedForSend{}
+			packetBuffer.DecRef()
+			return i, &tcpip.ErrClosedForSend{}
 		case ep.outbound <- packetBuffer:
 		}
 	}

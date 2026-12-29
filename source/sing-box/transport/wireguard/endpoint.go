@@ -173,12 +173,21 @@ func NewEndpoint(options EndpointOptions) (*Endpoint, error) {
 		Address:         options.Address,
 		AllowedAddress:  allowedAddresses,
 	}
-	tunDevice, err := NewDevice(deviceOptions)
-	if err != nil {
-		return nil, E.Cause(err, "create WireGuard device")
+	var tunDevice Device
+	if options.NFManagedClient && !tun.WithGVisor {
+		return nil, E.New("nf_managed_client requires with_gvisor")
+	}
+	managed := newClientLifecycle(options)
+	if managed != nil {
+		managed.stackOptions = deviceOptions
+	} else {
+		tunDevice, err = NewDevice(deviceOptions)
+		if err != nil {
+			return nil, E.Cause(err, "create WireGuard device")
+		}
 	}
 	return &Endpoint{
-		managed: newClientLifecycle(options),
+		managed: managed,
 		nfAWGInitialGenerator: initialGenerator,
 		nfAWGTrialGenerator: trialGenerator,
 		options:        options,
@@ -479,7 +488,7 @@ func (e *Endpoint) Close() error {
 				_ = s.shutdown()
 				delete(m.live, s)
 			}
-			m.closeErr = e.closeTransportLocked()
+			m.closeErr = e.destroyClientLocked()
 		})
 		return m.closeErr
 	}

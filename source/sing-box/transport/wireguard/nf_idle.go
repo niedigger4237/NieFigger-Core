@@ -39,7 +39,10 @@ func (e *Endpoint) scheduleIdleLocked() {
 	m := e.managed
 	m.stopTimer()
 	delay := e.options.NFIdleSuspend
-	if delay == 0 || m.suspended || !e.idleCandidateLocked() {
+	if m.suspended {
+		delay = e.options.NFIdleTeardown
+	}
+	if delay == 0 || !e.idleCandidateLocked() {
 		return
 	}
 	token := m.epoch
@@ -62,11 +65,18 @@ func (e *Endpoint) expireIdle(token uint64) {
 		e.scheduleIdleLocked()
 		return
 	}
+	if m.suspended {
+		if err := e.destroyClientLocked(); err != nil {
+			e.options.Logger.Warn("WireGuard idle teardown: ", err)
+		}
+		return
+	}
 	m.suspended = true
 	e.transportReady.Store(false)
 	if err := e.device.Down(); err != nil {
 		e.options.Logger.Warn("WireGuard idle down: ", err)
 	}
+	e.scheduleIdleLocked()
 }
 
 // IPC is performed once per generation. A transient Up failure keeps the
@@ -80,14 +90,14 @@ func (e *Endpoint) wakeClientLocked(ctx context.Context) error {
 		return tun.ErrNoRoute
 	}
 	if e.device == nil {
-		if err := e.startTransport(); err != nil {
-			e.buildErr = err
+		if err := e.buildClientLocked(); err != nil {
 			return err
 		}
 	}
 	if !e.TransportReady() {
 		if err := e.device.Up(); err != nil {
 			m.suspended = e.idleCandidateLocked()
+			e.scheduleIdleLocked()
 			return err
 		}
 		m.suspended = false

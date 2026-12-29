@@ -141,6 +141,7 @@ func NewEndpoint(ctx context.Context, router adapter.Router, logger log.ContextL
 	}
 	recoveryPolicy := nfHandshakeRecoveryPolicy(len(options.Peers),options.DisablePauses,ep.nfRootRebind,ep.nfVPNRestart,androidSocketControl != nil)
 	wgEndpoint, err := wireguard.NewEndpoint(wireguard.EndpointOptions{
+		NFIdleTeardown: time.Duration(options.NFIdleTeardown),
 		NFIdleSuspend: time.Duration(options.NFIdleSuspend),
 		NFManagedClient: options.NFManagedClient,
 		NFLazyBuild: options.NFLazyBuild,

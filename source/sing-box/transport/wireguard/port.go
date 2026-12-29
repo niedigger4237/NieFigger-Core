@@ -13,6 +13,18 @@ import (
 )
 
 func (e *Endpoint) PortAddresses() (netip.Addr, netip.Addr) {
+	if e.managed != nil {
+		// Address discovery must not allocate a cold stack.
+		var v4, v6 netip.Addr
+		for _, p := range e.options.Address {
+			if p.Addr().Is4() {
+				v4 = p.Addr()
+			} else {
+				v6 = p.Addr()
+			}
+		}
+		return v4, v6
+	}
 	return e.tunDevice.Inet4Address(), e.tunDevice.Inet6Address()
 }
 
