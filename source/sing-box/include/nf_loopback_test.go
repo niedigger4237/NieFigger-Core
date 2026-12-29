@@ -208,6 +208,11 @@ func nfPair(t *testing.T, name string, target M.Socksaddr) adapter.Outbound {
 
 func nfEcho(t *testing.T) M.Socksaddr {
 	t.Helper()
+	return nfEchoWithTimeout(t, 12*time.Second)
+}
+
+func nfEchoWithTimeout(t *testing.T, timeout time.Duration) M.Socksaddr {
+	t.Helper()
 	ln, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -219,7 +224,7 @@ func nfEcho(t *testing.T) M.Socksaddr {
 			if err != nil {
 				return
 			}
-			go func() { defer c.Close(); _ = c.SetDeadline(time.Now().Add(12 * time.Second)); _, _ = io.Copy(c, c) }()
+			go func() { defer c.Close(); _ = c.SetDeadline(time.Now().Add(timeout)); _, _ = io.Copy(c, c) }()
 		}
 	}()
 	return M.SocksaddrFromNet(ln.Addr()).Unwrap()

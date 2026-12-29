@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"io"
+	"strconv"
 	"testing"
 
 	"github.com/sagernet/sing/common/buf"
@@ -56,5 +57,25 @@ func BenchmarkNFS52GunWrite(b *testing.B) {
 		if _, err := c.Write(p); err != nil {
 			b.Fatal(err)
 		}
+	}
+}
+
+// Each worker owns its GunConn. They share only the library's allocator.
+func BenchmarkNFS571ParallelWrite(b *testing.B) {
+	for _, size := range []int{4096, 16384} {
+		b.Run(strconv.Itoa(size), func(b *testing.B) {
+			payload := bytes.Repeat([]byte{0x2a}, size)
+			b.SetBytes(int64(size))
+			b.ReportAllocs()
+			b.RunParallel(func(pb *testing.PB) {
+				c := newGunConn(nil, io.Discard, nil)
+				for pb.Next() {
+					if n, err := c.Write(payload); n != size || err != nil {
+						b.Errorf("short write: %d %v", n, err)
+						return
+					}
+				}
+			})
+		})
 	}
 }
