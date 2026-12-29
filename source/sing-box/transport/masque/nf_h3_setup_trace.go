@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/sagernet/quic-go"
@@ -18,6 +19,9 @@ type h3SetupTrace struct {
 	mu sync.Mutex
 	stopped bool
 	sent, received, lost uint64
+	// The raw setup counters freeze at stop. A separately owned bit can
+	// still observe the asynchronous local control stream after CONNECT.
+	localSettings *atomic.Bool
 	settingsCreated, settingsParsed uint64
 	clientUniFrames, peerUniFrames uint64
 	clientUniBytes, peerUniBytes int64
@@ -50,7 +54,7 @@ func withH3SetupTrace(cfg *quic.Config) (*quic.Config, *h3SetupTrace) {
 	copy := cfg.Clone()
 	// Do not replace an explicitly configured tracer.
 	if copy.Tracer != nil { return copy, nil }
-	trace := &h3SetupTrace{}
+	trace := &h3SetupTrace{localSettings: new(atomic.Bool)}
 	copy.Tracer = func(context.Context, bool, quic.ConnectionID) qlogwriter.Trace { return trace }
 	return copy, trace
 }
@@ -65,6 +69,12 @@ type h3SetupRecorder struct { trace *h3SetupTrace }
 func (r *h3SetupRecorder) Close() error { return nil }
 func (r *h3SetupRecorder) RecordEvent(ev qlogwriter.Event) {
 	t := r.trace
+	if f, ok := ev.(h3qlog.FrameCreated); ok && t.localSettings != nil {
+		switch f.Frame.Frame.(type) {
+		case h3qlog.SettingsFrame, *h3qlog.SettingsFrame:
+			t.localSettings.Store(true)
+		}
+	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if t.stopped { return }
