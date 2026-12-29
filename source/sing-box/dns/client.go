@@ -108,6 +108,9 @@ type dnsCacheKey struct {
 	physicalFingerprint string
 	persistentClearEpoch uint64
 	persistentRewriteTTLSet bool
+	nonRecursive bool
+	authenticatedData bool
+	udpSize uint16
 	persistentRewriteTTL uint32
 	persistentHTTPSStrategy C.DomainStrategy
 }
@@ -154,6 +157,13 @@ func (c *Client) newCacheKey(transport adapter.DNSTransport, question dns.Questi
 		transportTag: transport.Tag(),
 		clientSubnet: clientSubnet,
 		environment:  c.environmentHash(transport),
+	}
+	if message != nil {
+		key.nonRecursive = !message.RecursionDesired
+		key.authenticatedData = message.AuthenticatedData
+		if opt := message.IsEdns0(); opt != nil {
+			key.udpSize = opt.UDPSize()
+		}
 	}
 	// Both the RAM cache and scoped store contain the final, transformed
 	// answer. Use the same policy for cache hits and in-flight waiters.
@@ -344,6 +354,11 @@ func (c *Client) beginExchange(ctx context.Context, transport adapter.DNSTranspo
 			common.All(message.Extra[0].(*dns.OPT).Option, func(it dns.EDNS0) bool {
 				return it.Option() == dns.EDNS0SUBNET
 			}))
+	// Neither disk format records RD, AD or the advertised UDP size.
+	// Only the ordinary recursive request can use those stores.
+	if c.dnsCache != nil && (!message.RecursionDesired || message.AuthenticatedData || len(message.Extra) != 0) {
+		isSimpleRequest = false
+	}
 	message = c.prepareExchangeMessage(message, options)
 	managedCache := transport.Type() == "nf-android-system"
 	if managedCache {
