@@ -109,7 +109,19 @@ func (h *Inbound) connHandler(ctx context.Context, conn net.Conn, metadata adapt
 		ratioConns = make(map[uint8]*ratioConn, request.Count)
 		h.conns.SetDefault(requestUUID, ratioConns)
 	}
+	for _, existing := range ratioConns {
+		if existing.count != request.Count {
+			h.mtx.Unlock(requestUUID)
+			return E.New("inconsistent bond member count")
+		}
+		break
+	}
+	if _, exists := ratioConns[request.Index]; exists {
+		h.mtx.Unlock(requestUUID)
+		return E.New("duplicate bond member")
+	}
 	ratioConns[request.Index] = &ratioConn{
+		count:         request.Count,
 		conn:          conn,
 		downloadRatio: request.DownloadRatio,
 		uploadRatio:   request.UploadRatio,
@@ -118,13 +130,13 @@ func (h *Inbound) connHandler(ctx context.Context, conn net.Conn, metadata adapt
 		conns := make([]net.Conn, len(ratioConns))
 		downloadRatios := make([]uint8, len(ratioConns))
 		uploadRatios := make([]uint8, len(ratioConns))
-		var totalDownloadRatio, totalUploadRatio uint8
+		var totalDownloadRatio, totalUploadRatio int
 		for index, ratioConn := range ratioConns {
 			conns[index] = ratioConn.conn
 			downloadRatios[index] = ratioConn.downloadRatio
 			uploadRatios[index] = ratioConn.uploadRatio
-			totalDownloadRatio += ratioConn.downloadRatio
-			totalUploadRatio += ratioConn.uploadRatio
+			totalDownloadRatio += int(ratioConn.downloadRatio)
+			totalUploadRatio += int(ratioConn.uploadRatio)
 			delete(ratioConns, index)
 		}
 		if totalDownloadRatio != 100 || totalUploadRatio != 100 {
@@ -147,6 +159,7 @@ func (h *Inbound) connHandler(ctx context.Context, conn net.Conn, metadata adapt
 }
 
 type ratioConn struct {
+	count         uint8
 	conn          net.Conn
 	downloadRatio uint8
 	uploadRatio   uint8

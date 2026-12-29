@@ -39,11 +39,14 @@ func NewOutbound(ctx context.Context, router adapter.Router, logger log.ContextL
 	outbounds := make([]adapter.Outbound, 0, len(options.Outbounds))
 	downloadRatios := make([]uint8, 0, len(options.Outbounds))
 	uploadRatios := make([]uint8, 0, len(options.Outbounds))
-	var totalDownloadRatio, totalUploadRatio uint8
+	var totalDownloadRatio, totalUploadRatio int
 	for _, outboundOptions := range options.Outbounds {
 		count := outboundOptions.Count
 		if count == 0 {
 			count = 1
+		}
+		if len(outbounds)+int(count) > 255 {
+			return nil, E.New("too many bond members")
 		}
 		for range count {
 			outbound, err := outboundRegistry.UnsafeCreateOutbound(ctx, router, logger, outboundOptions.Outbound.Tag, outboundOptions.Outbound.Type, outboundOptions.Outbound.Options)
@@ -53,8 +56,8 @@ func NewOutbound(ctx context.Context, router adapter.Router, logger log.ContextL
 			outbounds = append(outbounds, outbound)
 			downloadRatios = append(downloadRatios, outboundOptions.DownloadRatio)
 			uploadRatios = append(uploadRatios, outboundOptions.UploadRatio)
-			totalDownloadRatio += outboundOptions.DownloadRatio
-			totalUploadRatio += outboundOptions.UploadRatio
+			totalDownloadRatio += int(outboundOptions.DownloadRatio)
+			totalUploadRatio += int(outboundOptions.UploadRatio)
 		}
 	}
 	if totalDownloadRatio != 100 || totalUploadRatio != 100 {
@@ -143,6 +146,7 @@ func (h *Outbound) DialContext(ctx context.Context, network string, destination 
 					mtx.Unlock()
 					return
 				}
+				stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
 				err = WriteRequest(
 					conn,
 					&Request{
@@ -154,8 +158,14 @@ func (h *Outbound) DialContext(ctx context.Context, network string, destination 
 						Destination:   destination,
 					},
 				)
+				stopped := stop()
+				if ctx.Err() != nil {
+					err = ctx.Err()
+				}
 				if err != nil {
-					conn.Close()
+					if stopped {
+						conn.Close()
+					}
 					mtx.Lock()
 					errs = append(errs, err)
 					mtx.Unlock()
@@ -166,6 +176,9 @@ func (h *Outbound) DialContext(ctx context.Context, network string, destination 
 		)
 	}
 	wg.Wait()
+	if err := ctx.Err(); err != nil {
+		errs = append(errs, err)
+	}
 	if len(errs) != 0 {
 		for _, conn := range conns {
 			if conn != nil {
