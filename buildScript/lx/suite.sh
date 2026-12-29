@@ -1,0 +1,73 @@
+#!/usr/bin/env bash
+# Run from source/sing-box. Module downloads are allowed during compilation.
+# Each test binary receives a fresh network namespace with no external NICs.
+set -euo pipefail
+scripts="$GITHUB_WORKSPACE/buildScript/lx"
+deps=(github.com/sagernet/wireguard-go/... github.com/sagernet/sing-tun/...)
+flags=(-mod=readonly -tags "$NF_TAGS" -ldflags "$(cat release/LDFLAGS)")
+log="$RUNNER_TEMP/$1.log"
+check() {
+  local name=$1
+  shift
+  if ! "$@" 2>&1 | tee "$log"; then
+    grep -E '^(--- FAIL|FAIL|panic:|WARNING: DATA RACE|# |go: [^d]|[^[:space:]]+\.go:[0-9]+:)' "$log" |
+      grep -vE 'https?://|\?Signature=' | head -6 | cut -c1-240 |
+      while read -r line; do echo "::error title=$name::$line"; done || true
+    return 1
+  fi
+  echo "::notice title=$name::Packages passed $(grep -c '^ok[[:space:]]' "$log" || true), top-level tests $(grep -c '^--- PASS:' "$log" || true), skips $(grep -c '^--- SKIP:' "$log" || true)"
+}
+isolated=(go test -count=1 -v -timeout=5m -exec "$scripts/isolated.sh")
+case "$1" in
+  core)
+    go list -mod=readonly -tags "$NF_TAGS" ./... "${deps[@]}" > "$RUNNER_TEMP/packages"
+    mapfile -t packages < <(grep -vxE 'github.com/sagernet/(sing-box/common/netns|sing-tun/ping)' "$RUNNER_TEMP/packages")
+    test "${#packages[@]}" -gt 0
+    check Core "${isolated[@]}" "${flags[@]}" "${packages[@]}"
+    ;;
+  network)
+    check Network go test -count=1 -timeout=5m -v -exec "$scripts/privileged.sh" "${flags[@]}" \
+      -run '^Test(UnshareNamespace|NetworkUpdateMonitorReceiveOverrun|Ping)$' \
+      ./common/netns github.com/sagernet/sing-tun github.com/sagernet/sing-tun/ping
+    for name in UnshareNamespace NetworkUpdateMonitorReceiveOverrun Ping; do
+      grep -q "^--- PASS: Test$name " "$log"
+    done
+    ;;
+  race)
+    check Race "${isolated[@]}" -race "${flags[@]}" . ./adapter ./adapter/outbound ./boxapi \
+      ./common/androidcli/flowmeta ./common/androidcli/manageddns ./common/chainstats \
+      ./common/dialer ./common/tls ./common/trafficcontrol ./common/wgbudget \
+      ./dns ./dns/transport/local ./dns/transport/local/systemconfig ./experimental/clashapi \
+      ./include ./option ./protocol/group/... ./protocol/masque ./protocol/socks ./protocol/tun \
+      ./protocol/vless/encryption ./protocol/wireguard ./route ./transport/masque ./transport/wireguard \
+      github.com/sagernet/wireguard-go/... github.com/sagernet/sing-tun
+    ;;
+  optional)
+    tags="$NF_TAGS,with_sudoku,with_openconnect,with_call,with_cloudflared,with_manager"
+    check Optional "${isolated[@]}" -mod=readonly -tags "$tags" -ldflags "$(cat release/LDFLAGS)" \
+      ./include ./protocol/sudoku ./transport/sudoku/... ./protocol/openconnect ./transport/call/... \
+      ./protocol/cloudflare ./service/manager/repository/main/postgresql
+    check Tailscale "${isolated[@]}" -mod=readonly -tags "$NF_TAGS,with_tailscale" \
+      -ldflags "$(cat release/LDFLAGS)" ./protocol/tailscale/tailssh
+    ;;
+  cronet)
+    export GOFLAGS="-exec=$scripts/isolated.sh"
+    check Cronet bash "$GITHUB_WORKSPACE/buildScript/december/test-cronet.sh"
+    ;;
+  repeat)
+    check Repeat go test "${flags[@]}" -race -count=3 -timeout=5m -v -exec "$scripts/isolated.sh" \
+      -run '^Test(NFS(38|39|4[0-9]|50)|NFPatch0020|NFPatch0021|NFPatchZZRecovery|NFRecoveryNativeWireGuard|NFAWG|NFProtonTCP|NFMasque|NFH3HandshakeTrace|AutoSelectResolveNestedOnce|AutoSelectNetworkFiltering|NFPatch0015|NFPatch0025|NFAWGOwnerClientBindSocketLifecycle|NieFigger(Recovery(SocketErrorWhileBusy|SocketFollowupBound|ConcurrentIPCPeerReplacement|CloseJoinsWorkers|FailedNativeUpAfterPeerReplacement|VerifiedEventWhileBusy)|TimerPause))' \
+      ./route github.com/sagernet/sing-tun github.com/sagernet/wireguard-go/conn github.com/sagernet/wireguard-go/device \
+      ./protocol/wireguard ./transport/wireguard ./protocol/group ./transport/masque ./protocol/masque
+    totals=""
+    for stage in {38..50}; do
+      passed=$(grep -c "^--- PASS: TestNFS$stage" "$log")
+      test "$passed" -ge 3
+      totals+=" S$stage=$passed"
+    done
+    echo "::notice title=Stages::$totals"
+    grep -E 'cycles=12 opens=|limit=3 accepted=|S50 .* cycles=' "$log" | tail -7 |
+      while read -r line; do echo "::notice title=Lifecycle::$line"; done
+    ;;
+  *) exit 2 ;;
+esac
