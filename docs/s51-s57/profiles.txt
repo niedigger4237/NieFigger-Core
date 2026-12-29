@@ -1,0 +1,33 @@
+Mieru TCP, 1000 cycles, 8 workers, 30s after shutdown, sample rate 32768 B
+File: loop.test
+Build ID: f217d486fba00b337d136227158c029005adb910
+Type: inuse_space
+Time: 2026-12-29 11:41:27 UTC
+Showing nodes accounting for 1489.98kB, 85.28% of 1747.09kB total
+Showing top 8 nodes out of 141
+      flat  flat%   sum%        cum   cum%
+  576.47kB 33.00% 33.00%   808.12kB 46.26%  github.com/enfein/mieru/v3/pkg/metrics.(*Counter).addWithTime
+  282.82kB 16.19% 49.18%   282.82kB 16.19%  github.com/enfein/mieru/v3/pkg/replay.(*ReplayCache).IsDuplicate
+  168.54kB  9.65% 58.83%   168.54kB  9.65%  github.com/sagernet/sing/common/json/internal/contextjson.typeFields
+  128.94kB  7.38% 66.21%   128.94kB  7.38%  runtime.mallocgc
+  128.03kB  7.33% 73.54%   128.03kB  7.33%  github.com/enfein/mieru/v3/pkg/metrics/metricspb.RollUpLabel.Enum (inline)
+  103.62kB  5.93% 79.47%   103.62kB  5.93%  github.com/enfein/mieru/v3/pkg/metrics.(*Counter).doRollUp
+   56.06kB  3.21% 82.68%    56.06kB  3.21%  github.com/sagernet/sing-box/daemon.init
+   45.49kB  2.60% 85.28%    45.49kB  2.60%  github.com/sagernet/sing/contrab/freelru.newShardedWithSize[go.shape.2191a4b6d90ac4f49d49106d09e11b780a9419864951d36a810b2180ebd936bb,go.shape.*github.com/miekg/dns.Msg]
+
+Mieru TCP, 5000 cycles, 8 workers, 30s after shutdown, sample rate 32768 B
+File: loop.test
+Build ID: f217d486fba00b337d136227158c029005adb910
+Type: inuse_space
+Time: 2026-12-29 11:42:09 UTC
+Showing nodes accounting for 3.83MB, 98.39% of 3.89MB total
+Showing top 8 nodes out of 107
+      flat  flat%   sum%        cum   cum%
+    2.81MB 72.11% 72.11%     2.81MB 72.11%  github.com/enfein/mieru/v3/pkg/replay.(*ReplayCache).IsDuplicate
+    0.53MB 13.66% 85.77%     0.66MB 16.87%  github.com/enfein/mieru/v3/pkg/metrics.(*Counter).addWithTime
+    0.13MB  3.35% 89.11%     0.13MB  3.35%  github.com/sagernet/sing/common/json/internal/contextjson.typeFields
+    0.13MB  3.23% 92.35%     0.13MB  3.23%  runtime.mallocgc
+    0.13MB  3.21% 95.56%     0.13MB  3.21%  github.com/enfein/mieru/v3/pkg/metrics/metricspb.RollUpLabel.Enum (inline)
+    0.04MB  1.14% 96.70%     0.04MB  1.14%  github.com/sagernet/sing/contrab/freelru.newShardedWithSize[go.shape.2191a4b6d90ac4f49d49106d09e11b780a9419864951d36a810b2180ebd936bb,go.shape.*github.com/miekg/dns.Msg]
+    0.03MB  0.87% 97.57%     0.03MB  0.87%  syscall.NetlinkRIB
+    0.03MB  0.82% 98.39%     0.03MB  0.82%  google.golang.org/protobuf/internal/filedesc.(*Message).unmarshalFull
