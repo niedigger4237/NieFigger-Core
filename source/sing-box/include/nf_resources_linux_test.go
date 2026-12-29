@@ -76,8 +76,7 @@ func TestNFS57Resources(t *testing.T) {
 			}
 		})
 	}
-	out := nfProtocolPair(t, name)
-	dst := nfEcho(t)
+	out, dst := nfStreamPair(t, name)
 	payload := bytes.Repeat([]byte{0x5b}, 4096)
 	lat := make([]int64, n)
 	ctx, cancel := context.WithCancel(t.Context())

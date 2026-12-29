@@ -8,12 +8,10 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/x509"
-
 	"encoding/json"
 	"encoding/pem"
 	"errors"
 	"fmt"
-	"golang.org/x/crypto/ssh"
 	"io"
 	"net"
 	"net/http/httptest"
@@ -23,6 +21,8 @@ import (
 
 	"github.com/sagernet/sing-box/adapter"
 	M "github.com/sagernet/sing/common/metadata"
+
+	"golang.org/x/crypto/ssh"
 )
 
 const nfUserID = "bbffeecc-1500-4500-8600-010203040506"
@@ -30,6 +30,22 @@ const nfUserID = "bbffeecc-1500-4500-8600-010203040506"
 type nfFields map[string]any
 
 func nfProtocolPair(t *testing.T, name string) adapter.Outbound {
+	t.Helper()
+	return nfPair(t, name, M.Socksaddr{})
+}
+
+// ShadowTLS carries a byte stream without a destination header. Route it
+// explicitly to the same loopback echo service used by the other fixtures.
+func nfStreamPair(t *testing.T, name string) (adapter.Outbound, M.Socksaddr) {
+	t.Helper()
+	if strings.HasPrefix(name, "shadowtls/") {
+		dst := nfEcho(t)
+		return nfPair(t, name, dst), dst
+	}
+	return nfProtocolPair(t, name), nfEcho(t)
+}
+
+func nfPair(t *testing.T, name string, target M.Socksaddr) adapter.Outbound {
 	t.Helper()
 	kind, transport, _ := strings.Cut(name, "/")
 	var port int
@@ -53,6 +69,7 @@ func nfProtocolPair(t *testing.T, name string) adapter.Outbound {
 	out := nfFields{"type": kind, "tag": "under-test", "server": "127.0.0.1", "server_port": port}
 	user := nfFields{}
 	secure := false
+	var route nfFields
 	switch kind {
 	case "vless", "vmess":
 		user["uuid"] = nfUserID
@@ -70,6 +87,26 @@ func nfProtocolPair(t *testing.T, name string) adapter.Outbound {
 	case "hysteria2", "anytls", "trojan":
 		user["password"] = "local-test"
 		secure = true
+	case "shadowtls":
+		server := httptest.NewTLSServer(nil)
+		t.Cleanup(server.Close)
+		cert := string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: server.Certificate().Raw}))
+		in["handshake"] = nfFields{"server": "127.0.0.1", "server_port": server.Listener.Addr().(*net.TCPAddr).Port}
+		out["tls"] = nfFields{"enabled": true, "server_name": "example.com", "certificate": cert}
+		version := map[string]int{"1": 1, "2": 2, "3": 3}[transport]
+		if version == 0 || !target.Addr.IsLoopback() || target.Port == 0 {
+			t.Fatal("invalid ShadowTLS fixture")
+		}
+		transport = ""
+		in["version"], out["version"] = version, version
+		switch version {
+		case 2:
+			in["password"], out["password"] = "local-test", "local-test"
+		case 3:
+			in["users"] = []nfFields{{"name": "loop", "password": "local-test"}}
+			out["password"] = "local-test"
+		}
+		route = nfFields{"rules": []nfFields{{"inbound": "in", "action": "route", "outbound": "local", "override_address": "127.0.0.1", "override_port": target.Port}}}
 	case "shadowsocks":
 		for _, m := range []nfFields{in, out} {
 			m["method"] = "aes-128-gcm"
@@ -150,7 +187,11 @@ func nfProtocolPair(t *testing.T, name string) adapter.Outbound {
 		delete(out, "transport")
 		out["password"] = "incorrect"
 	}
-	config, err := json.Marshal(nfFields{"log": nfFields{"disabled": true}, "inbounds": []nfFields{in}, "outbounds": []nfFields{{"type": "direct", "tag": "local"}, out}})
+	root := nfFields{"log": nfFields{"disabled": true}, "inbounds": []nfFields{in}, "outbounds": []nfFields{{"type": "direct", "tag": "local"}, out}}
+	if route != nil {
+		root["route"] = route
+	}
+	config, err := json.Marshal(root)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -355,6 +396,19 @@ func TestNFS55StandardProxies(t *testing.T) {
 				t.Fatalf("expected prompt authentication error, got %v, %v", err, ctx.Err())
 			}
 			t.Log("local authentication rejected", err)
+		})
+	}
+}
+
+func TestNFS54ShadowTLS(t *testing.T) {
+	for _, name := range []string{"shadowtls/1", "shadowtls/2", "shadowtls/3"} {
+		t.Run(name, func(t *testing.T) {
+			out, dst := nfStreamPair(t, name)
+			for range 2 {
+				if err := nfExchange(t.Context(), out, dst, bytes.Repeat([]byte{9}, 4096)); err != nil {
+					t.Fatal(err)
+				}
+			}
 		})
 	}
 }
