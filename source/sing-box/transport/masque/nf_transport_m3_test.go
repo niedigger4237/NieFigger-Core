@@ -148,6 +148,28 @@ func TestNFMasqueH3LocalConnectIP(t *testing.T) {
 	server:=http3.Server{TLSConfig:&tls.Config{Certificates:[]tls.Certificate{cert},ClientAuth:tls.RequireAnyClientCert},EnableDatagrams:true,
 		Handler:http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){
 			if r.Method!=http.MethodConnect||r.Proto!="cf-connect-ip"||r.TLS==nil||len(r.TLS.PeerCertificates)!=1{w.WriteHeader(400);return}
+			// quic-go sends client SETTINGS asynchronously. A CONNECT stream
+			// can arrive first. Complete this fixture's exchange only once the
+			// peer has actually seen the frame whose creation we assert below.
+			peer, ok := w.(interface {
+				ReceivedSettings() <-chan struct{}
+				Settings() *http3.Settings
+			})
+			if !ok {
+				t.Error("HTTP/3 server cannot observe peer SETTINGS")
+				w.WriteHeader(http.StatusInternalServerError)
+				return
+			}
+			select {
+			case <-r.Context().Done():
+				return
+			case <-peer.ReceivedSettings():
+			}
+			if !peer.Settings().EnableDatagrams {
+				t.Error("missing client datagram setting")
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
 			proxy:=connectip.Proxy{}
 			conn,err:=proxy.Proxy(w,&connectip.Request{});if err!=nil{return}
 			defer conn.Close()
