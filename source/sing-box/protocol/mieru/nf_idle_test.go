@@ -88,3 +88,50 @@ func TestNFS58MieruIdleClose(t *testing.T) {
 		t.Fatal("closed Mieru underlay rearmed its read deadline and kept the socket")
 	}
 }
+
+// The guard is limited to shutdown on the stream underlay. A future or
+// cleared general deadline must allow ordinary Mieru read timeout updates.
+func TestNFS58MieruDeadlines(t *testing.T) {
+	for _, network := range []string{"tcp", "tcp4", "tcp6", "udp"} {
+		t.Run(network, func(t *testing.T) {
+			a, b := net.Pipe()
+			defer a.Close()
+			defer b.Close()
+			md := mieruDialer{dialer: nfIdlePipe{conn: a}}
+			conn, err := md.DialContext(t.Context(), network, "127.0.0.1:1234")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if network == "udp" {
+				if conn != a {
+					t.Fatal("unexpected packet adapter")
+				}
+				return
+			}
+			for _, d := range []time.Time{time.Now().Add(time.Minute), {}, time.Now(), {}} {
+				if err := conn.SetDeadline(d); err != nil {
+					t.Fatal(err)
+				}
+				err := conn.SetReadDeadline(time.Now().Add(time.Second))
+				if !d.IsZero() && d.Before(time.Now()) {
+					if err != net.ErrClosed {
+						t.Fatal("shutdown deadline superseded", err)
+					}
+					continue
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+				result := make(chan error, 1)
+				go func() { _, err := b.Write([]byte{42}); result <- err }()
+				var data [1]byte
+				if n, err := conn.Read(data[:]); err != nil || n != 1 || data[0] != 42 {
+					t.Fatal(n, err)
+				}
+				if err := <-result; err != nil {
+					t.Fatal(err)
+				}
+			}
+		})
+	}
+}
