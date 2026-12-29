@@ -1,6 +1,7 @@
 package wireguard
 
 import (
+	"net"
 	"net/netip"
 	"sync/atomic"
 
@@ -20,6 +21,13 @@ func (e *Endpoint) PortMTU() uint32 {
 }
 
 func (e *Endpoint) WritePackets(packets [][]byte) error {
+	if e.managed != nil {
+		finish, err := e.pinPackets()
+		if err != nil {
+			return err
+		}
+		defer finish()
+	}
 	wgDevice := e.packetDevice.Load()
 	if wgDevice == nil {
 		return E.New("WireGuard device is not ready")
@@ -62,6 +70,14 @@ func (e *Endpoint) AttachReturn(returnPath tun.Return) error {
 	headroom := returnPath.ReturnHeadroom()
 	if headroom > device.MessageTransportOffsetContent {
 		return E.New("return path headroom ", headroom, " exceeds available ", device.MessageTransportOffsetContent)
+	}
+	if e.managed != nil {
+		e.stateAccess.Lock()
+		defer e.stateAccess.Unlock()
+		if e.closed {
+			return net.ErrClosed
+		}
+		e.managed.forwarding = true
 	}
 	newState := &returnPathState{
 		returnPath: returnPath,

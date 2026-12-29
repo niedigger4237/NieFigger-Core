@@ -30,6 +30,7 @@ import (
 )
 
 type Endpoint struct {
+	managed *clientLifecycle
 	lazyAllowed atomic.Bool
 	packetDevice atomic.Pointer[device.Device]
 	closed bool
@@ -55,6 +56,14 @@ type Endpoint struct {
 }
 
 func NewEndpoint(options EndpointOptions) (*Endpoint, error) {
+	if err := validateClient(options); err != nil {
+		return nil, err
+	}
+	if options.NFManagedClient {
+		// Explicit client-only mode. No unsolicited inbound forwarders
+		// whose lifetime could extend beyond the last outbound socket.
+		options.Handler = nil
+	}
 	if err := validateLazyBuild(options); err != nil {
 		return nil, err
 	}
@@ -169,6 +178,7 @@ func NewEndpoint(options EndpointOptions) (*Endpoint, error) {
 		return nil, E.Cause(err, "create WireGuard device")
 	}
 	return &Endpoint{
+		managed: newClientLifecycle(options),
 		nfAWGInitialGenerator: initialGenerator,
 		nfAWGTrialGenerator: trialGenerator,
 		options:        options,
@@ -431,6 +441,9 @@ func (e *Endpoint) DialContext(ctx context.Context, network string, destination 
 	if !destination.Addr.IsValid() {
 		return nil, E.Cause(os.ErrInvalid, "invalid non-IP destination")
 	}
+	if e.managed != nil {
+		return e.dialManaged(ctx, network, destination)
+	}
 	return e.tunDevice.DialContext(ctx, network, destination)
 }
 
@@ -438,10 +451,34 @@ func (e *Endpoint) ListenPacket(ctx context.Context, destination M.Socksaddr) (n
 	if !destination.Addr.IsValid() {
 		return nil, E.Cause(os.ErrInvalid, "invalid non-IP destination")
 	}
+	if e.managed != nil {
+		return e.listenManaged(ctx, destination)
+	}
 	return e.tunDevice.ListenPacket(ctx, destination)
 }
 
 func (e *Endpoint) Close() error {
+	if m := e.managed; m != nil {
+		m.close.Do(func() {
+			e.stateAccess.Lock()
+			e.closed = true
+			e.lazyAllowed.Store(false)
+			e.transportReady.Store(false)
+			m.cancel()
+			e.stateAccess.Unlock()
+			// No new admissions. Let pending dials discard late results
+			// before destroying the stack, without holding stateAccess.
+			m.pending.Wait()
+			e.stateAccess.Lock()
+			defer e.stateAccess.Unlock()
+			for s := range m.live {
+				_ = s.shutdown()
+				delete(m.live, s)
+			}
+			m.closeErr = e.closeTransportLocked()
+		})
+		return m.closeErr
+	}
 	e.stateAccess.Lock()
 	defer e.stateAccess.Unlock()
 	if e.closed {
@@ -450,6 +487,10 @@ func (e *Endpoint) Close() error {
 	e.closed = true
 	e.lazyAllowed.Store(false)
 	e.transportReady.Store(false)
+	return e.closeTransportLocked()
+}
+
+func (e *Endpoint) closeTransportLocked() error {
 	e.packetDevice.Store(nil)
 	if e.pauseCallback != nil {
 		e.pause.UnregisterCallback(e.pauseCallback)
@@ -473,6 +514,10 @@ func (e *Endpoint) Close() error {
 }
 
 func (e *Endpoint) Lookup(address netip.Addr) *device.Peer {
+	if e.managed != nil {
+		e.stateAccess.Lock()
+		defer e.stateAccess.Unlock()
+	}
 	if e.allowedIPs == nil {
 		return nil
 	}

@@ -141,6 +141,7 @@ func NewEndpoint(ctx context.Context, router adapter.Router, logger log.ContextL
 	}
 	recoveryPolicy := nfHandshakeRecoveryPolicy(len(options.Peers),options.DisablePauses,ep.nfRootRebind,ep.nfVPNRestart,androidSocketControl != nil)
 	wgEndpoint, err := wireguard.NewEndpoint(wireguard.EndpointOptions{
+		NFManagedClient: options.NFManagedClient,
 		NFLazyBuild: options.NFLazyBuild,
 		Transport: options.Transport,
 		ProtonStealthServerName: options.ProtonStealthServerName,
@@ -233,6 +234,9 @@ func (w *Endpoint) Start(stage adapter.StartStage, scope *adapter.Scope) error {
 		}
 		return w.endpoint.Start(false)
 	case adapter.StartStatePostStart:
+		if w.endpoint.ManagedClient() {
+			w.pinChainDependencies()
+		}
 		err := w.endpoint.Start(true)
 		if err != nil {
 			return err
@@ -489,9 +493,11 @@ func (w *Endpoint) DialContext(ctx context.Context, network string, destination 
 	case N.NetworkUDP:
 		w.logger.InfoContext(ctx, "outbound packet connection to ", destination)
 	}
-	if err := w.endpoint.EnsureTransport(ctx); err != nil {
+	ctx, finish, err := w.endpoint.BeginDial(ctx)
+	if err != nil {
 		return nil, err
 	}
+	defer finish()
 	if destination.IsDomain() {
 		destinationAddresses, err := w.dnsRouter.Lookup(ctx, destination.Fqdn, adapter.DNSQueryOptions{})
 		if err != nil {
@@ -506,9 +512,11 @@ func (w *Endpoint) DialContext(ctx context.Context, network string, destination 
 
 func (w *Endpoint) ListenPacketWithDestination(ctx context.Context, destination M.Socksaddr) (net.PacketConn, netip.Addr, error) {
 	w.logger.InfoContext(ctx, "outbound packet connection to ", destination)
-	if err := w.endpoint.EnsureTransport(ctx); err != nil {
+	ctx, finish, err := w.endpoint.BeginDial(ctx)
+	if err != nil {
 		return nil, netip.Addr{}, err
 	}
+	defer finish()
 	if destination.IsDomain() {
 		destinationAddresses, err := w.dnsRouter.Lookup(ctx, destination.Fqdn, adapter.DNSQueryOptions{})
 		if err != nil {

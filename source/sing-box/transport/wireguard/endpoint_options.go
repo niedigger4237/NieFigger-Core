@@ -15,6 +15,7 @@ import (
 )
 
 type EndpointOptions struct {
+	NFManagedClient bool
 	NFLazyBuild bool
 	Transport string
 	ProtonStealthServerName string

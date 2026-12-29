@@ -47,6 +47,10 @@ func (e *Endpoint) EnsureTransport(ctx context.Context) error {
 	}
 	e.stateAccess.Lock()
 	defer e.stateAccess.Unlock()
+	return e.ensureTransportLocked(ctx)
+}
+
+func (e *Endpoint) ensureTransportLocked(ctx context.Context) error {
 	if e.closed {
 		return net.ErrClosed
 	}
