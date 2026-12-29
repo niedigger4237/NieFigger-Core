@@ -115,41 +115,46 @@ func (f *Failover) DialContext(ctx context.Context, network string, destination 
 	if N.NetworkName(network) == N.NetworkUDP {
 		return f.uotClient.DialContext(ctx, network, destination)
 	}
-	conn, err := f.dial(ctx, network, Destination)
-	if err != nil {
-		return nil, err
-	}
 	sessionUUID, err := uuid.NewV4()
 	if err != nil {
 		return nil, err
 	}
-	err = WriteRequest(conn, &Request{Command: CommandTCP, UUID: sessionUUID, Destination: destination})
-	if err != nil {
-		return nil, err
-	}
-	return NewFailoverConn(ctx, conn, func() (net.Conn, error) {
-		ctx, cancel := context.WithTimeout(ctx, C.TCPConnectTimeout)
-		defer cancel()
+	open := func(ctx context.Context, command byte) (net.Conn, error) {
 		conn, err := f.dial(ctx, network, Destination)
 		if err != nil {
 			return nil, err
 		}
-		err = WriteRequest(conn, &Request{Command: CommandReconnect, UUID: sessionUUID, Destination: destination})
-		if err != nil {
-			return nil, err
+		stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
+		err = WriteRequest(conn, &Request{Command: command, UUID: sessionUUID, Destination: destination})
+		if err == nil && command == CommandReconnect {
+			var status [1]byte
+			_, err = io.ReadFull(conn, status[:])
+			if err == nil && status[0] == StatusSessionNotFound {
+				err = SessionNotFound
+			}
 		}
-		var data [1]byte
-		_, err = io.ReadFull(conn, data[:])
-		if err != nil {
-			return nil, err
+		if !stop() {
+			return nil, ctx.Err()
 		}
-		var status uint8 = data[0]
-		if status == StatusSessionNotFound {
-			conn.Close()
-			return nil, SessionNotFound
+		if ctx.Err() != nil {
+			err = ctx.Err()
+		}
+		if err != nil {
+			_ = conn.Close()
+			return nil, err
 		}
 		return conn, nil
-	}, nil), nil
+	}
+	conn, err := open(ctx, CommandTCP)
+	if err != nil {
+		return nil, err
+	}
+	reconnect, stop := context.WithCancel(ctx)
+	return NewFailoverConn(ctx, conn, func() (net.Conn, error) {
+		dialCtx, cancel := context.WithTimeout(reconnect, C.TCPConnectTimeout)
+		defer cancel()
+		return open(dialCtx, CommandReconnect)
+	}, stop), nil
 }
 
 func (f *Failover) ListenPacket(ctx context.Context, destination M.Socksaddr) (net.PacketConn, error) {
