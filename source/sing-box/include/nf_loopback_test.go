@@ -29,8 +29,8 @@ func nfProtocolPair(t *testing.T, name string) adapter.Outbound {
 	t.Helper()
 	kind, transport, _ := strings.Cut(name, "/")
 	var port int
-	switch kind {
-	case "hysteria", "hysteria2", "tuic":
+	switch {
+	case kind == "hysteria" || kind == "hysteria2" || kind == "tuic" || transport == "quic":
 		pc, err := net.ListenPacket("udp4", "127.0.0.1:0")
 		if err != nil {
 			t.Fatal(err)
@@ -74,14 +74,14 @@ func nfProtocolPair(t *testing.T, name string) adapter.Outbound {
 	case "snell":
 		for _, m := range []nfFields{in, out} {
 			m["version"] = 6
-			m["psk"] = "local-test"
+			m["psk"] = "local-test-123456"
 		}
 	case "mieru":
 		in["users"] = []nfFields{{"name": "loop", "password": "local-test"}}
 		out["username"] = "loop"
 		out["password"] = "local-test"
-		in["transport"] = "tcp"
-		out["transport"] = "tcp"
+		in["transport"] = "TCP"
+		out["transport"] = "TCP"
 	case "socks", "http":
 		user["username"] = "test"
 		user["password"] = "local-test"
@@ -96,6 +96,13 @@ func nfProtocolPair(t *testing.T, name string) adapter.Outbound {
 	}
 	if transport != "" {
 		tr := nfFields{"type": transport}
+		if transport == "xhttp" {
+			tr["x_padding_bytes"] = "100-200"
+			tr["mode"] = "packet-up"
+		}
+		if transport == "quic" {
+			secure = true
+		}
 		if transport == "grpc" {
 			tr["service_name"] = "loop"
 			secure = true
@@ -246,5 +253,46 @@ func nfDatagram(t *testing.T, out adapter.Outbound) {
 		if err != nil || !bytes.Equal(got[:n], data) {
 			t.Fatalf("datagram %d got %d, %v", size, n, err)
 		}
+	}
+}
+
+func TestNFS52Transports(t *testing.T) {
+	for _, name := range []string{"vless", "vmess", "trojan", "vless/ws", "vless/httpupgrade", "vless/grpc", "vless/quic", "vless/http", "vless/xhttp"} {
+		t.Run(name, func(t *testing.T) {
+			out := nfProtocolPair(t, name)
+			dst := nfEcho(t)
+			for i := range 2 {
+				if err := nfExchange(t.Context(), out, dst, bytes.Repeat([]byte{byte(i + 1)}, 8192)); err != nil {
+					t.Fatal(err)
+				}
+				if listener, ok := out.(adapter.InterfaceUpdateListener); ok {
+					listener.InterfaceUpdated(t.Context())
+				}
+			}
+		})
+	}
+}
+
+func TestNFS54Proxies(t *testing.T) {
+	for _, name := range []string{"shadowsocks", "anytls", "snell", "mieru"} {
+		t.Run(name, func(t *testing.T) {
+			out := nfProtocolPair(t, name)
+			dst := nfEcho(t)
+			for range 2 {
+				if err := nfExchange(t.Context(), out, dst, bytes.Repeat([]byte{4}, 1024)); err != nil {
+					t.Fatal(err)
+				}
+				ctx, cancel := context.WithCancel(t.Context())
+				cancel()
+				c, err := out.DialContext(ctx, "tcp", dst)
+				if c != nil {
+					c.Close()
+				}
+				if err == nil || c != nil {
+					t.Errorf("canceled TCP acquired a stream")
+				}
+			}
+			nfDatagram(t, out)
+		})
 	}
 }
