@@ -10,3 +10,5 @@ package conn
 func errShouldDisableUDPGSO(_ error) bool {
 	return false
 }
+
+func truncatedDatagram(int) bool { return false }

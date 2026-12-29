@@ -9,6 +9,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/netip"
 	"runtime"
@@ -18,7 +19,6 @@ import (
 
 	"github.com/sagernet/sing/common"
 	"github.com/sagernet/sing/common/control"
-	M "github.com/sagernet/sing/common/metadata"
 	"golang.org/x/net/ipv4"
 	"golang.org/x/net/ipv6"
 )
@@ -220,16 +220,24 @@ again:
 	if err == nil {
 		port = v6port
 	} else if !errors.Is(err, syscall.EAFNOSUPPORT) {
-		if v4conn != nil { v4conn.Close() }
+		if v4conn != nil {
+			v4conn.Close()
+		}
 		return nil, 0, err
 	}
 	// Both sockets are local until setup completes. On a later failure,
 	// close both even if only one was published to the bind.
 	committed := false
 	defer func() {
-		if committed { return }
-		if v4conn != nil { _ = v4conn.Close() }
-		if v6conn != nil { _ = v6conn.Close() }
+		if committed {
+			return
+		}
+		if v4conn != nil {
+			_ = v4conn.Close()
+		}
+		if v6conn != nil {
+			_ = v6conn.Close()
+		}
 		s.ipv4, s.ipv6 = nil, nil
 		s.ipv4PC, s.ipv6PC = nil, nil
 		s.ipv4RC, s.ipv6RC = nil, nil
@@ -327,14 +335,18 @@ func (s *StdNetBind) SetIOActivityFuncs(onRead func(size int), onWrite func(size
 	s.onWrite = onWrite
 }
 
-func (s *StdNetBind) putMessages(msgs *[]ipv6.Message) {
-	for i := range *msgs {
-		buffers := (*msgs)[i].Buffers
-		for j := range buffers {
-			buffers[j] = nil
-		}
-		(*msgs)[i] = ipv6.Message{Buffers: buffers[:1], OOB: (*msgs)[i].OOB[:0]}
+// Only the prefix used by this syscall owns payload references. In particular,
+// clear every coalesced iovec before a non-GSO retry reuses the same slot.
+func resetMessages(msgs []ipv6.Message) {
+	for i := range msgs {
+		buffers := msgs[i].Buffers
+		clear(buffers)
+		msgs[i] = ipv6.Message{Buffers: buffers[:1], OOB: msgs[i].OOB[:0]}
 	}
+}
+
+func (s *StdNetBind) putMessages(msgs *[]ipv6.Message, used int) {
+	resetMessages((*msgs)[:used])
 	s.msgsPool.Put(msgs)
 }
 
@@ -361,49 +373,39 @@ func (s *StdNetBind) receiveIP(
 	sizes []int,
 	eps []Endpoint,
 ) (n int, err error) {
-	msgs := s.getMessages()
-	for i := range bufs {
-		(*msgs)[i].Buffers[0] = bufs[i]
-		(*msgs)[i].OOB = (*msgs)[i].OOB[:cap((*msgs)[i].OOB)]
+	if len(bufs) == 0 || len(bufs) > IdealBatchSize || len(sizes) < len(bufs) || len(eps) < len(bufs) {
+		return 0, io.ErrShortBuffer
 	}
-	defer s.putMessages(msgs)
-	var numMsgs int
+	// GRO consumes at most one source buffer per 64 output slots. Stage
+	// input at the tail so splitting cannot overwrite the next datagram.
+	readAt := 0
+	if rxOffload {
+		readAt = len(bufs) - max(1, len(bufs)/udpSegmentMaxDatagrams)
+	}
+	pool := s.getMessages()
+	msgs := (*pool)[:len(bufs)-readAt]
+	defer s.putMessages(pool, len(msgs))
+	for i := range msgs {
+		msgs[i].Buffers[0] = bufs[readAt+i]
+		msgs[i].OOB = msgs[i].OOB[:cap(msgs[i].OOB)]
+	}
 	if runtime.GOOS == "linux" || runtime.GOOS == "android" {
-		if rxOffload {
-			readAt := len(*msgs) - (IdealBatchSize / udpSegmentMaxDatagrams)
-			numMsgs, err = br.ReadBatch((*msgs)[readAt:], 0)
-			if err != nil {
-				return 0, err
-			}
-			numMsgs, err = splitCoalescedMessages(*msgs, readAt, getGSOSize)
-			if err != nil {
-				return 0, err
-			}
-		} else {
-			numMsgs, err = br.ReadBatch(*msgs, 0)
-			if err != nil {
-				return 0, err
-			}
-		}
+		n, err = br.ReadBatch(msgs, 0)
 	} else {
-		msg := &(*msgs)[0]
-		msg.N, msg.NN, _, msg.Addr, err = conn.ReadMsgUDP(msg.Buffers[0], msg.OOB)
-		if err != nil {
-			return 0, err
-		}
-		numMsgs = 1
+		msg := &msgs[0]
+		msg.N, msg.NN, msg.Flags, msg.Addr, err = conn.ReadMsgUDP(msg.Buffers[0], msg.OOB)
+		n = 1
 	}
-	for i := 0; i < numMsgs; i++ {
-		msg := &(*msgs)[i]
-		sizes[i] = msg.N
-		if sizes[i] == 0 {
-			continue
-		}
-		ep := &StdNetEndpoint{AddrPort: M.AddrPortFromNet(msg.Addr)} // TODO: remove allocation
-		getSrcFromControl(msg.OOB[:msg.NN], ep)
-		eps[i] = ep
+	if err != nil {
+		return 0, err
 	}
-	return numMsgs, nil
+	if n == 0 {
+		return 0, io.ErrNoProgress
+	}
+	if n < 0 || n > len(msgs) {
+		return 0, io.ErrUnexpectedEOF
+	}
+	return unpackDatagrams(msgs[:n], rxOffload, bufs, sizes, eps)
 }
 
 func (s *StdNetBind) makeReceiveIPv4(pc *ipv4.PacketConn, conn *net.UDPConn, rxOffload bool) ReceiveFunc {
@@ -474,14 +476,27 @@ func (e ErrUDPGSODisabled) Unwrap() error {
 }
 
 func (s *StdNetBind) Send(bufs [][]byte, endpoint Endpoint, offset int) error {
-	for len(bufs) > IdealBatchSize {
-		err := s.Send(bufs[:IdealBatchSize], endpoint, offset)
-		if err != nil {
-			return err
+	var warning error
+	for len(bufs) > 0 {
+		size := min(len(bufs), IdealBatchSize)
+		if err := s.sendBatch(bufs[:size], endpoint, offset); err != nil {
+			if disabled, ok := err.(ErrUDPGSODisabled); !ok || disabled.RetryErr != nil {
+				return err
+			}
+			warning = err
 		}
-		bufs = bufs[IdealBatchSize:]
+		bufs = bufs[size:]
 	}
-	if s.onWrite != nil && len(bufs) > 0 {
+	return warning
+}
+
+func (s *StdNetBind) sendBatch(bufs [][]byte, endpoint Endpoint, offset int) error {
+	for _, buf := range bufs {
+		if offset < 0 || offset > len(buf) {
+			return io.ErrShortBuffer
+		}
+	}
+	if s.onWrite != nil {
 		s.onWrite(len(bufs[0]) - offset)
 	}
 	standardEndpoint := endpoint.(*StdNetEndpoint)
@@ -507,8 +522,6 @@ func (s *StdNetBind) Send(bufs [][]byte, endpoint Endpoint, offset int) error {
 		return syscall.EAFNOSUPPORT
 	}
 
-	msgs := s.getMessages()
-	defer s.putMessages(msgs)
 	ua := s.udpAddrPool.Get().(*net.UDPAddr)
 	defer s.udpAddrPool.Put(ua)
 	if is6 {
@@ -519,15 +532,11 @@ func (s *StdNetBind) Send(bufs [][]byte, endpoint Endpoint, offset int) error {
 		ua.IP = append(ua.IP[:0], as4[:]...)
 	}
 	ua.Port = int(standardEndpoint.Port())
-	var (
-		retried bool
-		err     error
-	)
 	if s.egressProvider != nil {
 		memberConn := s.egressProvider.LookupEgress(standardEndpoint.AddrPort)
 		if memberConn != nil {
 			for _, buf := range bufs {
-				_, err = memberConn.WriteToUDPAddrPort(buf[offset:], standardEndpoint.AddrPort)
+				_, err := memberConn.WriteToUDPAddrPort(buf[offset:], standardEndpoint.AddrPort)
 				if err != nil {
 					return err
 				}
@@ -535,62 +544,80 @@ func (s *StdNetBind) Send(bufs [][]byte, endpoint Endpoint, offset int) error {
 			return nil
 		}
 	}
-retry:
+	return s.sendDatagrams(conn, br, ua, standardEndpoint, bufs, offset, offload, is6)
+}
+
+func (s *StdNetBind) sendDatagrams(conn *net.UDPConn, br batchWriter, ua *net.UDPAddr, ep *StdNetEndpoint, bufs [][]byte, offset int, offload, is6 bool) error {
+	msgs := s.getMessages()
 	if offload {
-		n := coalesceMessages(ua, standardEndpoint, bufs, offset, *msgs, setGSOSize)
-		err = s.send(conn, br, (*msgs)[:n])
-		if err != nil && offload && errShouldDisableUDPGSO(err) {
-			offload = false
-			s.mu.Lock()
-			if is6 {
-				s.ipv6TxOffload = false
-			} else {
-				s.ipv4TxOffload = false
-			}
-			s.mu.Unlock()
-			retried = true
-			goto retry
+		n := coalesceMessages(ua, ep, bufs, offset, *msgs, setGSOSize)
+		sent, err := s.send(conn, br, (*msgs)[:n])
+		if err == nil || !errShouldDisableUDPGSO(err) || sent == n {
+			s.putMessages(msgs, n)
+			return err
 		}
-	} else {
-		for i := range bufs {
-			(*msgs)[i].Addr = ua
-			(*msgs)[i].Buffers[0] = bufs[i][offset:]
-			setSrcControl(&(*msgs)[i].OOB, standardEndpoint)
+		// sendmmsg reports complete messages. Each GSO message represents
+		// one datagram per iovec. Retrying an accepted prefix duplicates it.
+		for _, msg := range (*msgs)[:sent] {
+			bufs = bufs[len(msg.Buffers):]
 		}
-		err = s.send(conn, br, (*msgs)[:len(bufs)])
+		resetMessages((*msgs)[:n])
+		s.mu.Lock()
+		if is6 && s.ipv6 == conn {
+			s.ipv6TxOffload = false
+		}
+		if !is6 && s.ipv4 == conn {
+			s.ipv4TxOffload = false
+		}
+		s.mu.Unlock()
 	}
-	if retried {
+	for i, buf := range bufs {
+		msg := &(*msgs)[i]
+		msg.Addr = ua
+		msg.Buffers[0] = buf[offset:]
+		setSrcControl(&msg.OOB, ep)
+	}
+	_, err := s.send(conn, br, (*msgs)[:len(bufs)])
+	s.putMessages(msgs, len(bufs))
+	if offload {
 		return ErrUDPGSODisabled{onLaddr: conn.LocalAddr().String(), RetryErr: err}
 	}
 	return err
 }
 
-func (s *StdNetBind) send(conn *net.UDPConn, pc batchWriter, msgs []ipv6.Message) error {
-	var (
-		n     int
-		err   error
-		start int
-	)
+func (s *StdNetBind) send(conn *net.UDPConn, pc batchWriter, msgs []ipv6.Message) (int, error) {
 	if runtime.GOOS == "linux" || runtime.GOOS == "android" {
-		for {
-			n, err = pc.WriteBatch(msgs[start:], 0)
-			if err != nil || n == len(msgs[start:]) {
-				break
+		sent := 0
+		for sent < len(msgs) {
+			n, err := pc.WriteBatch(msgs[sent:], 0)
+			if n > len(msgs)-sent {
+				return sent, io.ErrShortWrite
 			}
-			start += n
-		}
-	} else {
-		if supportsMsgX {
-			return s.sendMsgX(conn, msgs)
-		}
-		for _, msg := range msgs {
-			_, _, err = conn.WriteMsgUDP(msg.Buffers[0], msg.OOB, msg.Addr.(*net.UDPAddr))
+			if n > 0 {
+				sent += n
+			}
 			if err != nil {
-				break
+				return sent, err
 			}
+			if n <= 0 {
+				return sent, io.ErrNoProgress
+			}
+		}
+		return sent, nil
+	}
+	if supportsMsgX {
+		return 0, s.sendMsgX(conn, msgs)
+	}
+	for i, msg := range msgs {
+		n, _, err := conn.WriteMsgUDP(msg.Buffers[0], msg.OOB, msg.Addr.(*net.UDPAddr))
+		if err != nil {
+			return i, err
+		}
+		if n != len(msg.Buffers[0]) {
+			return i, io.ErrShortWrite
 		}
 	}
-	return err
+	return len(msgs), nil
 }
 
 const (
@@ -622,7 +649,7 @@ func coalesceMessages(addr *net.UDPAddr, ep *StdNetEndpoint, bufs [][]byte, offs
 		buf = buf[offset:]
 		if i > 0 {
 			msgLen := len(buf)
-			if msgLen+totalLen <= maxPayloadLen &&
+			if msgLen > 0 && msgLen+totalLen <= maxPayloadLen &&
 				msgLen <= gsoSize &&
 				dgramCnt < udpSegmentMaxDatagrams &&
 				!endBatch {
@@ -657,50 +684,4 @@ func coalesceMessages(addr *net.UDPAddr, ep *StdNetEndpoint, bufs [][]byte, offs
 		dgramCnt = 1
 	}
 	return base + 1
-}
-
-type getGSOFunc func(control []byte) (int, error)
-
-func splitCoalescedMessages(msgs []ipv6.Message, firstMsgAt int, getGSO getGSOFunc) (n int, err error) {
-	for i := firstMsgAt; i < len(msgs); i++ {
-		msg := &msgs[i]
-		if msg.N == 0 {
-			return n, err
-		}
-		var (
-			gsoSize    int
-			start      int
-			end        = msg.N
-			numToSplit = 1
-		)
-		gsoSize, err = getGSO(msg.OOB[:msg.NN])
-		if err != nil {
-			return n, err
-		}
-		if gsoSize > 0 {
-			numToSplit = (msg.N + gsoSize - 1) / gsoSize
-			end = gsoSize
-		}
-		for j := 0; j < numToSplit; j++ {
-			if n > i {
-				return n, errors.New("splitting coalesced packet resulted in overflow")
-			}
-			copied := copy(msgs[n].Buffers[0], msg.Buffers[0][start:end])
-			msgs[n].N = copied
-			msgs[n].Addr = msg.Addr
-			start = end
-			end += gsoSize
-			if end > msg.N {
-				end = msg.N
-			}
-			n++
-		}
-		if i != n-1 {
-			// It is legal for bytes to move within msg.Buffers[0] as a result
-			// of splitting, so we only zero the source msg len when it is not
-			// the destination of the last split operation above.
-			msg.N = 0
-		}
-	}
-	return n, nil
 }
