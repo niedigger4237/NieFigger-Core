@@ -119,6 +119,7 @@ type ForwardDispatcher struct {
 	access      sync.RWMutex
 
 	table        map[flowKey]*flowEntry
+	tablePeak    int
 	lastSweep    int64
 	resetPending atomic.Bool
 	ports        map[Port]*portNAT
@@ -173,7 +174,9 @@ func (d *ForwardDispatcher) Close() {
 	if d == nil {
 		return
 	}
-	d.returnPath.closed.Store(true)
+	if d.returnPath.closed.Swap(true) {
+		return
+	}
 	d.access.Lock()
 	flows := make([]*forwardFlow, 0, len(d.table))
 	for _, entry := range d.table {
@@ -187,6 +190,16 @@ func (d *ForwardDispatcher) Close() {
 			ports = append(ports, port)
 		}
 	}
+	// A concurrent return reader may still own a snapshot. Drop our
+	// references without mutating the published maps.
+	d.table = nil
+	d.ports = nil
+	d.natList.Store(nil)
+	d.revNAT.Store(nil)
+	d.activeNATs = nil
+	d.writebackBatch = nil
+	d.segmentBuffers = nil
+	d.segmentSizes = nil
 	d.access.Unlock()
 	for _, flow := range flows {
 		flow.close(FlowCloseReset)
@@ -596,6 +609,7 @@ func (d *ForwardDispatcher) Flush() {
 		for key, entry := range d.table {
 			d.removeEntry(key, entry, FlowCloseReset)
 		}
+		d.compactTable()
 	}
 	for _, nat := range d.activeNATs {
 		d.flushPort(nat)
@@ -657,6 +671,7 @@ func (d *ForwardDispatcher) insertEntry(key flowKey, entry *flowEntry, now int64
 		d.evictEntries(now)
 	}
 	d.table[key] = entry
+	d.tablePeak = max(d.tablePeak, len(d.table))
 }
 
 func (d *ForwardDispatcher) evictEntries(now int64) {
@@ -700,6 +715,14 @@ func (d *ForwardDispatcher) maybeSweep(now int64) {
 		if visited >= flowSweepLimit {
 			break
 		}
+	}
+	d.compactTable()
+}
+
+func (d *ForwardDispatcher) compactTable() {
+	if shouldCompact(d.tablePeak, len(d.table)) {
+		d.table = compactMap(d.table)
+		d.tablePeak = len(d.table)
 	}
 }
 
