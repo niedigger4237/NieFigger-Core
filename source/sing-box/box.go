@@ -3,6 +3,7 @@ package box
 import (
 	"context"
 	"io"
+	"sync"
 	"time"
 
 	"github.com/sagernet/sing-box/adapter"
@@ -43,6 +44,7 @@ import (
 var _ adapter.SimpleLifecycle = (*Box)(nil)
 
 type Box struct {
+	startup             sync.Mutex
 	createdAt           time.Time
 	debugOptions        option.DebugOptions
 	logFactory          log.Factory
@@ -559,8 +561,22 @@ func New(options Options) (instance *Box, resultErr error) {
 	}, nil
 }
 
+// Cancel before waiting for startup. A component may return from Start
+// with one last scope registration after observing cancellation.
+func (s *Box) runStartup(start func() error) error {
+	s.startup.Lock()
+	defer s.startup.Unlock()
+	if err := s.scope.Context().Err(); err != nil {
+		return err
+	}
+	if err := start(); err != nil {
+		return err
+	}
+	return s.scope.Context().Err()
+}
+
 func (s *Box) PreStart() error {
-	err := s.preStart()
+	err := s.runStartup(s.preStart)
 	if err != nil {
 		s.Close()
 		return err
@@ -570,7 +586,7 @@ func (s *Box) PreStart() error {
 }
 
 func (s *Box) Start() error {
-	err := s.start()
+	err := s.runStartup(s.start)
 	if err != nil {
 		s.Close()
 		return err
@@ -733,6 +749,9 @@ func (s *Box) Close() error {
 	// transport instances are still alive. Scope.Close cleans up in reverse
 	// registration order, which is too late for the network scope to drain.
 	s.scope.Cancel()
+	// Wait for the last registration, without holding a lock over cleanup.
+	s.startup.Lock()
+	s.startup.Unlock()
 	if s.network != nil {
 		s.network.StopRecovery()
 	}
