@@ -117,20 +117,16 @@ func (c *GunConn) read(b []byte) (n int, err error) {
 func (c *GunConn) Write(b []byte) (n int, err error) {
 	varLen := varbin.UvarintLen(uint64(len(b)))
 	buffer := buf.NewSize(6 + varLen + len(b))
+	defer buffer.Release()
 	header := buffer.Extend(6 + varLen)
 	header[0] = 0x00
 	binary.BigEndian.PutUint32(header[1:5], uint32(1+varLen+len(b)))
 	header[5] = 0x0A
 	binary.PutUvarint(header[6:], uint64(len(b)))
 	common.Must1(buffer.Write(b))
-	_, err = c.writer.Write(buffer.Bytes())
-	if err != nil {
-		return 0, baderror.WrapH2(err)
-	}
-	if c.flusher != nil {
-		c.flusher.Flush()
-	}
-	return len(b), nil
+	n, err = c.writeFrame(buffer.Bytes())
+	// net.Conn counts payload bytes, not the gRPC and protobuf headers.
+	return max(0, n-len(header)), err
 }
 
 func (c *GunConn) WriteBuffer(buffer *buf.Buffer) error {
@@ -142,14 +138,22 @@ func (c *GunConn) WriteBuffer(buffer *buf.Buffer) error {
 	binary.BigEndian.PutUint32(header[1:5], uint32(1+varLen+dataLen))
 	header[5] = 0x0A
 	binary.PutUvarint(header[6:], uint64(dataLen))
-	err := common.Error(c.writer.Write(buffer.Bytes()))
+	_, err := c.writeFrame(buffer.Bytes())
+	return err
+}
+
+func (c *GunConn) writeFrame(frame []byte) (int, error) {
+	n, err := c.writer.Write(frame)
+	if err == nil && n != len(frame) {
+		err = io.ErrShortWrite
+	}
 	if err != nil {
-		return baderror.WrapH2(err)
+		return n, baderror.WrapH2(err)
 	}
 	if c.flusher != nil {
 		c.flusher.Flush()
 	}
-	return nil
+	return n, nil
 }
 
 func (c *GunConn) FrontHeadroom() int {
