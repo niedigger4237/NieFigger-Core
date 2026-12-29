@@ -10,8 +10,9 @@ check() {
   local name=$1
   shift
   if ! "$@" 2>&1 | tee "$log"; then
-    grep -E '^(--- FAIL|FAIL|panic:|WARNING: DATA RACE|# |go: [^d]|[^[:space:]]+\.go:[0-9]+:)' "$log" |
-      grep -vE 'https?://|\?Signature=' | head -6 | cut -c1-240 |
+    echo "::error title=$name::Failed packages $(awk '$1 == "FAIL" && NF > 1 {print $2}' "$log" | paste -sd ' ')"
+    grep -E '^(--- FAIL|panic:|WARNING: DATA RACE|# |go: [^d]|[^[:space:]]+\.go:[0-9]+:)' "$log" |
+      grep -vE 'https?://|\?Signature=' | head -8 | cut -c1-240 |
       while read -r line; do echo "::error title=$name::$line"; done || true
     return 1
   fi
@@ -51,7 +52,7 @@ case "$1" in
       -ldflags "$(cat release/LDFLAGS)" ./protocol/tailscale/tailssh
     ;;
   cronet)
-    export GOFLAGS="-exec=$scripts/isolated.sh"
+    export GOFLAGS="-exec=$scripts/isolated.sh -v"
     check Cronet bash "$GITHUB_WORKSPACE/buildScript/december/test-cronet.sh"
     ;;
   repeat)
