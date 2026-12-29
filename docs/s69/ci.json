@@ -1,0 +1,298 @@
+[
+  {
+    "completed_at": "2026-12-29T17:41:48Z",
+    "conclusion": "success",
+    "head_sha": "600fa7032712e3ddd4cc25290415712836fa2a9f",
+    "html_url": "https://github.com/niedigger4237/NieFigger-Core/actions/runs/52576650595/job/162682474802",
+    "id": 162682474802,
+    "name": "local",
+    "started_at": "2026-12-29T17:37:23Z",
+    "status": "completed",
+    "steps": [
+      {
+        "conclusion": "success",
+        "name": "Set up job"
+      },
+      {
+        "conclusion": "success",
+        "name": "Run actions/checkout@v5"
+      },
+      {
+        "conclusion": "success",
+        "name": "Run actions/setup-go@v6"
+      },
+      {
+        "conclusion": "success",
+        "name": "Source contract"
+      },
+      {
+        "conclusion": "success",
+        "name": "Build and vet"
+      },
+      {
+        "conclusion": "success",
+        "name": "Run S38 through S50 three times under the race detector"
+      },
+      {
+        "conclusion": "success",
+        "name": "Post Run actions/setup-go@v6"
+      },
+      {
+        "conclusion": "success",
+        "name": "Post Run actions/checkout@v5"
+      },
+      {
+        "conclusion": "success",
+        "name": "Complete job"
+      }
+    ]
+  },
+  {
+    "completed_at": "2026-12-29T17:41:01Z",
+    "conclusion": "success",
+    "head_sha": "600fa7032712e3ddd4cc25290415712836fa2a9f",
+    "html_url": "https://github.com/niedigger4237/NieFigger-Core/actions/runs/52576650595/job/162682474936",
+    "id": 162682474936,
+    "name": "cross (android, arm64)",
+    "started_at": "2026-12-29T17:37:23Z",
+    "status": "completed",
+    "steps": [
+      {
+        "conclusion": "success",
+        "name": "Set up job"
+      },
+      {
+        "conclusion": "success",
+        "name": "Run actions/checkout@v5"
+      },
+      {
+        "conclusion": "success",
+        "name": "Run actions/setup-go@v6"
+      },
+      {
+        "conclusion": "success",
+        "name": "Cross-compile CLI"
+      },
+      {
+        "conclusion": "success",
+        "name": "Post Run actions/setup-go@v6"
+      },
+      {
+        "conclusion": "success",
+        "name": "Post Run actions/checkout@v5"
+      },
+      {
+        "conclusion": "success",
+        "name": "Complete job"
+      }
+    ]
+  },
+  {
+    "completed_at": "2026-12-29T17:39:57Z",
+    "conclusion": "success",
+    "head_sha": "600fa7032712e3ddd4cc25290415712836fa2a9f",
+    "html_url": "https://github.com/niedigger4237/NieFigger-Core/actions/runs/52576650595/job/162682475245",
+    "id": 162682475245,
+    "name": "audit (optional)",
+    "started_at": "2026-12-29T17:37:22Z",
+    "status": "completed",
+    "steps": [
+      {
+        "conclusion": "success",
+        "name": "Set up job"
+      },
+      {
+        "conclusion": "success",
+        "name": "Run actions/checkout@v5"
+      },
+      {
+        "conclusion": "success",
+        "name": "Run actions/setup-go@v6"
+      },
+      {
+        "conclusion": "skipped",
+        "name": "Vet core and both local network modules"
+      },
+      {
+        "conclusion": "success",
+        "name": "Test in private network namespaces"
+      },
+      {
+        "conclusion": "skipped",
+        "name": "Exercise root-only networking and file ownership checks offline"
+      },
+      {
+        "conclusion": "skipped",
+        "name": "Exercise veth failover, MTU changes and netem in private namespaces"
+      },
+      {
+        "conclusion": "success",
+        "name": "Check native Cronet lifetime with cgocheck2"
+      },
+      {
+        "conclusion": "success",
+        "name": "Post Run actions/setup-go@v6"
+      },
+      {
+        "conclusion": "success",
+        "name": "Post Run actions/checkout@v5"
+      },
+      {
+        "conclusion": "success",
+        "name": "Complete job"
+      }
+    ]
+  },
+  {
+    "completed_at": "2026-12-29T17:39:51Z",
+    "conclusion": "success",
+    "head_sha": "600fa7032712e3ddd4cc25290415712836fa2a9f",
+    "html_url": "https://github.com/niedigger4237/NieFigger-Core/actions/runs/52576650595/job/162682475288",
+    "id": 162682475288,
+    "name": "cross (windows, amd64)",
+    "started_at": "2026-12-29T17:37:38Z",
+    "status": "completed",
+    "steps": [
+      {
+        "conclusion": "success",
+        "name": "Set up job"
+      },
+      {
+        "conclusion": "success",
+        "name": "Run actions/checkout@v5"
+      },
+      {
+        "conclusion": "success",
+        "name": "Run actions/setup-go@v6"
+      },
+      {
+        "conclusion": "success",
+        "name": "Cross-compile CLI"
+      },
+      {
+        "conclusion": "success",
+        "name": "Post Run actions/setup-go@v6"
+      },
+      {
+        "conclusion": "success",
+        "name": "Post Run actions/checkout@v5"
+      },
+      {
+        "conclusion": "success",
+        "name": "Complete job"
+      }
+    ]
+  },
+  {
+    "completed_at": "2026-12-29T17:42:48Z",
+    "conclusion": "success",
+    "head_sha": "600fa7032712e3ddd4cc25290415712836fa2a9f",
+    "html_url": "https://github.com/niedigger4237/NieFigger-Core/actions/runs/52576650595/job/162682475313",
+    "id": 162682475313,
+    "name": "audit (race)",
+    "started_at": "2026-12-29T17:37:24Z",
+    "status": "completed",
+    "steps": [
+      {
+        "conclusion": "success",
+        "name": "Set up job"
+      },
+      {
+        "conclusion": "success",
+        "name": "Run actions/checkout@v5"
+      },
+      {
+        "conclusion": "success",
+        "name": "Run actions/setup-go@v6"
+      },
+      {
+        "conclusion": "skipped",
+        "name": "Vet core and both local network modules"
+      },
+      {
+        "conclusion": "success",
+        "name": "Test in private network namespaces"
+      },
+      {
+        "conclusion": "skipped",
+        "name": "Exercise root-only networking and file ownership checks offline"
+      },
+      {
+        "conclusion": "skipped",
+        "name": "Exercise veth failover, MTU changes and netem in private namespaces"
+      },
+      {
+        "conclusion": "skipped",
+        "name": "Check native Cronet lifetime with cgocheck2"
+      },
+      {
+        "conclusion": "success",
+        "name": "Post Run actions/setup-go@v6"
+      },
+      {
+        "conclusion": "success",
+        "name": "Post Run actions/checkout@v5"
+      },
+      {
+        "conclusion": "success",
+        "name": "Complete job"
+      }
+    ]
+  },
+  {
+    "completed_at": "2026-12-29T17:41:34Z",
+    "conclusion": "success",
+    "head_sha": "600fa7032712e3ddd4cc25290415712836fa2a9f",
+    "html_url": "https://github.com/niedigger4237/NieFigger-Core/actions/runs/52576650595/job/162682475345",
+    "id": 162682475345,
+    "name": "audit (core)",
+    "started_at": "2026-12-29T17:37:23Z",
+    "status": "completed",
+    "steps": [
+      {
+        "conclusion": "success",
+        "name": "Set up job"
+      },
+      {
+        "conclusion": "success",
+        "name": "Run actions/checkout@v5"
+      },
+      {
+        "conclusion": "success",
+        "name": "Run actions/setup-go@v6"
+      },
+      {
+        "conclusion": "success",
+        "name": "Vet core and both local network modules"
+      },
+      {
+        "conclusion": "success",
+        "name": "Test in private network namespaces"
+      },
+      {
+        "conclusion": "success",
+        "name": "Exercise root-only networking and file ownership checks offline"
+      },
+      {
+        "conclusion": "success",
+        "name": "Exercise veth failover, MTU changes and netem in private namespaces"
+      },
+      {
+        "conclusion": "skipped",
+        "name": "Check native Cronet lifetime with cgocheck2"
+      },
+      {
+        "conclusion": "success",
+        "name": "Post Run actions/setup-go@v6"
+      },
+      {
+        "conclusion": "success",
+        "name": "Post Run actions/checkout@v5"
+      },
+      {
+        "conclusion": "success",
+        "name": "Complete job"
+      }
+    ]
+  }
+]
