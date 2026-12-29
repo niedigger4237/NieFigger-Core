@@ -37,14 +37,18 @@ case "$1" in
       sudo -n apt-get install -y --no-install-recommends tcpdump
     fi
     check Network go test -count=1 -timeout=5m -v -exec "$scripts/privileged.sh" "${flags[@]}" \
-      -run '^Test(UnshareNamespace|NetworkUpdateMonitorReceiveOverrun|Ping|NFOptionalRootDNSRejectsLinksAndWrongOwner|Integration.*)$' \
+      -run '^Test(UnshareNamespace|NetworkUpdateMonitorReceiveOverrun|Ping|IsClosed|DestinationIdleExpiry|NFOptionalRootDNSRejectsLinksAndWrongOwner|Integration.*)$' \
       ./common/netns ./common/tlsspoof ./experimental/cachefile github.com/sagernet/sing-tun github.com/sagernet/sing-tun/ping
-    for name in UnshareNamespace NetworkUpdateMonitorReceiveOverrun Ping NFOptionalRootDNSRejectsLinksAndWrongOwner; do
+    for name in UnshareNamespace NetworkUpdateMonitorReceiveOverrun Ping IsClosed DestinationIdleExpiry NFOptionalRootDNSRejectsLinksAndWrongOwner; do
       grep -q "^--- PASS: Test$name " "$log"
     done
     test "$(grep -c '^--- PASS: TestIntegration' "$log")" -ge 6
     grep -q -- '--- PASS: TestNFOptionalRootDNSRejectsLinksAndWrongOwner/wrong-owner ' "$log"
-    ! grep -q -- '--- SKIP:' "$log" || exit 1
+    if grep -q -- '--- SKIP:' "$log"; then
+      echo "::error title=Unexpected skips::$(awk '/--- SKIP:/ {print $3}' "$log" | paste -sd ' ')"
+      exit 1
+    fi
+    echo "::notice title=ICMP::$(grep -c -- '--- PASS: TestPing/ipv[46]/unprivileged/' "$log") unprivileged loopback cases"
     ;;
   race)
     check Race "${isolated[@]}" -race "${flags[@]}" . ./adapter ./adapter/outbound ./boxapi \
