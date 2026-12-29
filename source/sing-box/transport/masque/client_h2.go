@@ -11,7 +11,6 @@ import (
 	"net/url"
 	"strings"
 	"sync"
-	"time"
 
 	M "github.com/sagernet/sing/common/metadata"
 	N "github.com/sagernet/sing/common/network"
@@ -35,6 +34,10 @@ func ConnectTunnelH2(ctx context.Context, dialer N.Dialer, tlsConfig aTLS.Config
 		return nil, nil, nil, errors.New("missing HTTP/2 TCP endpoint")
 	}
 
+	template, err := uritemplate.New(connectUri)
+	if err != nil {
+		return nil, nil, nil, err
+	}
 	tlsConfig = tlsConfig.Clone()
 	tlsConfig.SetNextProtos([]string{"h2"})
 
@@ -53,7 +56,9 @@ func ConnectTunnelH2(ctx context.Context, dialer N.Dialer, tlsConfig aTLS.Config
 	}
 	if err = tlsConn.HandshakeContext(ctx); err != nil {
 		_ = conn.Close()
-		if ctx.Err() != nil { err = ctx.Err() }
+		if ctx.Err() != nil {
+			err = ctx.Err()
+		}
 		return nil, nil, nil, fmt.Errorf("MASQUE H2 TLS handshake: %w", err)
 	}
 
@@ -61,30 +66,39 @@ func ConnectTunnelH2(ctx context.Context, dialer N.Dialer, tlsConfig aTLS.Config
 		_ = tlsConn.Close()
 		return nil, nil, nil, errors.New("MASQUE HTTP/2 ALPN not negotiated")
 	}
-	tr := &http2.Transport{
-		ReadIdleTimeout: 30 * time.Second,
-	}
-	cc, err := tr.NewClientConn(tlsConn)
+	pool := new(h2SingleConn)
+	tr := &http2.Transport{ConnPool: pool}
+	health := &h2HealthConn{Conn: tlsConn}
+	cc, err := tr.NewClientConn(health)
 	if err != nil {
-		_ = tlsConn.Close()
-		if ctx.Err() != nil { err = ctx.Err() }
+		_ = health.Close()
+		if ctx.Err() != nil {
+			err = ctx.Err()
+		}
 		return nil, nil, nil, fmt.Errorf("MASQUE H2 HTTP/2 preface: %w", err)
+	}
+
+	pool.slot.Store(cc)
+	if !health.start(cc) {
+		_ = cc.Close()
+		return nil, nil, nil, net.ErrClosed
 	}
 
 	additionalHeaders := http.Header{
 		"User-Agent": []string{""},
 	}
-	template, err := uritemplate.New(connectUri)
-	if err != nil { _ = cc.Close(); return nil, nil, nil, err }
 
 	h2Headers := additionalHeaders.Clone()
 	h2Headers.Set("Capsule-Protocol", "?1")
 	h2Headers.Set("cf-connect-proto", "cf-connect-ip")
 	h2Headers.Set("pq-enabled", "false")
 
-	ipConn, rsp, err := dialH2(ctx, cc, template, h2Headers)
+	ipConn, rsp, err := dialH2(ctx, tr, template, h2Headers)
 	if err != nil {
 		_ = cc.Close()
+		if ctx.Err() != nil {
+			err = ctx.Err()
+		}
 		if strings.Contains(err.Error(), "tls: access denied") {
 			return nil, nil, nil, errors.New("login failed! Please double-check if your tls key and cert is enrolled in the Cloudflare Access service")
 		}
@@ -102,8 +116,15 @@ func ConnectTunnelH2(ctx context.Context, dialer N.Dialer, tlsConfig aTLS.Config
 		_ = cc.Close()
 		_ = ipConn.Close()
 		err := ctx.Err()
-		if err == nil { err = context.Canceled }
+		if err == nil {
+			err = context.Canceled
+		}
 		return nil, nil, rsp, fmt.Errorf("MASQUE H2 CONNECT canceled: %w", err)
+	}
+	if health.stopped() {
+		_ = cc.Close()
+		_ = ipConn.Close()
+		return nil, nil, rsp, net.ErrClosed
 	}
 	return h2SessionCloser(cc, ipConn), ipConn, rsp, nil
 }
@@ -140,7 +161,9 @@ func dialH2(ctx context.Context, rt http.RoundTripper, template *uritemplate.Tem
 	stopped := stop()
 	if err == nil && (!stopped || ctx.Err() != nil) {
 		err = ctx.Err()
-		if err == nil { err = context.Canceled }
+		if err == nil {
+			err = context.Canceled
+		}
 	}
 	// Release request-side waiters before closing the response. A body
 	// may wait for the request stream to finish during Close.
@@ -187,9 +210,9 @@ type h2IpConn struct {
 
 	mu sync.Mutex
 
-	closeChan chan struct{}
-	closeErr  error
-	closeOnce sync.Once
+	closeChan      chan struct{}
+	closeErr       error
+	closeOnce      sync.Once
 	streamCloseErr error
 }
 
@@ -234,17 +257,23 @@ func (c *h2IpConn) WritePacket(b []byte) (icmp []byte, err error) {
 }
 
 func (c *h2IpConn) composeDatagram(b []byte) ([]byte, error) {
-	if err := validateIPPacket(b); err != nil { return nil, err }
+	if err := validateIPPacket(b); err != nil {
+		return nil, err
+	}
 	// Do not mutate the caller's packet when a write fails.
 	b = append([]byte(nil), b...)
 	switch ipVersion(b) {
 	case 4:
-		if b[8] <= 1 { return nil, errors.New("connect-ip: datagram TTL too small") }
+		if b[8] <= 1 {
+			return nil, errors.New("connect-ip: datagram TTL too small")
+		}
 		b[8]--
-		headerLen := int(b[0]&15)*4
+		headerLen := int(b[0]&15) * 4
 		binary.BigEndian.PutUint16(b[10:12], ipv4HeaderChecksum(b[:headerLen]))
 	case 6:
-		if b[7] <= 1 { return nil, errors.New("connect-ip: datagram Hop Limit too small") }
+		if b[7] <= 1 {
+			return nil, errors.New("connect-ip: datagram Hop Limit too small")
+		}
 		b[7]--
 	}
 	return b, nil
@@ -304,7 +333,9 @@ func (s *h2DatagramStream) ReceiveDatagram(_ context.Context) ([]byte, error) {
 			return nil, errors.New("connect-ip: oversized HTTP/2 capsule")
 		}
 		if capsuleType != h2DatagramCapsuleType {
-			if _, err := io.CopyN(io.Discard, reader, int64(payloadLen)); err != nil { return nil, err }
+			if _, err := io.CopyN(io.Discard, reader, int64(payloadLen)); err != nil {
+				return nil, err
+			}
 			continue
 		}
 		payload := make([]byte, int(payloadLen))
@@ -317,7 +348,9 @@ func (s *h2DatagramStream) ReceiveDatagram(_ context.Context) ([]byte, error) {
 }
 
 func (s *h2DatagramStream) SendDatagram(data []byte) error {
-	if len(data) > maxH2CapsulePayload { return errors.New("connect-ip: oversized HTTP/2 datagram") }
+	if len(data) > maxH2CapsulePayload {
+		return errors.New("connect-ip: oversized HTTP/2 datagram")
+	}
 	frame := make([]byte, 0, quicvarint.Len(h2DatagramCapsuleType)+quicvarint.Len(uint64(len(data)))+len(data))
 	frame = quicvarint.Append(frame, h2DatagramCapsuleType)
 	frame = quicvarint.Append(frame, uint64(len(data)))
