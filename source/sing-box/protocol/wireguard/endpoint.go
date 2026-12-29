@@ -141,6 +141,7 @@ func NewEndpoint(ctx context.Context, router adapter.Router, logger log.ContextL
 	}
 	recoveryPolicy := nfHandshakeRecoveryPolicy(len(options.Peers),options.DisablePauses,ep.nfRootRebind,ep.nfVPNRestart,androidSocketControl != nil)
 	wgEndpoint, err := wireguard.NewEndpoint(wireguard.EndpointOptions{
+		NFLazyBuild: options.NFLazyBuild,
 		Transport: options.Transport,
 		ProtonStealthServerName: options.ProtonStealthServerName,
 		ProtonStealthRecordFragment: options.ProtonStealthRecordFragment,
@@ -431,8 +432,8 @@ func (w *Endpoint) NewDNSPacket(payload []byte, source M.Socksaddr, destination 
 }
 
 func (w *Endpoint) WritePackets(packets [][]byte) error {
-	if !w.endpoint.TransportReady() {
-		return E.New("WireGuard is not ready yet")
+	if err := w.endpoint.EnsureTransport(w.ctx); err != nil {
+		return err
 	}
 	return w.endpoint.WritePackets(packets)
 }
@@ -488,8 +489,8 @@ func (w *Endpoint) DialContext(ctx context.Context, network string, destination 
 	case N.NetworkUDP:
 		w.logger.InfoContext(ctx, "outbound packet connection to ", destination)
 	}
-	if !w.endpoint.TransportReady() {
-		return nil, E.New("WireGuard is not ready yet")
+	if err := w.endpoint.EnsureTransport(ctx); err != nil {
+		return nil, err
 	}
 	if destination.IsDomain() {
 		destinationAddresses, err := w.dnsRouter.Lookup(ctx, destination.Fqdn, adapter.DNSQueryOptions{})
@@ -505,8 +506,8 @@ func (w *Endpoint) DialContext(ctx context.Context, network string, destination 
 
 func (w *Endpoint) ListenPacketWithDestination(ctx context.Context, destination M.Socksaddr) (net.PacketConn, netip.Addr, error) {
 	w.logger.InfoContext(ctx, "outbound packet connection to ", destination)
-	if !w.endpoint.TransportReady() {
-		return nil, netip.Addr{}, E.New("WireGuard is not ready yet")
+	if err := w.endpoint.EnsureTransport(ctx); err != nil {
+		return nil, netip.Addr{}, err
 	}
 	if destination.IsDomain() {
 		destinationAddresses, err := w.dnsRouter.Lookup(ctx, destination.Fqdn, adapter.DNSQueryOptions{})
@@ -546,7 +547,7 @@ func (w *Endpoint) PreferredDomain(metadata *adapter.InboundContext, domain stri
 
 func (w *Endpoint) PreferredAddress(metadata *adapter.InboundContext, address netip.Addr) bool {
 	if !w.endpoint.TransportReady() {
-		return false
+		return w.endpoint.LazyPreferredAddress(address)
 	}
 	return w.endpoint.Lookup(address) != nil
 }

@@ -30,6 +30,10 @@ import (
 )
 
 type Endpoint struct {
+	lazyAllowed atomic.Bool
+	packetDevice atomic.Pointer[device.Device]
+	closed bool
+	buildErr error
 	nfAWGTrialGenerator func(int) ([]byte, error)
 	nfAWGInitialGenerator func() ([]byte, error)
 	nfPeerCounterRegistry *chainstats.Registry
@@ -51,6 +55,9 @@ type Endpoint struct {
 }
 
 func NewEndpoint(options EndpointOptions) (*Endpoint, error) {
+	if err := validateLazyBuild(options); err != nil {
+		return nil, err
+	}
 	if err := validateWireGuardTransport(options); err != nil {
 		return nil, err
 	}
@@ -210,6 +217,17 @@ func (e *Endpoint) TransportReady() bool {
 }
 
 func (e *Endpoint) Start(postStart bool) error {
+	if e.options.NFLazyBuild {
+		e.stateAccess.Lock()
+		defer e.stateAccess.Unlock()
+		if e.closed {
+			return net.ErrClosed
+		}
+		if postStart {
+			e.lazyAllowed.Store(true)
+		}
+		return nil
+	}
 	return e.startForStage(postStart, e.startTransport)
 }
 
@@ -395,6 +413,7 @@ func (e *Endpoint) startTransport() error {
 		return E.New("setup wireguard failed") // IPC contains private keys and peer credentials.
 	}
 	e.device = wgDevice
+	e.packetDevice.Store(wgDevice)
 	// Enable destructive recovery only after successful IPC setup.
 	wgDevice.EnableNieFiggerHandshakeRecovery(recoveryEnabled)
 	wgDevice.EnableNieFiggerHandshakeRestart(recoveryEnabled)
@@ -423,7 +442,15 @@ func (e *Endpoint) ListenPacket(ctx context.Context, destination M.Socksaddr) (n
 }
 
 func (e *Endpoint) Close() error {
+	e.stateAccess.Lock()
+	defer e.stateAccess.Unlock()
+	if e.closed {
+		return nil
+	}
+	e.closed = true
+	e.lazyAllowed.Store(false)
 	e.transportReady.Store(false)
+	e.packetDevice.Store(nil)
 	if e.pauseCallback != nil {
 		e.pause.UnregisterCallback(e.pauseCallback)
 		e.pauseCallback = nil
@@ -432,8 +459,6 @@ func (e *Endpoint) Close() error {
 		e.egressPool.Close()
 		e.egressPool = nil
 	}
-	e.stateAccess.Lock()
-	defer e.stateAccess.Unlock()
 	e.nfUnregisterPeerCounter()
 	if e.device != nil {
 		e.device.EnableNieFiggerHandshakeRestart(false)

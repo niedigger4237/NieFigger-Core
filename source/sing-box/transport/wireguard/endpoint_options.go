@@ -15,6 +15,7 @@ import (
 )
 
 type EndpointOptions struct {
+	NFLazyBuild bool
 	Transport string
 	ProtonStealthServerName string
 	ProtonStealthRecordFragment bool

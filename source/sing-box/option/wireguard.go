@@ -7,6 +7,7 @@ import (
 )
 
 type WireGuardEndpointOptions struct {
+	NFLazyBuild bool `json:"nf_lazy_build,omitempty"`
 	Transport string `json:"transport,omitempty"`
 	ProtonStealthServerName string `json:"proton_stealth_server_name,omitempty"`
 	ProtonStealthRecordFragment bool `json:"proton_stealth_record_fragment,omitempty"`

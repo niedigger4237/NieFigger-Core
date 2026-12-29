@@ -32,11 +32,17 @@ jobs:
         run: |
           go build -mod=readonly -tags "$NF_TAGS" -ldflags "$(cat release/LDFLAGS)" -o "$RUNNER_TEMP/nf" ./cmd/sing-box
           "$RUNNER_TEMP/nf" version
-          go vet -mod=readonly -tags "$NF_TAGS" ./route github.com/sagernet/sing-tun
+          go vet -mod=readonly -tags "$NF_TAGS" ./route github.com/sagernet/sing-tun ./protocol/wireguard ./transport/wireguard
           go mod verify
       - name: Run local regressions with race detector and only loopback
         working-directory: source/sing-box
         run: |
+          set -euo pipefail
           go test -mod=readonly -race -count=3 -timeout=3m -v -tags "$NF_TAGS" -ldflags "$(cat release/LDFLAGS)" \
             -exec "bash $GITHUB_WORKSPACE/buildScript/lx/isolated.sh" \
-            -run '^Test(NFS38|NFPatch0015)' ./route github.com/sagernet/sing-tun
+            -run '^Test(NFS38|NFPatch0015|NFS39|NFPatch0025|NFAWGOwnerClientBindSocketLifecycle)' ./route github.com/sagernet/sing-tun ./protocol/wireguard ./transport/wireguard | tee "$RUNNER_TEMP/lx.log"
+          for stage in 38 39; do
+            passed=$(grep -c "^--- PASS: TestNFS$stage" "$RUNNER_TEMP/lx.log")
+            test "$passed" -gt 0
+            echo "::notice title=S$stage::Passed top-level race test executions including repeats: $passed"
+          done
