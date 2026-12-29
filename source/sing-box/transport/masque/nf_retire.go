@@ -17,6 +17,11 @@ func (e *Tunnel) retire(pause bool) error {
 	e.networkCtx, e.networkCancel = nil, nil
 	s := e.session
 	e.session = nil
+	if e.diagnostics.running {
+		e.diagnostics.value.LastError = "cancelled"
+		e.diagnostics.value.LastErrorStage = "setup"
+	}
+	e.diagnostics.detached()
 	e.setupFailures = 0
 	e.nextAttempt = time.Time{}
 	e.stateMu.Unlock()

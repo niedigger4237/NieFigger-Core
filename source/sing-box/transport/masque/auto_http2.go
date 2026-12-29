@@ -15,12 +15,13 @@ import (
 // Only used under Tunnel.connectMu. Once an H2 connection succeeds, subsequent
 // reconnects use H2 until the tunnel is restarted. No parallel probes.
 type autoHTTP2Connector struct {
-	h3 tunnelConnectFunc
-	h2 tunnelConnectFunc
-	timeout time.Duration
-	h3Timeout time.Duration
-	logger logger.ContextLogger
-	preferH2 bool
+	h3         tunnelConnectFunc
+	h2         tunnelConnectFunc
+	timeout    time.Duration
+	h3Timeout  time.Duration
+	logger     logger.ContextLogger
+	preferH2   bool
+	onFallback func(error)
 }
 
 // Default Auto startup should not hold application traffic for the full
@@ -44,8 +45,12 @@ func (a *autoHTTP2Connector) connect(ctx context.Context) (io.Closer, IpConn, *h
 			err = errors.New("MASQUE CONNECT did not return a complete HTTP 200 session")
 		}
 		if err != nil {
-			if closer != nil { _ = closer.Close() }
-			if conn != nil { _ = conn.Close() }
+			if closer != nil {
+				_ = closer.Close()
+			}
+			if conn != nil {
+				_ = conn.Close()
+			}
 			return nil, nil, rsp, err
 		}
 		return closer, conn, rsp, nil
@@ -63,6 +68,9 @@ func (a *autoHTTP2Connector) connect(ctx context.Context) (io.Closer, IpConn, *h
 	}
 	a.logger.NoticeContext(ctx, "MASQUE HTTP/3 unavailable; trying HTTP/2")
 	h3Err := err
+	if a.onFallback != nil {
+		a.onFallback(err)
+	}
 	closer, conn, rsp, err = attempt(a.h2, a.timeout)
 	if err != nil {
 		return nil, nil, rsp, errors.Join(h3Err, err)

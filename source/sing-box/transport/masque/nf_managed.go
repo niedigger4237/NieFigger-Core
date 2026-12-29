@@ -6,6 +6,7 @@ import (
 	"io"
 	"net"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/sagernet/sing/common/logger"
@@ -28,6 +29,8 @@ func OpenTunnel(ctx context.Context, log logger.ContextLogger, options TunnelOpt
 // ManagedClient is limited to direct, fixed-transport user-space CONNECT-IP.
 // A generation owns its stack and both pumps. No dial can cross its teardown.
 type ManagedClient struct {
+	requested                   string
+	released                    atomic.Bool
 	ctx                         context.Context
 	cancel                      context.CancelFunc
 	open                        func() (*Tunnel, error)
@@ -50,9 +53,13 @@ func NewManagedClient(parent context.Context, log logger.ContextLogger, options 
 	if options.System || options.HTTP2Fallback != nil {
 		return nil, errors.New("unsupported managed MASQUE transport")
 	}
-	return newManagedClient(parent, suspend, teardown, owners, func(ctx context.Context) (*Tunnel, error) {
+	m, err := newManagedClient(parent, suspend, teardown, owners, func(ctx context.Context) (*Tunnel, error) {
 		return OpenTunnel(ctx, log, options)
 	})
+	if err == nil {
+		m.requested = requestedHTTP(options)
+	}
+	return m, err
 }
 
 func newManagedClient(parent context.Context, suspend, teardown time.Duration, owners int, open func(context.Context) (*Tunnel, error)) (*ManagedClient, error) {
@@ -138,6 +145,7 @@ func (m *ManagedClient) ResetNetwork() {
 
 func (m *ManagedClient) Close() error {
 	m.closeOnce.Do(func() {
+		defer m.released.Store(true)
 		m.cancel()
 		m.mu.Lock()
 		m.stopLocked()

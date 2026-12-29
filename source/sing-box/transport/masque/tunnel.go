@@ -3,7 +3,6 @@ package masque
 import (
 	"context"
 	"errors"
-	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -17,10 +16,11 @@ import (
 )
 
 type tunnelSession struct {
-	conn   IpConn
-	closer io.Closer
-	once   sync.Once
-	err    error
+	conn           IpConn
+	closer         io.Closer
+	once           sync.Once
+	err            error
+	sent, received bool // each accessed only by its own packet pump
 }
 
 func (s *tunnelSession) close() error {
@@ -56,6 +56,7 @@ type Tunnel struct {
 	retireMu      sync.Mutex    // serialize detach through outer close, never held over CONNECT
 	paused        chan struct{} // stateMu, closed on resume
 	stateMu       sync.Mutex
+	diagnostics   sessionDiagnostics
 	session       *tunnelSession
 	nextAttempt   time.Time
 	setupFailures uint8           // protected by stateMu
@@ -81,26 +82,28 @@ func NewTunnel(ctx context.Context, logger logger.ContextLogger, options TunnelO
 			if useHTTP2 {
 				transport = "H2"
 			}
-			start := time.Now()
-			logger.InfoContext(ctx, "MASQUE ", transport, " attempt to ", endpoint)
+			measure := t.beginAttempt(useHTTP2)
+			start := measure.start
+			logger.InfoContext(ctx, "MASQUE ", transport, " attempt")
 			quicConfig := tunnelQUICConfig(options.UDPKeepalivePeriod, options.UDPInitialPacketSize)
 			if !useHTTP2 {
 				logger.DebugContext(ctx, "MASQUE H3 QUIC config: inner_mtu=", connectIPMTU, " initial_packet_size=", quicConfig.InitialPacketSize, " pmtud=", !quicConfig.DisablePathMTUDiscovery, " dial=DialEarly cid=library-default resumption=false")
 			}
 			closer, conn, rsp, err := connectTunnel(ctx, options.Dialer, options.TLSConfig,
 				quicConfig,
-				"https://cloudflareaccess.com", endpoint, useHTTP2, options.CongestionControl, func(local net.Addr) {
-					logger.DebugContext(ctx, "MASQUE H3 UDP socket ready: local=", local, " remote=", endpoint, "; starting QUIC handshake")
-				}, h3ExchangeOptions{timeout: options.HandshakeTimeout, stage: func(stage string) {
+				"https://cloudflareaccess.com", endpoint, useHTTP2, options.CongestionControl, func(net.Addr) {
+					logger.DebugContext(ctx, "MASQUE H3 UDP socket ready; starting QUIC handshake")
+				}, h3ExchangeOptions{measure: &measure, timeout: options.HandshakeTimeout, stage: func(stage string) {
 					logger.DebugContext(ctx, "MASQUE H3 ", stage, " after ", time.Since(start).Round(time.Millisecond))
 				}, diagnostic: func(summary string) {
 					logger.DebugContext(ctx, "MASQUE H3 diagnostic: ", summary)
 				}})
+			t.endAttempt(&measure, rsp, err)
 			if rsp != nil {
 				logger.InfoContext(ctx, "MASQUE ", transport, " CONNECT status=", rsp.StatusCode)
 			}
 			if err != nil {
-				logger.DebugContext(ctx, "MASQUE ", transport, " setup failed after ", time.Since(start).Round(time.Millisecond), ": ", err)
+				logger.DebugContext(ctx, "MASQUE ", transport, " setup failed after ", time.Since(start).Round(time.Millisecond), " stage=", measure.phase, " error=", diagnosticError(err, rsp, measure.phase))
 			} else {
 				logger.InfoContext(ctx, "MASQUE ", transport, " setup completed after ", time.Since(start).Round(time.Millisecond))
 			}
@@ -115,11 +118,12 @@ func NewTunnel(ctx context.Context, logger logger.ContextLogger, options TunnelO
 			return nil, errors.New("MASQUE automatic HTTP/2 fallback requires HTTP/3 primary")
 		}
 		auto := &autoHTTP2Connector{
-			h3:        t.connect,
-			h2:        dial(options.HTTP2Fallback, true),
-			timeout:   t.handshakeTimeout(),
-			h3Timeout: autoH3Timeout(options.HandshakeTimeout),
-			logger:    logger,
+			onFallback: t.fallback,
+			h3:         t.connect,
+			h2:         dial(options.HTTP2Fallback, true),
+			timeout:    t.handshakeTimeout(),
+			h3Timeout:  autoH3Timeout(options.HandshakeTimeout),
+			logger:     logger,
 		}
 		t.connect = auto.connect
 	}
@@ -176,6 +180,10 @@ func (e *Tunnel) Close() error {
 		deviceErr := e.device.Close()
 		e.workers.Wait()
 		e.closeErr = errors.Join(sessionErr, deviceErr)
+		e.stateMu.Lock()
+		e.diagnostics.value.CloseCompleted = true
+		e.diagnostics.value.CloseFailed = e.closeErr != nil
+		e.stateMu.Unlock()
 	})
 	return e.closeErr
 }
@@ -244,7 +252,7 @@ func (e *Tunnel) sendPackets() {
 			if e.ctx.Err() != nil || errors.Is(err, net.ErrClosed) || errors.Is(err, os.ErrClosed) {
 				return
 			}
-			e.logger.ErrorContext(e.ctx, "MASQUE device read: ", err)
+			e.logger.ErrorContext(e.ctx, "MASQUE device read: ", diagnosticError(err, nil, "data"))
 			if e.waitUntil(time.Now().Add(e.retryDelay())) != nil {
 				return
 			}
@@ -269,9 +277,13 @@ func (e *Tunnel) sendPackets() {
 			e.invalidate(session, err)
 			continue
 		}
+		if len(icmp) == 0 && !session.sent {
+			session.sent = true
+			e.firstData(session, false)
+		}
 		if len(icmp) > 0 && e.isCurrent(session) {
 			if _, err = e.device.Write([][]byte{icmp}, 0); err != nil && e.ctx.Err() == nil {
-				e.logger.ErrorContext(e.ctx, "MASQUE device write ICMP: ", err)
+				e.logger.ErrorContext(e.ctx, "MASQUE device write ICMP: ", diagnosticError(err, nil, "data"))
 			}
 		}
 	}
@@ -298,14 +310,18 @@ func (e *Tunnel) receivePackets() {
 		if validateIPPacket(packet) != nil {
 			continue
 		}
-		if _, err = e.device.Write([][]byte{packet}, 0); err != nil {
+		if written, writeErr := e.device.Write([][]byte{packet}, 0); writeErr != nil {
+			err = writeErr
 			if e.ctx.Err() != nil || errors.Is(err, net.ErrClosed) || errors.Is(err, os.ErrClosed) {
 				return
 			}
-			e.logger.ErrorContext(e.ctx, "MASQUE device write: ", err)
+			e.logger.ErrorContext(e.ctx, "MASQUE device write: ", diagnosticError(err, nil, "data"))
 			if e.waitUntil(time.Now().Add(e.retryDelay())) != nil {
 				return
 			}
+		} else if written > 0 && !session.received {
+			session.received = true
+			e.firstData(session, true)
 		}
 	}
 }
@@ -362,6 +378,10 @@ func (e *Tunnel) getSession() (*tunnelSession, error) {
 		} else {
 			connectCtx, cancel = context.WithTimeout(networkCtx, e.handshakeTimeout())
 		}
+		if !e.beginSetup(networkCtx) {
+			cancel()
+			continue
+		}
 		closer, conn, rsp, err := e.connect(connectCtx)
 		if err == nil && connectCtx.Err() != nil {
 			err = connectCtx.Err()
@@ -375,6 +395,7 @@ func (e *Tunnel) getSession() (*tunnelSession, error) {
 			e.stateMu.Lock()
 			if e.ctx.Err() == nil && networkCtx.Err() == nil {
 				e.session = s
+				e.diagnostics.publish(rsp)
 				e.setupFailures = 0
 				e.nextAttempt = time.Time{}
 				e.stateMu.Unlock()
@@ -397,10 +418,16 @@ func (e *Tunnel) getSession() (*tunnelSession, error) {
 		if e.ctx.Err() != nil {
 			return nil, e.ctx.Err()
 		}
+		category := diagnosticError(err, rsp, "setup")
 		e.stateMu.Lock()
 		if networkCtx.Err() != nil {
 			e.stateMu.Unlock()
 			continue
+		}
+		e.diagnostics.running = false
+		if e.diagnostics.value.LastErrorStage == "" || e.diagnostics.value.ConnectStatus == http.StatusOK {
+			e.diagnostics.value.LastError = category
+			e.diagnostics.value.LastErrorStage = "setup"
 		}
 		if e.setupFailures < 8 {
 			e.setupFailures++
@@ -408,11 +435,12 @@ func (e *Tunnel) getSession() (*tunnelSession, error) {
 		delay := e.setupRetryDelay(e.setupFailures)
 		e.nextAttempt = time.Now().Add(delay)
 		e.stateMu.Unlock()
-		e.logger.ErrorContext(e.ctx, "MASQUE connection attempt failed; retry in ", delay, ": ", err)
+		e.logger.ErrorContext(e.ctx, "MASQUE connection attempt failed; retry in ", delay, " error=", category)
 	}
 }
 
 func (e *Tunnel) invalidate(session *tunnelSession, cause error) {
+	category := diagnosticError(cause, nil, "data")
 	e.retireMu.Lock()
 	defer e.retireMu.Unlock()
 	e.stateMu.Lock()
@@ -421,10 +449,13 @@ func (e *Tunnel) invalidate(session *tunnelSession, cause error) {
 		return
 	}
 	e.session = nil
+	e.diagnostics.detached()
+	e.diagnostics.value.LastError = category
+	e.diagnostics.value.LastErrorStage = "data"
 	e.nextAttempt = time.Now().Add(e.retryDelay())
 	e.stateMu.Unlock()
 	_ = session.close()
 	if e.ctx.Err() == nil {
-		e.logger.ErrorContext(e.ctx, fmt.Errorf("MASQUE session failed: %w", cause))
+		e.logger.ErrorContext(e.ctx, "MASQUE session failed: ", category)
 	}
 }

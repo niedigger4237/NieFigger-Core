@@ -42,10 +42,10 @@ type closerFunc func() error
 func (f closerFunc) Close() error { return f() }
 
 type quicIpConn struct {
-	conn *connectip.Conn
-	buf  []byte
+	conn      *connectip.Conn
+	buf       []byte
 	closeOnce sync.Once
-	closeErr error
+	closeErr  error
 }
 
 func newQuicIpConn(conn *connectip.Conn) *quicIpConn {
@@ -58,18 +58,24 @@ func newQuicIpConn(conn *connectip.Conn) *quicIpConn {
 func (c *quicIpConn) ReadPacket() ([]byte, error) {
 	for {
 		n, err := c.conn.ReadPacket(c.buf, true)
-		if err != nil { return nil, err }
-		if err := validateIPPacket(c.buf[:n]); err == nil { return c.buf[:n], nil }
+		if err != nil {
+			return nil, err
+		}
+		if err := validateIPPacket(c.buf[:n]); err == nil {
+			return c.buf[:n], nil
+		}
 	}
 }
 
 func (c *quicIpConn) WritePacket(b []byte) (icmp []byte, err error) {
-	if err := validateIPPacket(b); err != nil { return nil, nil }
+	if err := validateIPPacket(b); err != nil {
+		return nil, nil
+	}
 	return c.conn.WritePacket(append([]byte(nil), b...))
 }
 
 func (c *quicIpConn) Close() error {
-	c.closeOnce.Do(func(){c.closeErr=c.conn.Close()})
+	c.closeOnce.Do(func() { c.closeErr = c.conn.Close() })
 	return c.closeErr
 }
 
@@ -82,43 +88,71 @@ func ConnectTunnel(ctx context.Context, dialer N.Dialer, tlsConfig aTLS.Config, 
 const defaultH3ExchangeTimeout = 5 * time.Second
 
 type h3ExchangeOptions struct {
-	timeout time.Duration
-	stage func(string)
+	measure    *setupMeasurement
+	timeout    time.Duration
+	stage      func(string)
 	diagnostic func(string)
 }
 
 func h3ExchangeTimeout(configured time.Duration) time.Duration {
-	if configured > 0 { return configured }
+	if configured > 0 {
+		return configured
+	}
 	return defaultH3ExchangeTimeout
 }
 
 func connectTunnel(ctx context.Context, dialer N.Dialer, tlsConfig aTLS.Config, quicConfig *quic.Config, connectUri string, endpoint net.Addr, useHTTP2 bool, congestionControl func(conn *quic.Conn) congestion.CongestionControl, udpReady func(net.Addr), exchangeOptions ...h3ExchangeOptions) (io.Closer, IpConn, *http.Response, error) {
+	var exchange h3ExchangeOptions
+	if len(exchangeOptions) > 0 {
+		exchange = exchangeOptions[0]
+	}
+	m := exchange.measure
 	if useHTTP2 {
 		h2Endpoint, ok := endpoint.(*net.TCPAddr)
 		if !ok || h2Endpoint == nil {
 			return nil, nil, nil, errors.New("missing HTTP/2 TCP endpoint")
 		}
-		return ConnectTunnelH2(ctx, dialer, tlsConfig, h2Endpoint, connectUri)
+		return connectTunnelH2(ctx, dialer, tlsConfig, h2Endpoint, connectUri, m)
 	}
 
-	var exchange h3ExchangeOptions
-	if len(exchangeOptions) > 0 { exchange = exchangeOptions[0] }
 	var trace *h3SetupTrace
 	if exchange.diagnostic != nil {
 		quicConfig, trace = withH3SetupTrace(quicConfig)
 	}
-	udpConn, conn, err := dialQUICWithMode(ctx, dialer, tlsConfig, quicConfig, endpoint, congestionControl, true, trace, udpReady)
-	report := func(phase string) {
-		if trace != nil { exchange.diagnostic(trace.summary(phase, conn)) }
+	if m != nil && trace != nil {
+		m.settings = trace.localSettings
 	}
-	if trace != nil { defer trace.stop() }
+	ready := udpReady
+	if m != nil {
+		ready = func(addr net.Addr) {
+			m.mark("quic")
+			if udpReady != nil {
+				udpReady(addr)
+			}
+		}
+	}
+	m.mark("udp")
+	udpConn, conn, err := dialQUICWithMode(ctx, dialer, tlsConfig, quicConfig, endpoint, congestionControl, true, trace, ready)
+	report := func(phase string) {
+		if trace != nil {
+			exchange.diagnostic(trace.summary(phase, conn))
+		}
+	}
+	if trace != nil {
+		defer trace.stop()
+	}
 	if err != nil {
 		report("quic_failed")
 		return nil, nil, nil, err
 	}
+	m.mark("http_init")
 	report("quic_ready")
 	// Start the exchange budget only after authenticated QUIC is available.
-	stage := func(s string) { if exchange.stage != nil { exchange.stage(s) } }
+	stage := func(s string) {
+		if exchange.stage != nil {
+			exchange.stage(s)
+		}
+	}
 	stage("QUIC ready")
 	ctx, cancel := context.WithTimeout(ctx, h3ExchangeTimeout(exchange.timeout))
 	defer cancel()
@@ -170,6 +204,7 @@ func connectTunnel(ctx context.Context, dialer N.Dialer, tlsConfig aTLS.Config, 
 		"User-Agent": []string{""},
 	}
 	stage("CONNECT-IP request/response")
+	m.mark("connect_ip")
 	ipConn, rsp, err := connectip.Dial(ctx, hconn, template, "cf-connect-ip", additionalHeaders, true)
 	if err != nil {
 		report("connect_failed")
@@ -180,17 +215,22 @@ func connectTunnel(ctx context.Context, dialer N.Dialer, tlsConfig aTLS.Config, 
 		if strings.Contains(err.Error(), "tls: access denied") {
 			return nil, nil, nil, errors.New("login failed! Please double-check if your tls key and cert is enrolled in the Cloudflare Access service")
 		}
-		if ctx.Err() != nil && rsp == nil { err = errors.Join(ctx.Err(), err) }
+		if ctx.Err() != nil && rsp == nil {
+			err = errors.Join(ctx.Err(), err)
+		}
 		return nil, nil, rsp, fmt.Errorf("MASQUE H3 CONNECT-IP: %w", err)
 	}
 	if rsp == nil || rsp.StatusCode != http.StatusOK || ipConn == nil {
 		stop()
-		if ipConn != nil { _ = ipConn.Close() }
+		if ipConn != nil {
+			_ = ipConn.Close()
+		}
 		_ = tr.Close()
 		_ = conn.CloseWithError(0, "CONNECT rejected")
 		_ = udpConn.Close()
 		return nil, nil, rsp, errors.New("connect-ip: expected HTTP 200")
 	}
+	m.mark("ready")
 	stage("CONNECT-IP HTTP 200; advertising routes")
 	err = ipConn.AdvertiseRoute(ctx, []connectip.IPRoute{
 		{
@@ -211,7 +251,12 @@ func connectTunnel(ctx context.Context, dialer N.Dialer, tlsConfig aTLS.Config, 
 	})
 	if err == nil {
 		stopped := stop()
-		if !stopped || ctx.Err() != nil { err = ctx.Err(); if err == nil { err = context.Canceled } }
+		if !stopped || ctx.Err() != nil {
+			err = ctx.Err()
+			if err == nil {
+				err = context.Canceled
+			}
+		}
 	}
 	if err != nil {
 		stop()
@@ -222,12 +267,13 @@ func connectTunnel(ctx context.Context, dialer N.Dialer, tlsConfig aTLS.Config, 
 		return nil, nil, rsp, fmt.Errorf("MASQUE H3 route advertisement: %w", err)
 	}
 
+	m.mark("established")
 	report("connect_ready")
 	stage("CONNECT-IP routes ready")
 	wrapped := newQuicIpConn(ipConn)
 	var closeOnce sync.Once
 	closer := closerFunc(func() error {
-		closeOnce.Do(func(){
+		closeOnce.Do(func() {
 			_ = conn.CloseWithError(0, "tunnel closed")
 			_ = tr.Close()
 			_ = udpConn.Close()
@@ -263,7 +309,9 @@ func dialQUICWithMode(ctx context.Context, dialer N.Dialer, tlsConfig aTLS.Confi
 	// Observe the actual socket before the QUIC handshake, including failures.
 	// The local endpoint can be correlated with TUN ingress in Android logs.
 	for _, observe := range udpReady {
-		if observe != nil { observe(rawConn.LocalAddr()) }
+		if observe != nil {
+			observe(rawConn.LocalAddr())
+		}
 	}
 	if connectIP {
 		// Only enable the native dialer's opt-in reader, not a UDP socket
@@ -280,7 +328,9 @@ func dialQUICWithMode(ctx context.Context, dialer N.Dialer, tlsConfig aTLS.Confi
 		}
 	}
 	var udpConn net.PacketConn = bufio.NewUnbindPacketConn(rawConn)
-	if connectIP && trace != nil { udpConn = trace.observeUDP(udpConn) }
+	if connectIP && trace != nil {
+		udpConn = trace.observeUDP(udpConn)
+	}
 	tlsConfig = tlsConfig.Clone()
 	tlsConfig.SetNextProtos([]string{http3.NextProtoH3})
 	var conn *quic.Conn
@@ -298,7 +348,9 @@ func dialQUICWithMode(ctx context.Context, dialer N.Dialer, tlsConfig aTLS.Confi
 			select {
 			case <-conn.HandshakeComplete():
 				err = ctx.Err()
-				if err == nil { err = conn.Context().Err() }
+				if err == nil {
+					err = conn.Context().Err()
+				}
 			case <-ctx.Done():
 				err = ctx.Err()
 			case <-conn.Context().Done():
@@ -334,14 +386,18 @@ func dialQUICWithMode(ctx context.Context, dialer N.Dialer, tlsConfig aTLS.Confi
 	return udpConn, conn, nil
 }
 
- // Reject truncated and inconsistent IP packets before they enter the stack or
- // the CONNECT-IP codec. Jumbograms are outside the supported tunnel MTU.
+// Reject truncated and inconsistent IP packets before they enter the stack or
+// the CONNECT-IP codec. Jumbograms are outside the supported tunnel MTU.
 func validateIPPacket(b []byte) error {
-	if len(b) == 0 { return errors.New("connect-ip: empty IP packet") }
+	if len(b) == 0 {
+		return errors.New("connect-ip: empty IP packet")
+	}
 	switch b[0] >> 4 {
 	case 4:
-		if len(b) < 20 { return errors.New("connect-ip: short IPv4 packet") }
-		h := int(b[0]&15)*4
+		if len(b) < 20 {
+			return errors.New("connect-ip: short IPv4 packet")
+		}
+		h := int(b[0]&15) * 4
 		if h < 20 || h > len(b) || int(binary.BigEndian.Uint16(b[2:4])) != len(b) {
 			return errors.New("connect-ip: invalid IPv4 length")
 		}

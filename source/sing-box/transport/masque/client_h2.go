@@ -30,6 +30,10 @@ const (
 )
 
 func ConnectTunnelH2(ctx context.Context, dialer N.Dialer, tlsConfig aTLS.Config, endpoint *net.TCPAddr, connectUri string) (io.Closer, IpConn, *http.Response, error) {
+	return connectTunnelH2(ctx, dialer, tlsConfig, endpoint, connectUri, nil)
+}
+
+func connectTunnelH2(ctx context.Context, dialer N.Dialer, tlsConfig aTLS.Config, endpoint *net.TCPAddr, connectUri string, measure *setupMeasurement) (io.Closer, IpConn, *http.Response, error) {
 	if endpoint == nil {
 		return nil, nil, nil, errors.New("missing HTTP/2 TCP endpoint")
 	}
@@ -41,10 +45,12 @@ func ConnectTunnelH2(ctx context.Context, dialer N.Dialer, tlsConfig aTLS.Config
 	tlsConfig = tlsConfig.Clone()
 	tlsConfig.SetNextProtos([]string{"h2"})
 
+	measure.mark("tcp")
 	conn, err := dialer.DialContext(ctx, N.NetworkTCP, M.SocksaddrFromNetIP(endpoint.AddrPort()))
 	if err != nil {
 		return nil, nil, nil, fmt.Errorf("MASQUE H2 TCP dial: %w", err)
 	}
+	measure.mark("tls")
 	// Bound all setup I/O, including HTTP/2 client preface/SETTINGS writes.
 	// Detach the callback only after CONNECT succeeds; the session then owns conn.
 	stopClose := context.AfterFunc(ctx, func() { _ = conn.Close() })
@@ -66,6 +72,7 @@ func ConnectTunnelH2(ctx context.Context, dialer N.Dialer, tlsConfig aTLS.Config
 		_ = tlsConn.Close()
 		return nil, nil, nil, errors.New("MASQUE HTTP/2 ALPN not negotiated")
 	}
+	measure.mark("http_init")
 	pool := new(h2SingleConn)
 	tr := &http2.Transport{ConnPool: pool}
 	health := &h2HealthConn{Conn: tlsConn}
@@ -93,6 +100,7 @@ func ConnectTunnelH2(ctx context.Context, dialer N.Dialer, tlsConfig aTLS.Config
 	h2Headers.Set("cf-connect-proto", "cf-connect-ip")
 	h2Headers.Set("pq-enabled", "false")
 
+	measure.mark("connect_ip")
 	ipConn, rsp, err := dialH2(ctx, tr, template, h2Headers)
 	if err != nil {
 		_ = cc.Close()
@@ -111,6 +119,7 @@ func ConnectTunnelH2(ctx context.Context, dialer N.Dialer, tlsConfig aTLS.Config
 		return nil, nil, rsp, fmt.Errorf("failed to dial connect-ip: %v", rsp.Status)
 	}
 
+	measure.mark("ready")
 	stopped := stopClose()
 	if !stopped || ctx.Err() != nil {
 		_ = cc.Close()
@@ -126,6 +135,7 @@ func ConnectTunnelH2(ctx context.Context, dialer N.Dialer, tlsConfig aTLS.Config
 		_ = ipConn.Close()
 		return nil, nil, rsp, net.ErrClosed
 	}
+	measure.mark("established")
 	return h2SessionCloser(cc, ipConn), ipConn, rsp, nil
 }
 
