@@ -1,0 +1,94 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1060 650" width="1060" height="650">
+<title>MASQUE HTTP/2 · HeapAlloc до и после S50.1</title>
+<rect width="1060" height="650" fill="#f8fafc"/>
+<g font-family="DejaVu Sans, sans-serif">
+<text x="38" y="39" fill="#1b324a" font-weight="bold" text-anchor="start" font-size="24">MASQUE HTTP/2   /   память после закрытия</text>
+<text x="38" y="66" fill="#1b324a" font-weight="normal" text-anchor="start" font-size="15">HeapAlloc, МиБ   ·   медиана 5 процессов   ·   Linux amd64   ·   без слабых ссылок</text>
+<rect x="801" y="26" width="15" height="15" fill="#b94922"/>
+<text x="822" y="40" fill="#1b324a" font-weight="bold" text-anchor="start" font-size="16">До</text>
+<rect x="894" y="26" width="15" height="15" fill="#007568"/>
+<text x="915" y="40" fill="#1b324a" font-weight="bold" text-anchor="start" font-size="16">После</text>
+<text x="38" y="105" fill="#1b324a" font-weight="bold" text-anchor="start" font-size="17">1000 сессий   /   секунды после закрытия</text>
+<text x="68" y="299" fill="#1b324a" font-weight="normal" text-anchor="end" font-size="14">0</text>
+<path d="M79,294 L1020,294" fill="none" stroke="#ccd8e2"/>
+<text x="68" y="259" fill="#1b324a" font-weight="normal" text-anchor="end" font-size="14">5</text>
+<path d="M79,254 L1020,254" fill="none" stroke="#ccd8e2"/>
+<text x="68" y="219" fill="#1b324a" font-weight="normal" text-anchor="end" font-size="14">10</text>
+<path d="M79,214 L1020,214" fill="none" stroke="#ccd8e2"/>
+<text x="68" y="179" fill="#1b324a" font-weight="normal" text-anchor="end" font-size="14">15</text>
+<path d="M79,174 L1020,174" fill="none" stroke="#ccd8e2"/>
+<text x="68" y="139" fill="#1b324a" font-weight="normal" text-anchor="end" font-size="14">20</text>
+<path d="M79,134 L1020,134" fill="none" stroke="#ccd8e2"/>
+<text x="138.75" y="317" fill="#1b324a" font-weight="normal" text-anchor="middle" font-size="15">0</text>
+<rect x="94.75" y="142.4207763671875" width="35" height="151.5792236328125" fill="#b94922"/>
+<text x="112.25" y="135.4207763671875" fill="#b94922" font-weight="bold" text-anchor="middle" font-size="13">18,95</text>
+<rect x="147.75" y="288.1243896484375" width="35" height="5.8756103515625" fill="#007568"/>
+<text x="165.25" y="281.1243896484375" fill="#007568" font-weight="bold" text-anchor="middle" font-size="13">0,73</text>
+<text x="256.25" y="317" fill="#1b324a" font-weight="normal" text-anchor="middle" font-size="15">1</text>
+<rect x="212.25" y="142.7294921875" width="35" height="151.2705078125" fill="#b94922"/>
+<text x="229.75" y="135.7294921875" fill="#b94922" font-weight="bold" text-anchor="middle" font-size="13">18,91</text>
+<rect x="265.25" y="288.438720703125" width="35" height="5.561279296875" fill="#007568"/>
+<text x="282.75" y="281.438720703125" fill="#007568" font-weight="bold" text-anchor="middle" font-size="13">0,70</text>
+<text x="373.75" y="317" fill="#1b324a" font-weight="normal" text-anchor="middle" font-size="15">5</text>
+<rect x="329.75" y="142.727783203125" width="35" height="151.272216796875" fill="#b94922"/>
+<text x="347.25" y="135.727783203125" fill="#b94922" font-weight="bold" text-anchor="middle" font-size="13">18,91</text>
+<rect x="382.75" y="288.438720703125" width="35" height="5.561279296875" fill="#007568"/>
+<text x="400.25" y="281.438720703125" fill="#007568" font-weight="bold" text-anchor="middle" font-size="13">0,70</text>
+<text x="491.25" y="317" fill="#1b324a" font-weight="normal" text-anchor="middle" font-size="15">7</text>
+<rect x="447.25" y="142.727783203125" width="35" height="151.272216796875" fill="#b94922"/>
+<text x="464.75" y="135.727783203125" fill="#b94922" font-weight="bold" text-anchor="middle" font-size="13">18,91</text>
+<rect x="500.25" y="288.438720703125" width="35" height="5.561279296875" fill="#007568"/>
+<text x="517.75" y="281.438720703125" fill="#007568" font-weight="bold" text-anchor="middle" font-size="13">0,70</text>
+<text x="608.75" y="317" fill="#1b324a" font-weight="normal" text-anchor="middle" font-size="15">10</text>
+<rect x="564.75" y="142.727783203125" width="35" height="151.272216796875" fill="#b94922"/>
+<text x="582.25" y="135.727783203125" fill="#b94922" font-weight="bold" text-anchor="middle" font-size="13">18,91</text>
+<rect x="617.75" y="288.438720703125" width="35" height="5.561279296875" fill="#007568"/>
+<text x="635.25" y="281.438720703125" fill="#007568" font-weight="bold" text-anchor="middle" font-size="13">0,70</text>
+<text x="726.25" y="317" fill="#1b324a" font-weight="normal" text-anchor="middle" font-size="15">30</text>
+<rect x="682.25" y="288.2740478515625" width="35" height="5.7259521484375" fill="#b94922"/>
+<text x="699.75" y="281.2740478515625" fill="#b94922" font-weight="bold" text-anchor="middle" font-size="13">0,72</text>
+<rect x="735.25" y="288.438720703125" width="35" height="5.561279296875" fill="#007568"/>
+<text x="752.75" y="281.438720703125" fill="#007568" font-weight="bold" text-anchor="middle" font-size="13">0,70</text>
+<text x="843.75" y="317" fill="#1b324a" font-weight="normal" text-anchor="middle" font-size="15">34</text>
+<rect x="799.75" y="288.2811279296875" width="35" height="5.7188720703125" fill="#b94922"/>
+<text x="817.25" y="281.2811279296875" fill="#b94922" font-weight="bold" text-anchor="middle" font-size="13">0,71</text>
+<rect x="852.75" y="288.438720703125" width="35" height="5.561279296875" fill="#007568"/>
+<text x="870.25" y="281.438720703125" fill="#007568" font-weight="bold" text-anchor="middle" font-size="13">0,70</text>
+<text x="961.25" y="317" fill="#1b324a" font-weight="normal" text-anchor="middle" font-size="15">60</text>
+<rect x="917.25" y="288.2811279296875" width="35" height="5.7188720703125" fill="#b94922"/>
+<text x="934.75" y="281.2811279296875" fill="#b94922" font-weight="bold" text-anchor="middle" font-size="13">0,71</text>
+<rect x="970.25" y="288.438720703125" width="35" height="5.561279296875" fill="#007568"/>
+<text x="987.75" y="281.438720703125" fill="#007568" font-weight="bold" text-anchor="middle" font-size="13">0,70</text>
+<text x="38" y="372" fill="#1b324a" font-weight="bold" text-anchor="start" font-size="17">Сразу после закрытия   /   число сессий</text>
+<text x="68" y="566" fill="#1b324a" font-weight="normal" text-anchor="end" font-size="14">0</text>
+<path d="M79,561 L1020,561" fill="none" stroke="#ccd8e2"/>
+<text x="68" y="526" fill="#1b324a" font-weight="normal" text-anchor="end" font-size="14">5</text>
+<path d="M79,521 L1020,521" fill="none" stroke="#ccd8e2"/>
+<text x="68" y="486" fill="#1b324a" font-weight="normal" text-anchor="end" font-size="14">10</text>
+<path d="M79,481 L1020,481" fill="none" stroke="#ccd8e2"/>
+<text x="68" y="446" fill="#1b324a" font-weight="normal" text-anchor="end" font-size="14">15</text>
+<path d="M79,441 L1020,441" fill="none" stroke="#ccd8e2"/>
+<text x="68" y="406" fill="#1b324a" font-weight="normal" text-anchor="end" font-size="14">20</text>
+<path d="M79,401 L1020,401" fill="none" stroke="#ccd8e2"/>
+<text x="197.5" y="584" fill="#1b324a" font-weight="normal" text-anchor="middle" font-size="15">50</text>
+<rect x="132.0" y="547.8416748046875" width="55" height="13.1583251953125" fill="#b94922"/>
+<text x="159.5" y="540.8416748046875" fill="#b94922" font-weight="bold" text-anchor="middle" font-size="13">1,64</text>
+<rect x="208.0" y="555.141357421875" width="55" height="5.858642578125" fill="#007568"/>
+<text x="235.5" y="548.141357421875" fill="#007568" font-weight="bold" text-anchor="middle" font-size="13">0,73</text>
+<text x="432.5" y="584" fill="#1b324a" font-weight="normal" text-anchor="middle" font-size="15">100</text>
+<rect x="367.0" y="540.5518798828125" width="55" height="20.4481201171875" fill="#b94922"/>
+<text x="394.5" y="533.5518798828125" fill="#b94922" font-weight="bold" text-anchor="middle" font-size="13">2,56</text>
+<rect x="443.0" y="555.0962524414062" width="55" height="5.90374755859375" fill="#007568"/>
+<text x="470.5" y="548.0962524414062" fill="#007568" font-weight="bold" text-anchor="middle" font-size="13">0,74</text>
+<text x="667.5" y="584" fill="#1b324a" font-weight="normal" text-anchor="middle" font-size="15">500</text>
+<rect x="602.0" y="482.2659912109375" width="55" height="78.7340087890625" fill="#b94922"/>
+<text x="629.5" y="475.2659912109375" fill="#b94922" font-weight="bold" text-anchor="middle" font-size="13">9,84</text>
+<rect x="678.0" y="555.127685546875" width="55" height="5.872314453125" fill="#007568"/>
+<text x="705.5" y="548.127685546875" fill="#007568" font-weight="bold" text-anchor="middle" font-size="13">0,73</text>
+<text x="902.5" y="584" fill="#1b324a" font-weight="normal" text-anchor="middle" font-size="15">1000</text>
+<rect x="837.0" y="409.4207763671875" width="55" height="151.5792236328125" fill="#b94922"/>
+<text x="864.5" y="402.4207763671875" fill="#b94922" font-weight="bold" text-anchor="middle" font-size="13">18,95</text>
+<rect x="913.0" y="555.1243896484375" width="55" height="5.8756103515625" fill="#007568"/>
+<text x="940.5" y="548.1243896484375" fill="#007568" font-weight="bold" text-anchor="middle" font-size="13">0,73</text>
+<text x="38" y="627" fill="#1b324a" font-weight="normal" text-anchor="start" font-size="14">Отдельные замеры после двух GC в тесте. Интервалы на оси категорий не пропорциональны времени.</text>
+</g></svg>

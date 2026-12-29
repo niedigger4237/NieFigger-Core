@@ -1,0 +1,53 @@
+before  seq-50  t=1s  memprofilerate=1
+inuse_objects
+        50         50    469:	cc := &ClientConn{
+        50        150    503:	cc.bw = bufio.NewWriter(stickyErrWriter{
+         1        101    508:	cc.br = bufio.NewReader(c)
+        50        100   1908:		t = time.AfterFunc(readIdleTimeout, cc.healthCheck)
+         .        331   1911:		f, err := cc.fr.ReadFrame()
+inuse_space
+   21.88kB    21.88kB    469:	cc := &ClientConn{
+    1.56kB   204.69kB    503:	cc.bw = bufio.NewWriter(stickyErrWriter{
+       48B   204.73kB    508:	cc.br = bufio.NewReader(c)
+      800B     6.25kB   1908:		t = time.AfterFunc(readIdleTimeout, cc.healthCheck)
+         .    51.23kB   1911:		f, err := cc.fr.ReadFrame()
+inuse_space  flat / cumulative
+   209600B 14.98% 32.28%    209600B 14.98%  bufio.NewReaderSize (inline)
+   208000B 14.87% 47.15%    208000B 14.87%  bufio.NewWriterSize (inline)
+    55296B  3.95% 68.94%    504896B 36.09%  golang.org/x/net/http2.(*Transport).newClientConn
+    45600B  3.26% 75.52%     45600B  3.26%  crypto/tls.Client (inline)
+    12464B  0.89% 86.37%     12464B  0.89%  time.newTimer
+      800B 0.057% 98.72%     58864B  4.21%  golang.org/x/net/http2.(*clientConnReadLoop).run
+       48B 0.0034%   100%    158512B 11.33%  crypto/tls.(*Conn).readRecordOrCCS
+         0     0%   100%     93600B  6.69%  crypto/tls.(*Conn).readFromUntil
+         0     0%   100%     12464B  0.89%  time.AfterFunc
+goroutine  t=0
+Showing nodes accounting for 3, 100% of 3 total
+         0     0%   100%          1 33.33%  crypto/tls.(*listener).Accept
+         0     0%   100%          1 33.33%  github.com/sagernet/sing-box/transport/masque.TestNFMeasure
+         0     0%   100%          1 33.33%  testing.(*T).Run
+
+after  seq-50  t=1s  memprofilerate=1
+inuse_objects
+         .          .    469:	cc := &ClientConn{
+         .          .    503:	cc.bw = bufio.NewWriter(stickyErrWriter{
+         .          .    508:	cc.br = bufio.NewReader(c)
+         .          .   1908:		t = time.AfterFunc(readIdleTimeout, cc.healthCheck)
+         .         31   1911:		f, err := cc.fr.ReadFrame()
+inuse_space
+         .          .    469:	cc := &ClientConn{
+         .          .    503:	cc.bw = bufio.NewWriter(stickyErrWriter{
+         .          .    508:	cc.br = bufio.NewReader(c)
+         .          .   1908:		t = time.AfterFunc(readIdleTimeout, cc.healthCheck)
+         .    38.73kB   1911:		f, err := cc.fr.ReadFrame()
+inuse_space  flat / cumulative
+      368B 0.085% 98.41%       368B 0.085%  time.newTimer
+       96B 0.022% 99.60%        96B 0.022%  crypto/tls.(*Conn).readRecordOrCCS
+         0     0%   100%      2400B  0.55%  golang.org/x/net/http2.(*Transport).newClientConn
+         0     0%   100%     39664B  9.15%  golang.org/x/net/http2.(*clientConnReadLoop).run
+         0     0%   100%       368B 0.085%  time.AfterFunc
+goroutine  t=0
+Showing nodes accounting for 3, 100% of 3 total
+         0     0%   100%          1 33.33%  crypto/tls.(*listener).Accept
+         0     0%   100%          1 33.33%  github.com/sagernet/sing-box/transport/masque.TestNFMeasure
+         0     0%   100%          1 33.33%  testing.(*T).Run
