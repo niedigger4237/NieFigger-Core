@@ -114,3 +114,56 @@ func TestNFS56FailoverClose(t *testing.T) {
 		t.Fatal("reopened closed session")
 	}
 }
+
+func TestNFS56RestoreAfterPartialRead(t *testing.T) {
+	a, b := net.Pipe()
+	defer b.Close()
+	c := NewFailoverConn(t.Context(), a, nil, nil)
+	x, y := net.Pipe()
+	defer x.Close()
+	defer y.Close()
+	_ = y.SetDeadline(time.Now().Add(3 * time.Second))
+	go func() {
+		_, _ = b.Write([]byte{0, 4, 'a', 'b'})
+		_ = b.Close()
+	}()
+	read := make(chan error, 1)
+	var got [4]byte
+	go func() { _, err := io.ReadFull(c, got[:]); read <- err }()
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		c.mtx.RLock()
+		waiting := c.await != nil
+		c.mtx.RUnlock()
+		if waiting {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("reader not waiting for replacement")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	restored := make(chan error, 1)
+	go func() { restored <- c.RestoreConn(x) }()
+	var index [4]byte
+	if _, err := io.ReadFull(y, index[:]); err != nil || index != [4]byte{} {
+		t.Fatal("partial frame acknowledged", err)
+	}
+	if _, err := y.Write(index[:]); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-restored; err != nil {
+		t.Fatal(err)
+	}
+	if _, err := y.Write([]byte{0, 4, 'a', 'b', 'c', 'd'}); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-read; err != nil || string(got[:]) != "abcd" {
+		t.Fatal("replayed a partial frame", got, err)
+	}
+	go c.Close()
+	var end [2]byte
+	if _, err := io.ReadFull(y, end[:]); err != nil || end != [2]byte{} {
+		t.Fatal("missing terminal frame", err)
+	}
+}
