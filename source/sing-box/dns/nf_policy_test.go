@@ -170,3 +170,40 @@ func TestNFS59LegacyStore(t *testing.T) {
 		t.Fatal("legacy disk key cannot represent TTL policy")
 	}
 }
+
+// A resolver may answer independently according to recursion, AD signalling
+// and the advertised UDP size. Exercise a single transport with each policy.
+func TestNFS59RequestOptions(t *testing.T) {
+	for _, fixture := range []struct {
+		name   string
+		change func(*D.Msg)
+	}{
+		{"non-recursive", func(q *D.Msg) { q.RecursionDesired = false }},
+		{"authenticated-data", func(q *D.Msg) { q.AuthenticatedData = true }},
+		{"edns-1232", func(q *D.Msg) { q.SetEdns0(1232, false) }},
+		{"edns-4096", func(q *D.Msg) { q.SetEdns0(4096, false) }},
+		{"dnssec-ok", func(q *D.Msg) { q.SetEdns0(1232, true) }},
+	} {
+		t.Run(fixture.name, func(t *testing.T) {
+			c := NewClient(ClientOptions{Context: t.Context(), Logger: log.NewNOPFactory().Logger()})
+			f := &fakeDNSTransport{tag: "local"}
+			for _, id := range []byte{1, 2, 1} {
+				q := new(D.Msg).SetQuestion("options.test.", D.TypeA)
+				if id == 2 {
+					fixture.change(q)
+				}
+				f.address = netip.AddrFrom4([4]byte{192, 0, 2, id})
+				a, err := c.Exchange(t.Context(), f, q, adapter.DNSQueryOptions{}, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if got := responseAddress(t, a); got != f.address {
+					t.Errorf("got %s for %s, want %s", got, fixture.name, f.address)
+				}
+			}
+			if n := f.queryCount.Load(); n != 2 {
+				t.Errorf("expected 2 exchanges, got %d", n)
+			}
+		})
+	}
+}
