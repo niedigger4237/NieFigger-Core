@@ -44,12 +44,13 @@ type h2HealthConn struct {
 	closeOnce sync.Once
 	closeErr  error
 
-	mu     sync.Mutex
-	closed bool
-	last   time.Time
-	timer  *time.Timer
-	cancel context.CancelFunc
-	cc     *http2.ClientConn
+	mu         sync.Mutex
+	closed     bool
+	last       time.Time
+	timer      *time.Timer
+	timerOwner *atomic.Pointer[h2HealthConn]
+	cancel     context.CancelFunc
+	cc         *http2.ClientConn
 }
 
 func (c *h2HealthConn) start(cc *http2.ClientConn) bool {
@@ -60,7 +61,18 @@ func (c *h2HealthConn) start(cc *http2.ClientConn) bool {
 	}
 	c.cc = cc
 	c.last = time.Now()
-	c.timer = time.AfterFunc(h2ReadIdle, c.check)
+	// Stop prevents future calls but the runtime may keep a stopped timer
+	// on a scheduler heap. Capture only a detachable reference, never c or
+	// an interior pointer to c. A callback already in flight checks closed
+	// under mu and any outstanding Ping is canceled by stop.
+	owner := new(atomic.Pointer[h2HealthConn])
+	owner.Store(c)
+	c.timerOwner = owner
+	c.timer = time.AfterFunc(h2ReadIdle, func() {
+		if conn := owner.Load(); conn != nil {
+			conn.check()
+		}
+	})
 	return true
 }
 
@@ -118,6 +130,8 @@ func (c *h2HealthConn) stop() {
 	defer c.mu.Unlock()
 	c.closed = true
 	if c.timer != nil {
+		c.timerOwner.Store(nil)
+		c.timerOwner = nil
 		c.timer.Stop()
 		c.timer = nil
 	}

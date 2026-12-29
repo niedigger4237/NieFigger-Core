@@ -90,7 +90,7 @@ func TestNFS631ConcurrentRelease(t *testing.T) {
 			t.Fatal("server still serving CONNECT")
 		}
 		hc.mu.Lock()
-		stopped := hc.closed && hc.timer == nil && hc.cancel == nil && hc.cc == nil
+		stopped := hc.closed && hc.timer == nil && hc.timerOwner == nil && hc.cancel == nil && hc.cc == nil
 		hc.mu.Unlock()
 		if !stopped || !cc.State().Closed || pool.slot.Load() != nil {
 			t.Fatal("live health check or retained connection")
