@@ -7,6 +7,7 @@ import (
 	"net/netip"
 	"os"
 	"sync"
+	"time"
 
 	"github.com/sagernet/sing-box/adapter"
 	"github.com/sagernet/sing-box/adapter/outbound"
@@ -230,7 +231,41 @@ type mieruDialer struct {
 
 func (md mieruDialer) DialContext(ctx context.Context, network, address string) (net.Conn, error) {
 	addr := M.ParseSocksaddr(address)
-	return md.dialer.DialContext(ctx, network, addr)
+	conn, err := md.dialer.DialContext(ctx, network, addr)
+	if err != nil || conn == nil || N.NetworkName(network) != N.NetworkTCP {
+		return conn, err
+	}
+	return &mieruStreamConn{Conn: conn}, nil
+}
+
+// Mieru v3.33.0 uses SetDeadline(now) to stop StreamUnderlay and
+// SetReadDeadline for per-segment timeouts. The latter can race with
+// Close between the event loop's done check and its next Read. Keep an
+// expired shutdown deadline in force until another full SetDeadline.
+// This adapter is private to the underlying TCP socket, never a Session.
+type mieruStreamConn struct {
+	net.Conn
+	deadlineMu sync.Mutex
+	stopping   bool
+}
+
+func (c *mieruStreamConn) SetDeadline(t time.Time) error {
+	c.deadlineMu.Lock()
+	defer c.deadlineMu.Unlock()
+	if err := c.Conn.SetDeadline(t); err != nil {
+		return err
+	}
+	c.stopping = !t.IsZero() && !t.After(time.Now())
+	return nil
+}
+
+func (c *mieruStreamConn) SetReadDeadline(t time.Time) error {
+	c.deadlineMu.Lock()
+	defer c.deadlineMu.Unlock()
+	if c.stopping {
+		return net.ErrClosed
+	}
+	return c.Conn.SetReadDeadline(t)
 }
 
 func (md mieruDialer) ListenPacket(ctx context.Context, network, laddr, raddr string) (net.PacketConn, error) {
