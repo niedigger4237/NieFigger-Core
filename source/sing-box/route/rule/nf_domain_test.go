@@ -26,6 +26,9 @@ func TestNFS60DomainEquivalence(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		if len(tc.exact) == 1 && len(tc.suffix) == 0 && r.String() != "domain="+tc.exact[0] {
+			t.Fatal(r.String())
+		}
 		ref := NewRawDomainItem(domain.NewMatcher(tc.exact, tc.suffix, false))
 		hosts := []string{"", "test", "test.", "edge.test", "EDGE.TEST", "s.edge.test", "edge.test.", "n9.test", "s.other.test", "МОСКВА.РФ"}
 		for _, name := range tc.exact {
