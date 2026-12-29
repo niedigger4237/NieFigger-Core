@@ -53,7 +53,7 @@ def throttles():
 
 
 def run(label, workload, block, profile=False):
-    stem = f"{workload}-{block}-{label}"
+    stem = ("profile-" if profile else "") + f"{workload}-{block}-{label}"
     flags = ["-test.timeout=125s"]
     env = ENV.copy()
     micro = workload == "micro"
@@ -76,7 +76,7 @@ def run(label, workload, block, profile=False):
     start = time.time()
     throttled = throttles()
     before = resource.getrusage(resource.RUSAGE_CHILDREN)
-    with (DEST / (stem + ".log")).open("w") as output:
+    with (DEST / (stem + ".log")).open("x") as output:
         subprocess.run([binary, *flags], stdout=output, stderr=subprocess.STDOUT,
                        check=True, env=env, timeout=140)
     after = resource.getrusage(resource.RUSAGE_CHILDREN)
