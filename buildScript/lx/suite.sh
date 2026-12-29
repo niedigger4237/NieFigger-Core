@@ -22,7 +22,7 @@ check() {
   echo "::notice title=$name::Packages passed $(grep -c '^ok[[:space:]]' "$log" || true), top-level tests $(grep -c '^--- PASS:' "$log" || true), skips $(grep -c '^--- SKIP:' "$log" || true)"
 }
 isolated=(go test -count=1 -v -timeout=5m -exec "$scripts/isolated.sh")
-reliability=(./dns/transport ./protocol/ssh ./protocol/bond ./protocol/failover
+reliability=(./dns/transport ./protocol/mieru ./protocol/ssh ./protocol/bond ./protocol/failover
   ./transport/v2raygrpc ./transport/v2raygrpclite ./transport/v2rayxhttp ./transport/v2rayquic)
 case "$1" in
   core)
@@ -91,6 +91,11 @@ case "$1" in
       passed=$(grep -Ec "^--- PASS: TestNFS${stage}[^0-9]" "$log")
       test "$passed" -ge 3
       totals+=" S$stage=$passed"
+    done
+    for extension in 571 572; do
+      passed=$(grep -Ec "^--- PASS: TestNFS${extension}[^0-9]" "$log")
+      test "$passed" -ge 3
+      totals+=" S$extension=$passed"
     done
     for check in FrameProgress Health Release; do
       test "$(grep -c "^--- PASS: TestNFS501$check " "$log")" -eq 3
