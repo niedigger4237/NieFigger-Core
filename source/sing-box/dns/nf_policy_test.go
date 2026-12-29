@@ -127,3 +127,46 @@ func TestNFS59Capacity(t *testing.T) {
 		t.Fatal("not empty")
 	}
 }
+
+// A canceled follower must not abort the leader or populate a second entry.
+func TestNFS59WaiterCancel(t *testing.T) {
+	c := NewClient(ClientOptions{Context: t.Context(), Logger: log.NewNOPFactory().Logger()})
+	f := &fakeDNSTransport{tag: "wait", address: netip.MustParseAddr("192.0.2.4")}
+	q := new(D.Msg).SetQuestion("wait.test.", D.TypeA)
+	opts := adapter.DNSQueryOptions{Timeout: 5 * time.Second}
+	op, _, status, err := c.beginExchange(t.Context(), f, q.Copy(), opts, nil, true)
+	if err != nil || status != exchangeReady {
+		t.Fatal(status, err)
+	}
+	defer op.release()
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
+	defer cancel()
+	if _, err = c.Exchange(ctx, f, q.Copy(), opts, nil); err != context.DeadlineExceeded {
+		t.Fatal(err)
+	}
+	a, err := f.Exchange(t.Context(), q)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = c.finishExchange(f, op, a); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = c.Exchange(t.Context(), f, q.Copy(), opts, nil); err != nil || f.queryCount.Load() != 1 {
+		t.Fatal(err)
+	}
+}
+
+func TestNFS59LegacyStore(t *testing.T) {
+	store := new(nfScopedDiskStore)
+	c := NewClient(ClientOptions{Context: t.Context(), Logger: log.NewNOPFactory().Logger(), DNSCache: func() adapter.DNSCacheStore { return store }})
+	c.Start()
+	f := &fakeDNSTransport{tag: "legacy", address: netip.MustParseAddr("192.0.2.4")}
+	ttl := uint32(50)
+	q := new(D.Msg).SetQuestion("legacy.test.", D.TypeA)
+	if _, err := c.Exchange(t.Context(), f, q, adapter.DNSQueryOptions{RewriteTTL: &ttl}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if store.reads != 0 || store.writes != 0 {
+		t.Fatal("legacy disk key cannot represent TTL policy")
+	}
+}
