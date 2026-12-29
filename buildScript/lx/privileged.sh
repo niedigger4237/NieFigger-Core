@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Only namespace creation, netlink overflow and loopback ICMP need privileges.
+# Run the root-only checks in their own namespace with only loopback.
 set -euo pipefail
 exec sudo -n unshare --net -- bash -eu -c '
   ip link set lo up

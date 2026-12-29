@@ -63,7 +63,7 @@ jobs:
       - name: Test in private network namespaces
         if: ${{ !cancelled() }}
         run: bash ../../buildScript/lx/suite.sh "${{ matrix.suite }}"
-      - name: Exercise privileged netns, netlink overflow and ICMP offline
+      - name: Exercise root-only networking and file ownership checks offline
         if: ${{ !cancelled() && matrix.suite == 'core' }}
         run: bash ../../buildScript/lx/suite.sh network
       - name: Check native Cronet lifetime with cgocheck2

@@ -16,6 +16,9 @@ check() {
       while read -r line; do echo "::error title=$name::$line"; done || true
     return 1
   fi
+  if grep -q '^--- SKIP:' "$log"; then
+    echo "::notice title=$name skipped::$(awk '/^--- SKIP:/ {print $3}' "$log" | paste -sd ' ')"
+  fi
   echo "::notice title=$name::Packages passed $(grep -c '^ok[[:space:]]' "$log" || true), top-level tests $(grep -c '^--- PASS:' "$log" || true), skips $(grep -c '^--- SKIP:' "$log" || true)"
 }
 isolated=(go test -count=1 -v -timeout=5m -exec "$scripts/isolated.sh")
@@ -27,12 +30,21 @@ case "$1" in
     check Core "${isolated[@]}" "${flags[@]}" "${packages[@]}"
     ;;
   network)
+    # The existing loopback integration tests use tcpdump. Install it
+    # only on the ephemeral runner if the current image omits it.
+    if ! command -v tcpdump >/dev/null; then
+      sudo -n apt-get update -qq
+      sudo -n apt-get install -y --no-install-recommends tcpdump
+    fi
     check Network go test -count=1 -timeout=5m -v -exec "$scripts/privileged.sh" "${flags[@]}" \
-      -run '^Test(UnshareNamespace|NetworkUpdateMonitorReceiveOverrun|Ping)$' \
-      ./common/netns github.com/sagernet/sing-tun github.com/sagernet/sing-tun/ping
-    for name in UnshareNamespace NetworkUpdateMonitorReceiveOverrun Ping; do
+      -run '^Test(UnshareNamespace|NetworkUpdateMonitorReceiveOverrun|Ping|NFOptionalRootDNSRejectsLinksAndWrongOwner|Integration.*)$' \
+      ./common/netns ./common/tlsspoof ./experimental/cachefile github.com/sagernet/sing-tun github.com/sagernet/sing-tun/ping
+    for name in UnshareNamespace NetworkUpdateMonitorReceiveOverrun Ping NFOptionalRootDNSRejectsLinksAndWrongOwner; do
       grep -q "^--- PASS: Test$name " "$log"
     done
+    test "$(grep -c '^--- PASS: TestIntegration' "$log")" -ge 6
+    grep -q -- '--- PASS: TestNFOptionalRootDNSRejectsLinksAndWrongOwner/wrong-owner ' "$log"
+    ! grep -q -- '--- SKIP:' "$log" || exit 1
     ;;
   race)
     check Race "${isolated[@]}" -race "${flags[@]}" . ./adapter ./adapter/outbound ./boxapi \
