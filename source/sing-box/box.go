@@ -117,7 +117,7 @@ func Context(
 	return ctx
 }
 
-func New(options Options) (*Box, error) {
+func New(options Options) (instance *Box, resultErr error) {
 	createdAt := time.Now()
 	ctx := options.Context
 	if ctx == nil {
@@ -352,6 +352,16 @@ func New(options Options) (*Box, error) {
 		Tag:  "Compatible",
 		Type: C.TypeDirect,
 	})
+	// Services can own a database or workers as soon as Create returns.
+	scope := adapter.NewScope(ctx, logFactory.Logger())
+	defer func() {
+		if instance == nil {
+			if closeErr := scope.Close(); closeErr != nil {
+				resultErr = E.Errors(resultErr, closeErr)
+			}
+		}
+	}()
+	serviceCtx := boxService.WithConstructionScope(ctx, scope)
 	for i, serviceOptions := range options.Services {
 		var tag string
 		if serviceOptions.Tag != "" {
@@ -360,7 +370,7 @@ func New(options Options) (*Box, error) {
 			tag = F.ToString(i)
 		}
 		err = serviceManager.Create(
-			ctx,
+			serviceCtx,
 			logFactory.NewLogger(F.ToString("service/", serviceOptions.Type, "[", tag, "]")),
 			tag,
 			serviceOptions.Type,
@@ -545,7 +555,7 @@ func New(options Options) (*Box, error) {
 		logger:              logFactory.Logger(),
 		internalService:     internalServices,
 		ntpService:          ntpService,
-		scope:               adapter.NewScope(ctx, logFactory.Logger()),
+		scope:               scope,
 	}, nil
 }
 
