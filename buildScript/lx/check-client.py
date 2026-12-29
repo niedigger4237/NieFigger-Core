@@ -62,3 +62,49 @@ for index, (options, limit, error) in enumerate(cases):
     if (result.returncode == 0) != (error is None) or (error and error not in output):
         raise SystemExit(f"case {index} failed, expected {error!r}, got {output}")
 print(f"Passed {len(cases)} WireGuard configuration checks")
+
+
+# Ephemeral, unregistered fixture keys. The CLI checks configuration only.
+def p256_key(public):
+    private = subprocess.check_output(["openssl", "ecparam", "-name", "prime256v1", "-genkey", "-noout"])
+    command = ["openssl", "ec", "-outform", "DER"]
+    if public:
+        command.append("-pubout")
+    der = subprocess.check_output(command, input=private, stderr=subprocess.PIPE)
+    return base64.b64encode(der).decode()
+
+
+masque = {
+    "type": "masque",
+    "tag": "fixture",
+    "address": "192.0.2.1",
+    "port": 443,
+    "credentials": {"private_key": p256_key(False), "public_key": p256_key(True), "ipv4": "192.0.2.2"},
+}
+managed = {"nf_managed_client": True}
+idle = managed | {"nf_idle_suspend": "3m", "nf_idle_teardown": "15m"}
+masque_cases = [
+    ({}, None),
+    ({"use_http2": True}, None),
+    (managed, None),
+    (idle, None),
+    (idle | {"use_http2": True}, None),
+    ({"nf_idle_suspend": "3m"}, "nf_managed_client"),
+    (managed | {"nf_idle_teardown": "1m"}, "nf_idle_suspend"),
+    (idle | {"system": True}, "nf_managed_client"),
+    (idle | {"use_l4_proxy": True}, "nf_managed_client"),
+    (idle | {"auto_http2": True}, "nf_managed_client"),
+    (idle | {"detour": "bottom"}, "nf_managed_client"),
+    (idle | {"nf_unknown": True}, "nf_unknown"),
+]
+for index, (options, error) in enumerate(masque_cases):
+    result = subprocess.run(
+        [sys.argv[1], "check", "-c", "stdin"],
+        input=json.dumps({"outbounds": [masque | options, {"type": "direct", "tag": "bottom"}]}),
+        text=True,
+        capture_output=True,
+        timeout=15,
+    )
+    if (result.returncode == 0) != (error is None) or (error and error not in result.stdout + result.stderr):
+        raise SystemExit(f"MASQUE case {index} failed, expected {error!r}")
+print(f"Passed {len(masque_cases)} MASQUE configuration checks")
