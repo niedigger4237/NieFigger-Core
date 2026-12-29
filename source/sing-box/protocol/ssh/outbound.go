@@ -53,6 +53,8 @@ type Outbound struct {
 	authMethod        []ssh.AuthMethod
 	clientAccess      sync.Mutex
 	clientConn        net.Conn
+	connecting        chan struct{}
+	cancelSetup       context.CancelFunc
 	client            *ssh.Client
 	streams           int
 	closeIdle         bool
@@ -132,32 +134,78 @@ func randomVersion() string {
 	return version
 }
 
-func (s *Outbound) connect(ctx context.Context) (client *ssh.Client, err error) {
-	s.clientAccess.Lock()
-	defer s.clientAccess.Unlock()
+// Keep network I/O outside clientAccess. A reset detaches the old
+// client or cancels its setup before another borrower can acquire it.
+func (s *Outbound) connect(ctx context.Context) (*ssh.Client, error) {
+	for {
+		s.clientAccess.Lock()
+		if err := ctx.Err(); err != nil {
+			s.clientAccess.Unlock()
+			return nil, err
+		}
+		if client := s.client; client != nil {
+			s.streams++
+			s.clientAccess.Unlock()
+			return client, nil
+		}
+		if ready := s.connecting; ready != nil {
+			s.clientAccess.Unlock()
+			select {
+			case <-ready:
+				continue
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+		}
+		setupCtx, cancel := context.WithCancel(ctx)
+		s.connecting = make(chan struct{})
+		s.cancelSetup = cancel
+		s.clientAccess.Unlock()
 
-	if s.client != nil {
-		s.streams++
-		return s.client, nil
+		client, conn, err := s.handshake(setupCtx)
+		s.clientAccess.Lock()
+		if setupCtx.Err() != nil {
+			err = setupCtx.Err()
+		}
+		cancel()
+		s.cancelSetup = nil
+		close(s.connecting)
+		s.connecting = nil
+		if err != nil {
+			s.clientAccess.Unlock()
+			common.Close(conn)
+			return nil, err
+		}
+		s.clientConn = conn
+		s.client = client
+		s.streams = 1
+		s.clientAccess.Unlock()
+
+		go func() {
+			client.Wait()
+			conn.Close()
+			s.clientAccess.Lock()
+			if s.client == client {
+				s.client = nil
+				s.clientConn = nil
+				s.streams = 0
+			}
+			s.clientAccess.Unlock()
+		}()
+		return client, nil
 	}
+}
 
+func (s *Outbound) handshake(ctx context.Context) (*ssh.Client, net.Conn, error) {
 	conn, err := s.dialer.DialContext(adapter.ContextForMultiplexSession(ctx), N.NetworkTCP, s.serverAddr)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	ctx, cancel := context.WithTimeout(ctx, C.TCPTimeout)
 	defer cancel()
 	stopContext := context.AfterFunc(ctx, func() {
 		_ = conn.Close()
 	})
-	defer func() {
-		if !stopContext() {
-			s.client = nil
-			s.clientConn = nil
-			client = nil
-			err = E.Cause(ctx.Err(), "connect to ssh server")
-		}
-	}()
 	config := &ssh.ClientConfig{
 		User:              s.user,
 		Auth:              s.authMethod,
@@ -186,33 +234,31 @@ func (s *Outbound) connect(ctx context.Context) (client *ssh.Client, err error) 
 		config.KeyExchanges = s.kexAlgorithm
 	}
 	clientConn, chans, reqs, err := ssh.NewClientConn(conn, s.serverAddr.Addr.String(), config)
+	if !stopContext() || ctx.Err() != nil {
+		err = ctx.Err()
+	}
 	if err != nil {
 		conn.Close()
-		return nil, E.Cause(err, "connect to ssh server")
+		return nil, nil, E.Cause(err, "connect to ssh server")
 	}
+	return ssh.NewClient(clientConn, chans, reqs), conn, nil
+}
 
-	client = ssh.NewClient(clientConn, chans, reqs)
-
-	s.clientConn = conn
-	s.client = client
-	s.streams = 1
-
-	go func() {
-		client.Wait()
-		conn.Close()
-		s.clientAccess.Lock()
-		if s.client == client {
-			s.client = nil
-			s.clientConn = nil
-		}
-		s.clientAccess.Unlock()
-	}()
-
-	return client, nil
+func (s *Outbound) resetClient() error {
+	s.clientAccess.Lock()
+	if s.cancelSetup != nil {
+		s.cancelSetup()
+	}
+	conn := s.clientConn
+	s.clientConn = nil
+	s.client = nil
+	s.streams = 0
+	s.clientAccess.Unlock()
+	return common.Close(conn)
 }
 
 func (s *Outbound) InterfaceUpdated(ctx context.Context) {
-	common.Close(s.clientConn)
+	_ = s.resetClient()
 }
 
 func (s *Outbound) MultiplexEnabled() bool {
@@ -263,9 +309,7 @@ func (s *Outbound) Start(stage adapter.StartStage, scope *adapter.Scope) error {
 	if stage != adapter.StartStateInitialize {
 		return nil
 	}
-	scope.Add(func() error {
-		return common.Close(s.clientConn)
-	})
+	scope.Add(s.resetClient)
 	return nil
 }
 
@@ -274,7 +318,7 @@ func (s *Outbound) DialContext(ctx context.Context, network string, destination 
 	if err != nil {
 		return nil, err
 	}
-	conn, err := client.Dial(network, destination.String())
+	conn, err := client.DialContext(ctx, network, destination.String())
 	if err != nil {
 		s.releaseStream(client, false)
 		return nil, err
