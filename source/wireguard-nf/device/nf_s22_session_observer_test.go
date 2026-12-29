@@ -1,6 +1,7 @@
 package device_test
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/netip"
 	"os"
@@ -102,7 +103,7 @@ func TestNFS22WireGuardLocalSessionObserver(t *testing.T) {
 	nfS20Transfer(t, serverTUN, clientTUN, "observer-local-reply", true)
 	clientObserver.waitState(t, device.PeerSessionEstablished)
 	serverObserver.waitState(t, device.PeerSessionEstablished)
-	nfS22WaitAggregate(t, client, true)
+	nfS37WriteWireGuardSample(t, "established", nfS22WaitAggregate(t, client, true))
 	nfS22WaitAggregate(t, server, true)
 
 	// Test-only synchronization with an independent local MASQUE fixture.
@@ -133,12 +134,12 @@ func TestNFS22WireGuardLocalSessionObserver(t *testing.T) {
 	serverObserver.waitState(t, device.PeerSessionNone)
 	clientObserver.assertRetired(t)
 	serverObserver.assertRetired(t)
-	nfS22WaitAggregate(t, client, false)
+	nfS37WriteWireGuardSample(t, "retired", nfS22WaitAggregate(t, client, false))
 	nfS22WaitAggregate(t, server, false)
 	t.Log("S22A: authenticated peer established and retired on both local devices; no keys or endpoint values retained by observer")
 }
 
-func nfS22WaitAggregate(t *testing.T, d *device.Device, established bool) {
+func nfS22WaitAggregate(t *testing.T, d *device.Device, established bool) device.NFPeerSessionSnapshot {
 	t.Helper()
 	timer := time.NewTimer(3 * time.Second)
 	defer timer.Stop()
@@ -148,10 +149,10 @@ func nfS22WaitAggregate(t *testing.T, d *device.Device, established bool) {
 		got := d.NFPeerSessionSnapshot()
 		if got.Status == "sampled" && got.PeerCount == 1 {
 			if established && got.Established == 1 && got.DeviceState == "up" {
-				return
+				return got
 			}
 			if !established && got.None == 1 && got.Established == 0 && got.DeviceState == "down" {
-				return
+				return got
 			}
 		}
 		select {
@@ -188,5 +189,31 @@ func nfS26BWait(t *testing.T, dir, marker string) {
 		case <-deadline.C:
 			t.Fatalf("timed out waiting for independent fixture marker %s", marker)
 		}
+	}
+}
+
+// nfS37WriteWireGuardSample records only aggregate counts already verified by
+// the native loopback fixture. Native snapshots have no TransportReady field.
+func nfS37WriteWireGuardSample(t *testing.T, phase string, snapshot device.NFPeerSessionSnapshot) {
+	t.Helper()
+	dir := os.Getenv("NF_S37_OBSERVATION_DIR")
+	if dir == "" {
+		return
+	}
+	data, err := json.Marshal(map[string]any{
+		"Status":      snapshot.Status,
+		"DeviceState": snapshot.DeviceState,
+		"PeerCount":   snapshot.PeerCount,
+		"None":        snapshot.None,
+		"Handshaking": snapshot.Handshaking,
+		"Established": snapshot.Established,
+		"Expired":     snapshot.Expired,
+		"Unknown":     snapshot.Unknown,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "wireguard-"+phase+".json"), data, 0600); err != nil {
+		t.Fatal(err)
 	}
 }

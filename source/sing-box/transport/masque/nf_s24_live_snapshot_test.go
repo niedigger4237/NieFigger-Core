@@ -3,6 +3,7 @@ package masque
 import (
 	"context"
 	"crypto/tls"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net"
@@ -154,6 +155,9 @@ func TestNFS24MasqueLiveLoopbackSnapshot(t *testing.T) {
 					!got.RetryAt.IsZero() || got.ConsecutiveSetupFailures != 0 || attempts.Load() != 1 {
 					t.Fatalf("published snapshot = %+v, attempts=%d", got, attempts.Load())
 				}
+				if i == 0 {
+					nfS37WriteMASQUESample(t, major, "published", got)
+				}
 			}
 			// S26B runs only the HTTP/3 subtest with this optional barrier.
 			// Wait for an unrelated authenticated loopback WireGuard fixture.
@@ -176,9 +180,11 @@ func TestNFS24MasqueLiveLoopbackSnapshot(t *testing.T) {
 			if err := e.Close(); err != nil {
 				t.Logf("local close result: %v", err)
 			}
-			if got := nfS20ReadSnapshot(t, e); got != (SessionSnapshot{State: SessionCancelled}) {
-				t.Fatalf("retired snapshot retained stale values: %+v", got)
+			retired := nfS20ReadSnapshot(t, e)
+			if retired != (SessionSnapshot{State: SessionCancelled}) {
+				t.Fatalf("retired snapshot retained stale values: %+v", retired)
 			}
+			nfS37WriteMASQUESample(t, major, "retired", retired)
 			select {
 			case err := <-peerDone:
 				if err == nil {
@@ -224,5 +230,36 @@ func nfS26BWait(t *testing.T, dir, marker string) {
 		case <-deadline.C:
 			t.Fatalf("timed out waiting for independent fixture marker %s", marker)
 		}
+	}
+}
+
+// nfS37WriteMASQUESample records only the already verified aggregate local
+// snapshot fields. It is disabled in the ordinary test suite.
+func nfS37WriteMASQUESample(t *testing.T, major int, phase string, snapshot SessionSnapshot) {
+	t.Helper()
+	dir := os.Getenv("NF_S37_OBSERVATION_DIR")
+	if dir == "" {
+		return
+	}
+	var publishedAt, retryAt int64
+	if !snapshot.PublishedAt.IsZero() {
+		publishedAt = snapshot.PublishedAt.UnixMilli()
+	}
+	if !snapshot.RetryAt.IsZero() {
+		retryAt = snapshot.RetryAt.UnixMilli()
+	}
+	data, err := json.Marshal(map[string]any{
+		"State":                    snapshot.State,
+		"HTTPMajor":                snapshot.HTTPMajor,
+		"PublishedAtMillis":        publishedAt,
+		"RetryAtMillis":            retryAt,
+		"ConsecutiveSetupFailures": snapshot.ConsecutiveSetupFailures,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, fmt.Sprintf("masque-http%d-%s.json", major, phase))
+	if err := os.WriteFile(path, data, 0600); err != nil {
+		t.Fatal(err)
 	}
 }
