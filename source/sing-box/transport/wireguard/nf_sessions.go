@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/sagernet/sing-box/common/wgbudget"
 	M "github.com/sagernet/sing/common/metadata"
 	N "github.com/sagernet/sing/common/network"
 )
@@ -16,6 +17,7 @@ import (
 // A live socket, including silent UDP, owns its generation until Close returns.
 type clientLifecycle struct {
 	idleState
+	slot         *wgbudget.Slot
 	stackOptions DeviceOptions
 	ctx          context.Context
 	cancel       context.CancelFunc
@@ -38,9 +40,12 @@ func validateClient(o EndpointOptions) error {
 	if !o.NFManagedClient {
 		return nil
 	}
-	if !o.NFLazyBuild || o.DisablePauses || o.NFChainPeerCounter != "" || o.ChainCounter != nil ||
+	if o.Context == nil || !o.NFLazyBuild || o.DisablePauses || o.NFChainPeerCounter != "" || o.ChainCounter != nil ||
 		len(o.Peers) != 1 || len(o.Peers[0].Reserved) != 0 || o.Peers[0].Endpoint.Addr.IsUnspecified() {
 		return errors.New("nf_managed_client requires nf_lazy_build, ordinary UDP, pauses enabled and no reserved bytes or chain counters")
+	}
+	if wgbudget.FromContext(o.Context) != nil && o.NFIdleTeardown == 0 {
+		return errors.New("nf_managed_wireguard_limit requires nf_idle_teardown on managed clients")
 	}
 	return nil // validateLazyBuild also checks transport, detour, keepalive and system mode.
 }

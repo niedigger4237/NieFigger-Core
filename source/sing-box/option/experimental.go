@@ -3,6 +3,7 @@ package option
 import "github.com/sagernet/sing/common/json/badoption"
 
 type ExperimentalOptions struct {
+	NFManagedWireGuardLimit uint16 `json:"nf_managed_wireguard_limit,omitempty"`
 	CacheFile    *CacheFileOptions    `json:"cache_file,omitempty"`
 	ClashAPI     *ClashAPIOptions     `json:"clash_api,omitempty"`
 	V2RayAPI     *V2RayAPIOptions     `json:"v2ray_api,omitempty"`

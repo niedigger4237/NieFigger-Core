@@ -60,8 +60,7 @@ func (e *Endpoint) expireIdle(token uint64) {
 	if !e.idleCandidateLocked() {
 		return
 	}
-	stack, ok := e.tunDevice.(interface{ idleSafe() bool })
-	if !ok || !stack.idleSafe() || (e.options.NFRootHandoverPending != nil && e.options.NFRootHandoverPending()) {
+	if !e.stackIdleLocked() {
 		e.scheduleIdleLocked()
 		return
 	}
@@ -89,13 +88,20 @@ func (e *Endpoint) wakeClientLocked(ctx context.Context) error {
 	if p := service.FromContext[pause.Manager](e.options.Context); p != nil && p.IsNetworkPaused() {
 		return tun.ErrNoRoute
 	}
-	if e.device == nil {
-		if err := e.buildClientLocked(); err != nil {
+	fresh := e.device == nil
+	if fresh {
+		if err := e.buildClientLocked(ctx); err != nil {
 			return err
 		}
 	}
 	if !e.TransportReady() {
 		if err := e.device.Up(); err != nil {
+			if fresh {
+				// No session can own a failed first build. Roll back the
+				// reservation even when this is a protected lower hop.
+				_ = e.destroyClientLocked()
+				return err
+			}
 			m.suspended = e.idleCandidateLocked()
 			e.scheduleIdleLocked()
 			return err
@@ -104,5 +110,12 @@ func (e *Endpoint) wakeClientLocked(ctx context.Context) error {
 		e.transportReady.Store(true)
 		e.scheduleIdleLocked()
 	}
-	return ctx.Err()
+	err := ctx.Err()
+	if err == nil {
+		err = m.ctx.Err()
+	}
+	if fresh && err != nil {
+		_ = e.destroyClientLocked()
+	}
+	return err
 }
