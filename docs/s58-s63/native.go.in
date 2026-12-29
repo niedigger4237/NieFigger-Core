@@ -1,0 +1,29 @@
+// Linux/glibc lab probe. Compile only with the measurement overlay.
+package include
+
+/*
+#include <malloc.h>
+*/
+import "C"
+
+import (
+	"fmt"
+	"os"
+	"strings"
+)
+
+func nfProbeNative(phase string) {
+	var pipes int
+	fds, err := os.ReadDir("/proc/self/fd")
+	if err != nil {
+		panic(err)
+	}
+	for _, f := range fds {
+		path, err := os.Readlink("/proc/self/fd/" + f.Name())
+		if err == nil && strings.HasPrefix(path, "pipe:[") {
+			pipes++
+		}
+	}
+	m := C.mallinfo2()
+	fmt.Printf("NFNative,%s,%d,%d,%d,%d\n", phase, pipes, m.uordblks, m.hblkhd, m.arena)
+}
