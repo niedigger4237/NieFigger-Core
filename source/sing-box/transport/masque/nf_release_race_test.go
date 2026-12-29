@@ -110,3 +110,34 @@ func TestNFS631ConcurrentRelease(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 }
+
+// A stopped AfterFunc can remain in the runtime timer heap until that
+// scheduler P next prunes it. Keep only the timer reachable here. The
+// callback must not retain the closed session during that interval.
+func TestNFS631StoppedTimer(t *testing.T) {
+	timer, health := func() (*time.Timer, weak.Pointer[h2HealthConn]) {
+		client, peer := net.Pipe()
+		defer peer.Close()
+		h := &h2HealthConn{Conn: nfHealthPipe{client}}
+		if !h.start(new(http2.ClientConn)) {
+			t.Fatal("missing health check")
+		}
+		timer := h.timer
+		if err := h.Close(); err != nil {
+			t.Fatal(err)
+		}
+		return timer, weak.Make(h)
+	}()
+	defer runtime.KeepAlive(timer)
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		runtime.GC()
+		if health.Value() == nil {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("stopped timer still owns closed session")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
