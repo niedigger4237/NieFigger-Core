@@ -78,11 +78,14 @@ case "$1" in
       ./protocol/wireguard ./transport/wireguard ./protocol/group ./transport/masque ./protocol/masque
     totals=""
     for stage in {38..50}; do
-      passed=$(grep -c "^--- PASS: TestNFS$stage" "$log")
+      passed=$(grep -Ec "^--- PASS: TestNFS${stage}[^0-9]" "$log")
       test "$passed" -ge 3
       totals+=" S$stage=$passed"
     done
-    echo "::notice title=Stages::$totals"
+    for check in FrameProgress Health Release; do
+      test "$(grep -c "^--- PASS: TestNFS501$check " "$log")" -eq 3
+    done
+    echo "::notice title=Stages::$totals S50.1=9"
     grep -E 'cycles=12 opens=|limit=3 accepted=|S50 .* cycles=' "$log" | tail -7 |
       while read -r line; do echo "::notice title=Lifecycle::$line"; done
     ;;
