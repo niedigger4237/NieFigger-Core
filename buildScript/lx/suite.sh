@@ -30,6 +30,12 @@ case "$1" in
     mapfile -t packages < <(grep -vxE 'github.com/sagernet/(sing-box/common/netns|sing-tun/ping)' "$RUNNER_TEMP/packages")
     test "${#packages[@]}" -gt 0
     check Core "${isolated[@]}" "${flags[@]}" "${packages[@]}"
+    lab=(./include ./route ./dns ./transport/masque ./transport/wireguard)
+    go vet -mod=readonly -tags "$NF_TAGS,nf_pgo_lab" ./internal/nfbench "${lab[@]}"
+    go vet -mod=readonly "$scripts/advisories.go"
+    check Lab "${isolated[@]}" -mod=readonly -tags "$NF_TAGS,nf_pgo_lab" -pgo=off \
+      -ldflags "$(cat release/LDFLAGS)" -run '^TestNFS65' "${lab[@]}"
+    test "$(grep -c '^NF65,' "$log")" -eq 9
     ;;
   network)
     # The existing loopback integration tests use tcpdump. Install it
@@ -76,6 +82,9 @@ case "$1" in
       ./include ./option ./protocol/group/... ./protocol/masque ./protocol/socks ./protocol/tun \
       ./protocol/vless/encryption ./protocol/wireguard ./route ./route/rule ./transport/masque ./transport/wireguard \
       github.com/sagernet/wireguard-go/... github.com/sagernet/sing-tun
+    check Credentials go test "${flags[@]}" -race -count=3 -timeout=5m -v -exec "$scripts/isolated.sh" \
+      -run '^TestNFS64' ./service/ccm ./service/ocm ./protocol/tor ./transport/call/vk
+    test "$(grep -c '^--- PASS: TestNFS64' "$log")" -eq 12
     ;;
   optional)
     tags="$NF_TAGS,with_sudoku,with_openconnect,with_call,with_cloudflared,with_manager"
@@ -95,7 +104,7 @@ case "$1" in
     ;;
   repeat)
     check Repeat go test "${flags[@]}" -race -count=3 -timeout=5m -v -exec "$scripts/isolated.sh" \
-      -run '^Test(NFS(38|39|4[0-9]|50)|NFPatch0020|NFPatch0021|NFPatchZZRecovery|NFRecoveryNativeWireGuard|NFAWG|NFProtonTCP|NFMasque|NFH3HandshakeTrace|AutoSelectResolveNestedOnce|AutoSelectNetworkFiltering|NFPatch0015|NFPatch0025|NFAWGOwnerClientBindSocketLifecycle|NieFigger(Recovery(SocketErrorWhileBusy|SocketFollowupBound|ConcurrentIPCPeerReplacement|CloseJoinsWorkers|FailedNativeUpAfterPeerReplacement|VerifiedEventWhileBusy)|TimerPause))' \
+      -run '^Test(NFS(38|39|4[0-9]|50|631)|NFPatch0020|NFPatch0021|NFPatchZZRecovery|NFRecoveryNativeWireGuard|NFAWG|NFProtonTCP|NFMasque|NFH3HandshakeTrace|AutoSelectResolveNestedOnce|AutoSelectNetworkFiltering|NFPatch0015|NFPatch0025|NFAWGOwnerClientBindSocketLifecycle|NieFigger(Recovery(SocketErrorWhileBusy|SocketFollowupBound|ConcurrentIPCPeerReplacement|CloseJoinsWorkers|FailedNativeUpAfterPeerReplacement|VerifiedEventWhileBusy)|TimerPause))' \
       ./route github.com/sagernet/sing-tun github.com/sagernet/wireguard-go/conn github.com/sagernet/wireguard-go/device \
       ./protocol/wireguard ./transport/wireguard ./protocol/group ./transport/masque ./protocol/masque
     cp "$log" "$RUNNER_TEMP/previous.log"
@@ -108,7 +117,7 @@ case "$1" in
       test "$passed" -ge 3
       totals+=" S$stage=$passed"
     done
-    for name in 58LivePool 58LongSessions 58MieruIdleClose 58MieruDeadlines 59Transports 59CacheIsolation 59RequestOptions 59UDPSize 60OrderedRoutes 60NestedHTTP 60DomainEquivalence 61Recovery 62ConfigRoundTrip 63StreamReuse; do
+    for name in 631ConcurrentRelease 58LivePool 58LongSessions 58MieruIdleClose 58MieruDeadlines 59Transports 59CacheIsolation 59RequestOptions 59UDPSize 60OrderedRoutes 60NestedHTTP 60DomainEquivalence 61Recovery 62ConfigRoundTrip 63StreamReuse; do
       test "$(grep -c "^--- PASS: TestNFS${name} " "$log")" -eq 3
     done
     for extension in 571 572; do
