@@ -43,6 +43,7 @@ type stackDevice struct {
 	done           chan struct{}
 	closeOnce      sync.Once
 	outputAccess   sync.RWMutex
+	inputAccess    sync.RWMutex
 	dispatcher     stack.NetworkDispatcher
 	inet4Address   netip.Addr
 	inet6Address   netip.Addr
@@ -251,6 +252,12 @@ func nfStackFragmentFamily(packet []byte) int {
 }
 
 func (w *stackDevice) Write(bufs [][]byte, offset int) (count int, err error) {
+	// A final packet may arrive after Close starts detaching the NIC.
+	w.inputAccess.RLock()
+	defer w.inputAccess.RUnlock()
+	if w.dispatcher == nil {
+		return 0, os.ErrClosed
+	}
 	for _, b := range bufs {
 		b = b[offset:]
 		if len(b) == 0 {
@@ -292,6 +299,8 @@ func (w *stackDevice) Events() <-chan wgTun.Event {
 func (w *stackDevice) Close() error {
 	w.closeOnce.Do(func() {
 		close(w.done)
+		// Release blocked producers before joining in-flight deliveries.
+		(*wireEndpoint)(w).Attach(nil)
 		close(w.events)
 		if w.icmpForwarder != nil {
 			w.icmpForwarder.Close()
@@ -353,10 +362,14 @@ func (ep *wireEndpoint) Capabilities() stack.LinkEndpointCapabilities {
 }
 
 func (ep *wireEndpoint) Attach(dispatcher stack.NetworkDispatcher) {
+	ep.inputAccess.Lock()
 	ep.dispatcher = dispatcher
+	ep.inputAccess.Unlock()
 }
 
 func (ep *wireEndpoint) IsAttached() bool {
+	ep.inputAccess.RLock()
+	defer ep.inputAccess.RUnlock()
 	return ep.dispatcher != nil
 }
 
