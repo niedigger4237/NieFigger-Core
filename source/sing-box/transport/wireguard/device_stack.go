@@ -21,8 +21,8 @@ import (
 	"github.com/sagernet/gvisor/pkg/tcpip/transport/udp"
 	"github.com/sagernet/sing-tun"
 	"github.com/sagernet/sing/common/buf"
-	"github.com/sagernet/sing/common/logger"
 	E "github.com/sagernet/sing/common/exceptions"
+	"github.com/sagernet/sing/common/logger"
 	M "github.com/sagernet/sing/common/metadata"
 	N "github.com/sagernet/sing/common/network"
 	"github.com/sagernet/wireguard-go/device"
@@ -214,12 +214,12 @@ func (w *stackDevice) Read(bufs [][]byte, sizes []int, offset int) (count int, e
 			copyN += copy(bufs[0][offset+copyN:], view)
 		}
 		sizes[0] = copyN
-		w.nfReportFragment(bufs[0][offset:offset+copyN])
+		w.nfReportFragment(bufs[0][offset : offset+copyN])
 		return 1, nil
 	case packet := <-w.packetOutbound:
 		defer packet.Release()
 		sizes[0] = copy(bufs[0][offset:], packet.Bytes())
-		w.nfReportFragment(bufs[0][offset:offset+sizes[0]])
+		w.nfReportFragment(bufs[0][offset : offset+sizes[0]])
 		return 1, nil
 	case <-w.done:
 		return 0, os.ErrClosed
@@ -229,24 +229,36 @@ func (w *stackDevice) Read(bufs [][]byte, sizes []int, offset int) (count int, e
 // Report only the first observed fragment of each family per virtual stack.
 // Do not log packet contents, peer addresses or identifiers.
 func (w *stackDevice) nfReportFragment(packet []byte) {
-	if w.fragmentLogger == nil { return }
+	if w.fragmentLogger == nil {
+		return
+	}
 	switch nfStackFragmentFamily(packet) {
 	case 4:
-		w.fragment4Once.Do(func() { w.fragmentLogger.Info("WireGuard virtual stack: outgoing IPv4 fragmentation observed; MTU=", w.mtu) })
+		w.fragment4Once.Do(func() {
+			w.fragmentLogger.Info("WireGuard virtual stack: outgoing IPv4 fragmentation observed; MTU=", w.mtu)
+		})
 	case 6:
-		w.fragment6Once.Do(func() { w.fragmentLogger.Info("WireGuard virtual stack: outgoing IPv6 fragmentation observed; MTU=", w.mtu) })
+		w.fragment6Once.Do(func() {
+			w.fragmentLogger.Info("WireGuard virtual stack: outgoing IPv6 fragmentation observed; MTU=", w.mtu)
+		})
 	}
 }
 
 // Detect locally emitted IPv4 fragments and IPv6 packets carrying an immediate
 // Fragment Header. Other IPv6 extension chains are not classified here.
 func nfStackFragmentFamily(packet []byte) int {
-	if len(packet) == 0 { return 0 }
+	if len(packet) == 0 {
+		return 0
+	}
 	switch packet[0] >> 4 {
 	case 4:
-		if len(packet) >= 20 && (packet[6]&0x3f != 0 || packet[7] != 0) { return 4 }
+		if len(packet) >= 20 && (packet[6]&0x3f != 0 || packet[7] != 0) {
+			return 4
+		}
 	case 6:
-		if len(packet) >= 48 && packet[6] == 44 { return 6 }
+		if len(packet) >= 48 && packet[6] == 44 {
+			return 6
+		}
 	}
 	return 0
 }
