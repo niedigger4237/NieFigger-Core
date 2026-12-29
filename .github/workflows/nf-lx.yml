@@ -32,7 +32,7 @@ jobs:
         run: |
           go build -mod=readonly -tags "$NF_TAGS" -ldflags "$(cat release/LDFLAGS)" -o "$RUNNER_TEMP/nf" ./cmd/sing-box
           "$RUNNER_TEMP/nf" version
-          go vet -mod=readonly -tags "$NF_TAGS" ./protocol/group ./route github.com/sagernet/sing-tun ./protocol/wireguard ./transport/wireguard
+          go vet -mod=readonly -tags "$NF_TAGS" ./transport/masque ./protocol/masque ./protocol/group ./route github.com/sagernet/sing-tun ./protocol/wireguard ./transport/wireguard
           go mod verify
       - name: Run local regressions with race detector and only loopback
         working-directory: source/sing-box
@@ -40,8 +40,8 @@ jobs:
           set -euo pipefail
           go test -mod=readonly -race -count=3 -timeout=3m -v -tags "$NF_TAGS" -ldflags "$(cat release/LDFLAGS)" \
             -exec "bash $GITHUB_WORKSPACE/buildScript/lx/isolated.sh" \
-            -run '^Test(NFS42|AutoSelectResolveNestedOnce|AutoSelectNetworkFiltering|NFS41|NFS40|NFS38|NFPatch0015|NFS39|NFPatch0025|NFAWGOwnerClientBindSocketLifecycle)' ./route github.com/sagernet/sing-tun ./protocol/wireguard ./transport/wireguard ./protocol/group | tee "$RUNNER_TEMP/lx.log"
-          for stage in 38 39 40 41 42; do
+            -run '^Test(NFS43|NFMasque|NFH3HandshakeTrace|NFS42|AutoSelectResolveNestedOnce|AutoSelectNetworkFiltering|NFS41|NFS40|NFS38|NFPatch0015|NFS39|NFPatch0025|NFAWGOwnerClientBindSocketLifecycle)' ./route github.com/sagernet/sing-tun ./protocol/wireguard ./transport/wireguard ./protocol/group ./transport/masque ./protocol/masque | tee "$RUNNER_TEMP/lx.log"
+          for stage in 38 39 40 41 42 43; do
             passed=$(grep -c "^--- PASS: TestNFS$stage" "$RUNNER_TEMP/lx.log")
             test "$passed" -gt 0
             echo "::notice title=S$stage::Passed top-level race test executions including repeats: $passed"

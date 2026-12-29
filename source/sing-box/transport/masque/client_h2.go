@@ -105,7 +105,7 @@ func ConnectTunnelH2(ctx context.Context, dialer N.Dialer, tlsConfig aTLS.Config
 		if err == nil { err = context.Canceled }
 		return nil, nil, rsp, fmt.Errorf("MASQUE H2 CONNECT canceled: %w", err)
 	}
-	return cc, ipConn, rsp, nil
+	return h2SessionCloser(cc, ipConn), ipConn, rsp, nil
 }
 
 func dialH2(ctx context.Context, rt http.RoundTripper, template *uritemplate.Template, additionalHeaders http.Header) (*h2IpConn, *http.Response, error) {
@@ -142,18 +142,21 @@ func dialH2(ctx context.Context, rt http.RoundTripper, template *uritemplate.Tem
 		err = ctx.Err()
 		if err == nil { err = context.Canceled }
 	}
-	if err != nil {
-		if rsp != nil && rsp.Body != nil { _ = rsp.Body.Close() }
-		cancel()
-		_ = pr.Close()
-		_ = pw.Close()
-		return nil, nil, fmt.Errorf("connect-ip: failed to send request: %w", err)
+	// Release request-side waiters before closing the response. A body
+	// may wait for the request stream to finish during Close.
+	if err == nil && (rsp == nil || rsp.Body == nil) {
+		err = errors.New("incomplete HTTP/2 response")
 	}
-	if rsp.StatusCode < 200 || rsp.StatusCode > 299 {
+	if err != nil || rsp.StatusCode < 200 || rsp.StatusCode > 299 {
 		cancel()
 		_ = pr.Close()
 		_ = pw.Close()
-		_ = rsp.Body.Close()
+		if rsp != nil && rsp.Body != nil {
+			_ = rsp.Body.Close()
+		}
+		if err != nil {
+			return nil, rsp, fmt.Errorf("connect-ip: failed to send request: %w", err)
+		}
 		return nil, rsp, fmt.Errorf("connect-ip: server responded with %d", rsp.StatusCode)
 	}
 
