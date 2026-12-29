@@ -10,6 +10,7 @@ import (
 )
 
 type TCPNat struct {
+	peak       int
 	portIndex  uint16
 	portAccess sync.RWMutex
 	addrAccess sync.RWMutex
@@ -85,6 +86,11 @@ func (n *TCPNat) checkTimeout() {
 			delete(n.portMap, e.port)
 		}
 		e.session.Unlock()
+	}
+	if shouldCompact(n.peak, len(n.portMap)) {
+		n.portMap = compactMap(n.portMap)
+		n.addrMap = compactMap(n.addrMap)
+		n.peak = len(n.portMap)
 	}
 	n.portAccess.Unlock()
 	n.addrAccess.Unlock()
@@ -169,6 +175,7 @@ func (n *TCPNat) Lookup(source netip.AddrPort, destination netip.AddrPort, flags
 		LastActive:  time.Now(),
 	}
 	n.addrMap[key] = nextPort
+	n.peak = max(n.peak, len(n.portMap))
 	return nextPort
 }
 

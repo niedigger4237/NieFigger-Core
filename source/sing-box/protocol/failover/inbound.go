@@ -110,12 +110,12 @@ func (h *Inbound) connHandler(ctx context.Context, conn net.Conn, metadata adapt
 		h.router.RouteConnectionEx(ctx, failoverConn, metadata, onClose)
 		return nil
 	}
+	defer h.sessionMtx.Unlock(sessionUUID)
 	if request.Command == CommandReconnect {
 		h.mtx.RLock()
 		serverConn, ok := h.conns[sessionUUID]
 		h.mtx.RUnlock()
 		if !ok {
-			h.sessionMtx.Unlock(sessionUUID)
 			_, err := conn.Write([]byte{StatusSessionNotFound})
 			if err != nil {
 				return err
@@ -127,7 +127,6 @@ func (h *Inbound) connHandler(ctx context.Context, conn net.Conn, metadata adapt
 			return err
 		}
 		err := serverConn.RestoreConn(conn)
-		h.sessionMtx.Unlock(sessionUUID)
 		return err
 	}
 	return E.New("command ", request.Command, " not found")

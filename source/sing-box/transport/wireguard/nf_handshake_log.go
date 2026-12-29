@@ -71,3 +71,16 @@ func nfAWGSessionLogger(l logger.ContextLogger) device.PeerSessionStateFunc {
 		}
 	}
 }
+
+// Report authenticated session state separately from socket availability.
+// Never expose the peer identifier; do not infer end-to-end reachability.
+func nfClientBindSessionLogger(l logger.ContextLogger) device.PeerSessionStateFunc {
+	return func(_ device.NoisePublicKey, state device.PeerSessionState) {
+		switch state {
+		case device.PeerSessionEstablished:
+			l.Info("WireGuard client bind: authenticated session established")
+		case device.PeerSessionExpired:
+			l.Info("WireGuard client bind: authenticated session expired")
+		}
+	}
+}

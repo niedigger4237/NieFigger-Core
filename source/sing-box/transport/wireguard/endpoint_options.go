@@ -15,6 +15,17 @@ import (
 )
 
 type EndpointOptions struct {
+	NFIdleTeardown time.Duration
+	NFIdleSuspend time.Duration
+	NFManagedClient bool
+	NFLazyBuild bool
+	Transport string
+	ProtonStealthServerName string
+	ProtonStealthRecordFragment bool
+	ProtonStealthPadding uint16
+	ProtonStealthFragment bool
+	ProtonStealthFingerprint string
+	ProtonStealthTimeout uint16
 	NFChainPeerCounter string
 	Context      context.Context
 	Logger       logger.ContextLogger
@@ -33,6 +44,8 @@ type EndpointOptions struct {
 	AndroidSocketControl       func(fd int) error
 	NFHandshakeDetection       bool
 	NFHandshakeRecovery        bool
+	NFAWGAdaptiveRecovery      bool
+	NFHasDetour                bool
 	NFRootHandoverPending      func() bool
 	CreateDialer               func(interfaceName string) N.Dialer
 	Tag                        string

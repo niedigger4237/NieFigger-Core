@@ -112,6 +112,9 @@ func (h *Outbound) Start(stage adapter.StartStage, scope *adapter.Scope) error {
 }
 
 func (h *Outbound) createProxy(ctx context.Context, destination M.Socksaddr) (net.Conn, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	conn, err := h.sessionClient.CreateStream(ctx)
 	if err != nil {
 		return nil, err

@@ -1,0 +1,8 @@
+package protocol
+
+// NFReplaySizes reads only lengths through the library's locked accessors.
+func NFReplaySizes() (int, int, int, int) {
+	a, b := streamReplayCache.Sizes()
+	c, d := packetReplayCache.Sizes()
+	return a, b, c, d
+}

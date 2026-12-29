@@ -7,6 +7,17 @@ import (
 )
 
 type WireGuardEndpointOptions struct {
+	NFIdleTeardown badoption.Duration `json:"nf_idle_teardown,omitempty"`
+	NFIdleSuspend badoption.Duration `json:"nf_idle_suspend,omitempty"`
+	NFManagedClient bool `json:"nf_managed_client,omitempty"`
+	NFLazyBuild bool `json:"nf_lazy_build,omitempty"`
+	Transport string `json:"transport,omitempty"`
+	ProtonStealthServerName string `json:"proton_stealth_server_name,omitempty"`
+	ProtonStealthRecordFragment bool `json:"proton_stealth_record_fragment,omitempty"`
+	ProtonStealthPadding uint16 `json:"proton_stealth_padding,omitempty"`
+	ProtonStealthFragment bool `json:"proton_stealth_fragment,omitempty"`
+	ProtonStealthFingerprint string `json:"proton_stealth_fingerprint,omitempty"`
+	ProtonStealthTimeout uint16 `json:"proton_stealth_timeout,omitempty"`
 	NFChainPeerCounter string `json:"nf_chain_peer_counter,omitempty"`
 	System                     bool                             `json:"system,omitempty"`
 	Name                       string                           `json:"name,omitempty"`
@@ -22,6 +33,7 @@ type WireGuardEndpointOptions struct {
 	Workers                    int                              `json:"workers,omitempty"`
 	PreallocatedBuffersPerPool uint32                           `json:"preallocated_buffers_per_pool,omitempty"`
 	DisablePauses              bool                             `json:"disable_pauses,omitempty"`
+	NFAWGAdaptiveRecovery      bool                             `json:"nf_awg_adaptive_recovery,omitempty"`
 	Amnezia                    *WireGuardAmnezia                `json:"amnezia,omitempty"`
 	DialerOptions
 }

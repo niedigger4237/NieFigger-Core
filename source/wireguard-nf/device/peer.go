@@ -172,7 +172,10 @@ func (p *Peer) SetAllowedIPs(allowedIPs []netip.Prefix) {
 func (peer *Peer) SendBuffers(buffers [][]byte) error {
 	peer.device.net.RLock()
 	defer peer.device.net.RUnlock()
+	return peer.sendBuffersLocked(buffers)
+}
 
+func (peer *Peer) sendBuffersLocked(buffers [][]byte) error {
 	if peer.device.isClosed() {
 		return nil
 	}
@@ -441,7 +444,10 @@ func (peer *Peer) resolveEndpoints() []conn.Endpoint {
 func (peer *Peer) sendHandshakeBuffers(buffers [][]byte, candidates []conn.Endpoint) error {
 	peer.device.net.RLock()
 	defer peer.device.net.RUnlock()
+	return peer.sendHandshakeBuffersLocked(buffers, candidates)
+}
 
+func (peer *Peer) sendHandshakeBuffersLocked(buffers [][]byte, candidates []conn.Endpoint) error {
 	if peer.device.isClosed() {
 		return nil
 	}

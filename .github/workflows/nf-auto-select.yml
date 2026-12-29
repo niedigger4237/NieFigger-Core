@@ -26,7 +26,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-go@v6
         with:
-          go-version: '1.26.4'
+          go-version: '1.26.12'
           cache: false
       - name: Verify December source contract
         run: bash buildScript/december/check-source.sh
@@ -58,7 +58,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-go@v6
         with:
-          go-version: '1.26.4'
+          go-version: '1.26.12'
           cache: false
       - name: Vet Auto Select and its integration points
         if: matrix.check == 'vet'

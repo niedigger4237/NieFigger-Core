@@ -1,0 +1,54 @@
+=== red66
+--- FAIL: TestNFS66ManagerOwnership (0.12s)
+    --- FAIL: TestNFS66ManagerOwnership/started (0.03s)
+        nf_manager_linux_test.go:67: 1 manager database descriptors after started
+    --- FAIL: TestNFS66ManagerOwnership/unstarted (0.03s)
+        nf_manager_linux_test.go:67: 1 manager database descriptors after unstarted
+    --- FAIL: TestNFS66ManagerOwnership/duplicate (0.03s)
+        nf_manager_linux_test.go:67: 2 manager database descriptors after duplicate
+    --- FAIL: TestNFS66ManagerOwnership/later-error (0.03s)
+        nf_manager_linux_test.go:67: 1 manager database descriptors after later-error
+FAIL
+FAIL	github.com/sagernet/sing-box/include	0.140s
+FAIL
+=== green66
+ok  	github.com/sagernet/sing-box/include	0.471s
+=== race66
+ok  	github.com/sagernet/sing-box/include	5.738s
+=== red67
+--- FAIL: TestNFS67CancelStartup (0.00s)
+    nf_shutdown_test.go:61: shutdown returned before startup relinquished ownership: <nil>
+    nf_shutdown_test.go:86: late resource closed 0 times
+--- FAIL: TestNFS67InboundShutdown (1.03s)
+    --- FAIL: TestNFS67InboundShutdown/connected=false (1.01s)
+        nf_shutdown_test.go:153: still open after Close: 0 read tcp4 127.0.0.1:48438->127.0.0.1:41313: i/o timeout
+FAIL
+FAIL	github.com/sagernet/sing-box/include	1.048s
+FAIL
+=== green67
+ok  	github.com/sagernet/sing-box/include	1.698s
+=== test68
+ok  	github.com/sagernet/sing-box/include	0.049s
+=== h3-race
+ok  	github.com/sagernet/sing-box/transport/masque	2.291s
+=== cronet.log
+ok  	github.com/sagernet/cronet-go	1.028s
+    cronet_churn_test.go:38: batch 2: heap=821120 fd=9 goroutines=5 VmRSS: 62164 kB, Threads: 13
+    cronet_churn_test.go:38: batch 2: heap=1155408 fd=9 goroutines=5 VmRSS: 66620 kB, Threads: 13
+    cronet_churn_test.go:38: batch 2: heap=1466592 fd=9 goroutines=5 VmRSS: 89368 kB, Threads: 13
+    cronet_churn_test.go:38: batch 2: heap=1735616 fd=9 goroutines=5 VmRSS: 90836 kB, Threads: 13
+    cronet_churn_test.go:38: batch 2: heap=2190464 fd=9 goroutines=5 VmRSS: 98124 kB, Threads: 13
+    cronet_churn_test.go:38: batch 2: heap=2261384 fd=9 goroutines=5 VmRSS: 99064 kB, Threads: 13
+    cronet_churn_test.go:38: batch 2: heap=2693048 fd=9 goroutines=5 VmRSS: 112528 kB, Threads: 13
+    cronet_churn_test.go:38: batch 2: heap=2825704 fd=9 goroutines=5 VmRSS: 113800 kB, Threads: 13
+    cronet_churn_test.go:38: batch 2: heap=2947968 fd=9 goroutines=5 VmRSS: 117600 kB, Threads: 13
+    cronet_churn_test.go:38: batch 2: heap=2788592 fd=9 goroutines=5 VmRSS: 117720 kB, Threads: 13
+ok  	github.com/sagernet/sing-box/protocol/naive	7.951s
+        still blocked streams=1 read=true bytes=3
+        released streams=0
+        --- PASS: TestS19BTerminalProbe (0.24s)
+        still blocked streams=1 read=true bytes=3
+--- PASS: TestS19BTerminalProbe (13.34s)
+    --- PASS: TestS19BTerminalProbe/delayed (1.28s)
+    --- PASS: TestS19BTerminalProbe/withheld (12.06s)
+ok  	github.com/sagernet/sing-box/protocol/naive	14.415s

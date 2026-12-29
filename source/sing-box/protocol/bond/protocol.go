@@ -66,6 +66,9 @@ func ReadRequest(reader io.Reader) (*Request, error) {
 	if err != nil {
 		return nil, err
 	}
+	if request.Count == 0 || request.Index >= request.Count {
+		return nil, E.New("invalid bond member index")
+	}
 	request.Destination, err = AddressSerializer.ReadAddrPort(reader)
 	if err != nil {
 		return nil, err
@@ -96,5 +99,9 @@ func WriteRequest(writer io.Writer, request *Request) error {
 	if err != nil {
 		return err
 	}
-	return common.Error(writer.Write(buffer.Bytes()))
+	n, err := writer.Write(buffer.Bytes())
+	if err == nil && n != buffer.Len() {
+		return io.ErrShortWrite
+	}
+	return err
 }

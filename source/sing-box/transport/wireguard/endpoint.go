@@ -1,6 +1,7 @@
 package wireguard
 
 import (
+ "time"
 	"context"
 	"encoding/base64"
 	"encoding/hex"
@@ -10,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/sagernet/sing-box/common/chainstats"
 	"github.com/sagernet/sing-box/common/dialer"
@@ -28,6 +30,12 @@ import (
 )
 
 type Endpoint struct {
+	managed *clientLifecycle
+	lazyAllowed atomic.Bool
+	packetDevice atomic.Pointer[device.Device]
+	closed bool
+	buildErr error
+	nfAWGTrialGenerator func(int) ([]byte, error)
 	nfAWGInitialGenerator func() ([]byte, error)
 	nfPeerCounterRegistry *chainstats.Registry
 	nfPeerCounterReader *chainstats.Reader
@@ -44,9 +52,28 @@ type Endpoint struct {
 	pause          pause.Manager
 	pauseCallback  *list.Element[pause.Callback]
 	stateAccess    sync.Mutex
+	transportReady atomic.Bool
 }
 
 func NewEndpoint(options EndpointOptions) (*Endpoint, error) {
+	if err := validateClient(options); err != nil {
+		return nil, err
+	}
+	if options.NFManagedClient {
+		// Explicit client-only mode. No unsolicited inbound forwarders
+		// whose lifetime could extend beyond the last outbound socket.
+		options.Handler = nil
+	}
+	if err := validateLazyBuild(options); err != nil {
+		return nil, err
+	}
+	if err := validateWireGuardTransport(options); err != nil {
+		return nil, err
+	}
+	trialGenerator, err := nfTrialGenerator(options)
+	if err != nil {
+		return nil, err
+	}
 	var initialGenerator func() ([]byte, error)
 	if options.Amnezia != nil {
 		generated, err := nfAWGI1(options.Amnezia.IP, options.Amnezia.ID, options.Amnezia.IB, options.Amnezia.I1)
@@ -57,12 +84,7 @@ func NewEndpoint(options EndpointOptions) (*Endpoint, error) {
 			domain := strings.TrimSuffix(options.Amnezia.ID, ".")
 			browser := strings.ToLower(strings.TrimSpace(options.Amnezia.IB))
 			initialGenerator = func() ([]byte, error) {
-				if browser == "" {
-					return nfAWGQUICInitial(domain)
-				}
-				return nfAWGQUICInitialProfile(domain, browser, func(name string, scid []byte) ([]byte, error) {
-					return nfQUICBrowserHello(name, scid, browser)
-				})
+				return nfQUICProfilePacket(domain, browser)
 			}
 			// Reject an invalid or oversized ClientHello during endpoint admission.
 			if _, err := initialGenerator(); err != nil {
@@ -151,12 +173,23 @@ func NewEndpoint(options EndpointOptions) (*Endpoint, error) {
 		Address:         options.Address,
 		AllowedAddress:  allowedAddresses,
 	}
-	tunDevice, err := NewDevice(deviceOptions)
-	if err != nil {
-		return nil, E.Cause(err, "create WireGuard device")
+	var tunDevice Device
+	if options.NFManagedClient && !tun.WithGVisor {
+		return nil, E.New("nf_managed_client requires with_gvisor")
+	}
+	managed := newClientLifecycle(options)
+	if managed != nil {
+		managed.stackOptions = deviceOptions
+	} else {
+		tunDevice, err = NewDevice(deviceOptions)
+		if err != nil {
+			return nil, E.Cause(err, "create WireGuard device")
+		}
 	}
 	return &Endpoint{
+		managed: managed,
 		nfAWGInitialGenerator: initialGenerator,
+		nfAWGTrialGenerator: trialGenerator,
 		options:        options,
 		reserved:       reserved,
 		peers:          peers,
@@ -167,18 +200,24 @@ func NewEndpoint(options EndpointOptions) (*Endpoint, error) {
 	}, nil
 }
 
-func (e *Endpoint) Start(postStart bool) error {
-	hasDomainPeer := common.Any(e.peers, func(peer peerConfig) bool {
-		return peer.destination.IsDomain()
-	})
-	if postStart != hasDomainPeer {
-		return nil
+// selectBind keeps native UDP recovery scoped to the native UDP bind.
+// TCP uses the regular outbound dialer and its own reconnect lifecycle.
+func (e *Endpoint) selectBind() (conn.Bind, bool, error) {
+	if isProtonStreamTransport(e.options.Transport) {
+		bind, err := newProtonTCPBind(e.options.Context, e.options.Dialer, e.peers[0].endpoint, e.options.ChainCounter)
+		if err == nil {
+			if e.options.Logger != nil { bind.diagnostic = e.options.Logger.Debug }
+			if e.options.Transport == TransportProtonStealth {
+				bind.upgrade = newConfiguredProtonStealthUpgrade(e.options, bind.logDiagnostic)
+                bind.upgradeTimeout = time.Duration(e.options.ProtonStealthTimeout)*time.Second
+			}
+		}
+		return bind, false, err
 	}
-	var bind conn.Bind
 	udpListener, isUDPListener := common.Cast[dialer.UDPListener](e.options.Dialer)
 	if isUDPListener {
 		listenerControl, _ := udpListener.UDPListenerControl()
-		bind = conn.NewDefaultBind(nfAndroidWireGuardSocketControl(listenerControl, e.options.AndroidSocketControl))
+		return conn.NewDefaultBind(nfAndroidWireGuardSocketControl(listenerControl, e.options.AndroidSocketControl)), true, nil
 	} else {
 		destination := M.Socksaddr{Addr: netip.IPv4Unspecified()}
 		if len(e.peers) == 1 && e.peers[0].endpoint.IsValid() {
@@ -186,11 +225,59 @@ func (e *Endpoint) Start(postStart bool) error {
 		}
 		clientBind := NewClientBind(e.options.Context, e.options.Logger, e.options.Dialer, destination)
 		clientBind.chainCounter = e.options.ChainCounter
-		bind = clientBind
+		return clientBind, false, nil
 	}
-	err := e.tunDevice.Start()
+}
+
+// TransportReady describes the local data plane, not an authenticated remote
+// session. Numeric peers start during Start; domain peers defer to PostStart.
+func (e *Endpoint) TransportReady() bool {
+	return e.transportReady.Load()
+}
+
+func (e *Endpoint) Start(postStart bool) error {
+	if e.options.NFLazyBuild {
+		e.stateAccess.Lock()
+		defer e.stateAccess.Unlock()
+		if e.closed {
+			return net.ErrClosed
+		}
+		if postStart {
+			e.lazyAllowed.Store(true)
+		}
+		return nil
+	}
+	return e.startForStage(postStart, e.startTransport)
+}
+
+func (e *Endpoint) startForStage(postStart bool, start func() error) error {
+	hasDomainPeer := common.Any(e.peers, func(peer peerConfig) bool {
+		return peer.destination.IsDomain()
+	})
+	if postStart != hasDomainPeer {
+		return nil
+	}
+	if err := start(); err != nil {
+		return err
+	}
+	e.transportReady.Store(true)
+	return nil
+}
+
+func (e *Endpoint) startTransport() error {
+	bind, isUDPListener, err := e.selectBind()
 	if err != nil {
 		return err
+	}
+	if isProtonStreamTransport(e.options.Transport) {
+		e.options.Logger.Info("WireGuard transport: ", e.options.Transport)
+	}
+	// A managed userspace client has no inbound forwarders. It calls Up
+	// synchronously after IPC instead of queuing a late TUN EventUp.
+	if e.managed == nil {
+		if err = e.tunDevice.Start(); err != nil {
+			return err
+		}
 	}
 	logger := newNFDeviceLogger(e.options.Logger, e.options.Amnezia != nil)
 	wgDevice := device.NewDevice(e.nfRecoveryContext(isUDPListener), e.returnDevice, bind, logger, e.options.Workers, e.options.PreallocatedBuffersPerPool, e.options.DisablePauses)
@@ -199,10 +286,17 @@ func (e *Endpoint) Start(postStart bool) error {
 		wgDevice.SetNieFiggerAWGInitialGenerator(e.nfAWGInitialGenerator)
 	}
 	recoveryEnabled := e.nfRecoveryEnabled(isUDPListener)
+	if recoveryEnabled && e.nfAWGTrialGenerator != nil {
+		wgDevice.SetNieFiggerAWGRecovery(e.nfAWGTrialGenerator)
+	} else if e.nfOwnerAWGRecoveryEnabled(bind) {
+		wgDevice.SetNieFiggerAWGOwnerRecovery(e.nfAWGTrialGenerator)
+	}
 	wgDevice.EnableNieFiggerHandshakeDetection(e.options.NFHandshakeDetection && isUDPListener)
 	if e.options.Amnezia != nil {
 		// Observe session transitions before IpcSet starts any peers.
 		wgDevice.SetSessionStateFunc(nfAWGSessionLogger(e.options.Logger))
+	} else if _, ok := bind.(*ClientBind); ok {
+		wgDevice.SetSessionStateFunc(nfClientBindSessionLogger(e.options.Logger))
 	}
 	e.tunDevice.SetDevice(wgDevice)
 	domainPeers := make(map[device.NoisePublicKey]*peerConfig)
@@ -335,9 +429,13 @@ func (e *Endpoint) Start(postStart bool) error {
 	err = wgDevice.IpcSet(ipcConf.String())
 	if err != nil {
 		wgDevice.Close()
+		if isProtonStreamTransport(e.options.Transport) {
+			return E.New("setup proton stream WireGuard failed") // Never expose IPC credentials.
+		}
 		return E.New("setup wireguard failed") // IPC contains private keys and peer credentials.
 	}
 	e.device = wgDevice
+	e.packetDevice.Store(wgDevice)
 	// Enable destructive recovery only after successful IPC setup.
 	wgDevice.EnableNieFiggerHandshakeRecovery(recoveryEnabled)
 	wgDevice.EnableNieFiggerHandshakeRestart(recoveryEnabled)
@@ -355,6 +453,9 @@ func (e *Endpoint) DialContext(ctx context.Context, network string, destination 
 	if !destination.Addr.IsValid() {
 		return nil, E.Cause(os.ErrInvalid, "invalid non-IP destination")
 	}
+	if e.managed != nil {
+		return e.dialManaged(ctx, network, destination)
+	}
 	return e.tunDevice.DialContext(ctx, network, destination)
 }
 
@@ -362,10 +463,48 @@ func (e *Endpoint) ListenPacket(ctx context.Context, destination M.Socksaddr) (n
 	if !destination.Addr.IsValid() {
 		return nil, E.Cause(os.ErrInvalid, "invalid non-IP destination")
 	}
+	if e.managed != nil {
+		return e.listenManaged(ctx, destination)
+	}
 	return e.tunDevice.ListenPacket(ctx, destination)
 }
 
 func (e *Endpoint) Close() error {
+	if m := e.managed; m != nil {
+		m.close.Do(func() {
+			e.stateAccess.Lock()
+			e.closed = true
+			e.lazyAllowed.Store(false)
+			e.transportReady.Store(false)
+			m.stopTimer()
+			m.cancel()
+			e.stateAccess.Unlock()
+			// No new admissions. Let pending dials discard late results
+			// before destroying the stack, without holding stateAccess.
+			m.pending.Wait()
+			e.stateAccess.Lock()
+			defer e.stateAccess.Unlock()
+			for s := range m.live {
+				_ = s.shutdown()
+				delete(m.live, s)
+			}
+			m.closeErr = e.destroyClientLocked()
+		})
+		return m.closeErr
+	}
+	e.stateAccess.Lock()
+	defer e.stateAccess.Unlock()
+	if e.closed {
+		return nil
+	}
+	e.closed = true
+	e.lazyAllowed.Store(false)
+	e.transportReady.Store(false)
+	return e.closeTransportLocked()
+}
+
+func (e *Endpoint) closeTransportLocked() error {
+	e.packetDevice.Store(nil)
 	if e.pauseCallback != nil {
 		e.pause.UnregisterCallback(e.pauseCallback)
 		e.pauseCallback = nil
@@ -374,8 +513,6 @@ func (e *Endpoint) Close() error {
 		e.egressPool.Close()
 		e.egressPool = nil
 	}
-	e.stateAccess.Lock()
-	defer e.stateAccess.Unlock()
 	e.nfUnregisterPeerCounter()
 	if e.device != nil {
 		e.device.EnableNieFiggerHandshakeRestart(false)
@@ -390,6 +527,10 @@ func (e *Endpoint) Close() error {
 }
 
 func (e *Endpoint) Lookup(address netip.Addr) *device.Peer {
+	if e.managed != nil {
+		e.stateAccess.Lock()
+		defer e.stateAccess.Unlock()
+	}
 	if e.allowedIPs == nil {
 		return nil
 	}
@@ -399,10 +540,27 @@ func (e *Endpoint) Lookup(address netip.Addr) *device.Peer {
 func (e *Endpoint) BindUpdate() error {
 	e.stateAccess.Lock()
 	defer e.stateAccess.Unlock()
-	if e.device == nil {
+	if e.device == nil || e.clientDormantLocked() {
 		return nil
 	}
 	return e.device.BindUpdate()
+}
+
+// BindUpdateFromRecoveryOwner is called only by S10, after its dependency
+// ordering has admitted this endpoint. It uses the existing lifecycle lock.
+func (e *Endpoint) BindUpdateFromRecoveryOwner(ctx context.Context) error {
+	e.stateAccess.Lock()
+	defer e.stateAccess.Unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if e.device == nil {
+		return net.ErrClosed
+	}
+	if e.clientDormantLocked() {
+		return nil
+	}
+	return e.device.BindUpdateFromRecoveryOwner(ctx)
 }
 
 // Restart only the WireGuard device, retaining the sing-box endpoint and TUN stack.
@@ -414,17 +572,23 @@ func (e *Endpoint) RestartAfterInterfaceChange() error {
 // Embedded Android VPN additionally requests a fresh ephemeral local port.
 // Explicit listen_port values and the native ROOT restart path are preserved.
 func (e *Endpoint) RestartAndroidAfterInterfaceChange() error {
-	return e.restartAfterInterfaceChange(e.options.ListenPort == 0)
+	return e.restartAfterInterfaceChange(e.options.ListenPort == 0 && !isProtonStreamTransport(e.options.Transport))
 }
 
 func (e *Endpoint) restartAfterInterfaceChange(rotatePort bool) error {
 	e.stateAccess.Lock()
 	defer e.stateAccess.Unlock()
+	if e.clientDormantLocked() {
+		return nil
+	}
 	if e.device == nil {
 		return net.ErrClosed
 	}
 	if e.pause != nil && e.pause.IsNetworkPaused() {
 		return tun.ErrNoRoute
+	}
+	if e.managed != nil {
+		e.transportReady.Store(false)
 	}
 	if err := e.device.Down(); err != nil {
 		// Down has transitioned the device even on a close error. Attempt Up below.
@@ -444,6 +608,9 @@ func (e *Endpoint) restartAfterInterfaceChange(rotatePort bool) error {
 	}
 	if err := e.device.Up(); err != nil {
 		return err
+	}
+	if e.managed != nil {
+		e.transportReady.Store(true)
 	}
 	// Request a fresh handshake even with persistent_keepalive disabled.
 	for _, configured := range e.peers {
@@ -467,13 +634,19 @@ func (e *Endpoint) onPauseUpdated(event int) {
 func (e *Endpoint) updateNetworkPause() {
 	e.stateAccess.Lock()
 	defer e.stateAccess.Unlock()
-	if e.device == nil || e.options.Context.Err()!=nil {
+	if e.device == nil || e.options.Context.Err() != nil || e.clientDormantLocked() {
 		return
 	}
 	if e.pause.IsNetworkPaused() {
 		e.device.Down()
+		if e.managed != nil {
+			e.transportReady.Store(false)
+		}
 	} else {
-		e.device.Up()
+		err := e.device.Up()
+		if e.managed != nil {
+			e.transportReady.Store(err == nil)
+		}
 	}
 }
 

@@ -152,7 +152,7 @@ func (r *Router) routeConnection(ctx context.Context, conn net.Conn, metadata ad
 	if selectedRule == nil {
 		selectedOutbound = r.defaultOutbound
 	}
-	chain, err := resolveOutbound(ctx, selectedOutbound, N.NetworkTCP, false)
+	chain, err := resolveOutbound(ctx, selectedOutbound, N.NetworkTCP, false, metadata.Destination)
 	if err != nil {
 		buf.ReleaseMulti(buffers)
 		return err
@@ -179,7 +179,7 @@ func (r *Router) routeConnection(ctx context.Context, conn net.Conn, metadata ad
 	return nil
 }
 
-func resolveOutbound(ctx context.Context, outbound adapter.Outbound, network string, preMatch bool) ([]adapter.Outbound, error) {
+func resolveOutbound(ctx context.Context, outbound adapter.Outbound, network string, preMatch bool, destination ...M.Socksaddr) ([]adapter.Outbound, error) {
 	chain := []adapter.Outbound{outbound}
 	for {
 		group, isGroup := outbound.(adapter.OutboundGroup)
@@ -193,7 +193,13 @@ func resolveOutbound(ctx context.Context, outbound adapter.Outbound, network str
 				return chain, nil
 			}
 			var err error
-			outbound, err = dynamic.SelectForConnection(ctx, network)
+			if picker, ok := dynamic.(interface {
+				SelectForDestination(context.Context, string, M.Socksaddr) (adapter.Outbound, error)
+			}); ok && len(destination) > 0 {
+				outbound, err = picker.SelectForDestination(ctx, network, destination[0])
+			} else {
+				outbound, err = dynamic.SelectForConnection(ctx, network)
+			}
 			if err != nil {
 				return nil, err
 			}
@@ -342,7 +348,7 @@ func (r *Router) routePacketConnection(ctx context.Context, conn N.PacketConn, m
 	if selectedRule == nil || selectReturn {
 		selectedOutbound = r.defaultOutbound
 	}
-	chain, err := resolveOutbound(ctx, selectedOutbound, N.NetworkUDP, false)
+	chain, err := resolveOutbound(ctx, selectedOutbound, N.NetworkUDP, false, metadata.Destination)
 	if err != nil {
 		N.ReleaseMultiPacketBuffer(packetBuffers)
 		var unsupported *adapter.UnsupportedOutboundNetworkError

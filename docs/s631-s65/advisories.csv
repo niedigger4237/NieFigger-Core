@@ -1,0 +1,686 @@
+id,aliases,package,module,version,origin,linked,range
+GO-2020-0006,CVE-2017-15133 GHSA-p55x-7x9v-q8m4,github.com/miekg/dns,github.com/miekg/dns,v1.1.72,declared,true,outside
+GO-2020-0008,CVE-2019-19794 GHSA-44r7-7p62-q3fr,github.com/miekg/dns,github.com/miekg/dns,v1.1.72,declared,true,outside
+GO-2020-0012,CVE-2020-9283 GHSA-ffhg-7mh4-33c4,golang.org/x/crypto,golang.org/x/crypto,v0.60.0,declared,true,outside
+GO-2020-0013,CVE-2017-3204 GHSA-xhjq-w7xm-p8qj,golang.org/x/crypto,golang.org/x/crypto,v0.60.0,declared,true,outside
+GO-2020-0014,CVE-2018-17846 GHSA-vfw5-hrgq-h5wf,golang.org/x/net,golang.org/x/net,v0.64.0,declared,true,outside
+GO-2020-0015,CVE-2020-14040 GHSA-5rcv-m4m3-hfh7,golang.org/x/text,golang.org/x/text,v0.44.0,declared,true,outside
+GO-2020-0017,CVE-2020-26160 GHSA-w73w-5m7g-f7qc,github.com/dgrijalva/jwt-go/v4,github.com/dgrijalva/jwt-go/v4,v4.0.0-preview1,declared,false,outside
+GO-2020-0028,CVE-2018-17419 GHSA-9jcx-pr2f-qvq5,github.com/miekg/dns,github.com/miekg/dns,v1.1.72,declared,true,outside
+GO-2021-0054,CVE-2020-36067 GHSA-p64j-r5f4-pwwx,github.com/tidwall/gjson,github.com/tidwall/gjson,v1.18.0,declared,false,outside
+GO-2021-0059,CVE-2020-35380 GHSA-w942-gw6m-p62c,github.com/tidwall/gjson,github.com/tidwall/gjson,v1.18.0,declared,false,outside
+GO-2021-0067,CVE-2021-27919,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2021-0068,CVE-2021-3115,toolchain,toolchain,v1.26.12,declared,false,outside
+GO-2021-0069,CVE-2020-28362,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2021-0078,CVE-2018-17075 GHSA-5p4h-3377-7w67,golang.org/x/net,golang.org/x/net,v0.64.0,declared,true,outside
+GO-2021-0113,CVE-2021-38561 GHSA-ppp9-7jff-5vj2,golang.org/x/text,golang.org/x/text,v0.44.0,declared,true,outside
+GO-2021-0142,CVE-2020-16845 GHSA-q6gq-997w-f55g,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2021-0154,CVE-2014-7189,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2021-0159,CVE-2015-5739 CVE-2015-5740 CVE-2015-5741,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2021-0160,CVE-2015-8618,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2021-0163,CVE-2016-3958,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2021-0172,CVE-2017-1000098,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2021-0178,CVE-2017-15042,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2021-0223,CVE-2020-14039,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2021-0224,CVE-2020-15586,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2021-0226,CVE-2020-24553,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2021-0227,CVE-2020-29652 GHSA-3vm4-22fp-5rfm,golang.org/x/crypto,golang.org/x/crypto,v0.60.0,declared,true,outside
+GO-2021-0234,CVE-2021-27918,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2021-0235,CVE-2021-3114,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2021-0238,CVE-2021-33194 GHSA-83g2-8m93-v3w7,golang.org/x/net,golang.org/x/net,v0.64.0,declared,true,outside
+GO-2021-0239,CVE-2021-33195,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2021-0240,CVE-2021-33196,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2021-0241,CVE-2021-33197,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2021-0242,CVE-2021-33198,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2021-0243,CVE-2021-34558,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2021-0245,CVE-2021-36221,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2021-0263,CVE-2021-41771,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2021-0264,CVE-2021-41772,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2021-0265,CVE-2021-42248 CVE-2021-42836 GHSA-c9gm-7rfj-8w5h GHSA-ppj4-34rq-v8j9,github.com/tidwall/gjson,github.com/tidwall/gjson,v1.18.0,declared,false,outside
+GO-2021-0317,CVE-2022-23772,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2021-0319,CVE-2022-23806,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2021-0347,CVE-2022-24921,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2021-0356,CVE-2022-27191 GHSA-8c26-wmh5-6g9v,golang.org/x/crypto,golang.org/x/crypto,v0.60.0,declared,true,outside
+GO-2022-0166,CVE-2016-3959,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2022-0171,CVE-2017-1000097,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2022-0177,CVE-2017-15041,toolchain,toolchain,v1.26.12,declared,false,outside
+GO-2022-0187,CVE-2017-8932,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2022-0189,CVE-2018-16873,toolchain,toolchain,v1.26.12,declared,false,outside
+GO-2022-0190,CVE-2018-16874,toolchain,toolchain,v1.26.12,declared,false,outside
+GO-2022-0191,CVE-2018-16875,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2022-0192,CVE-2018-17142 GHSA-2wp2-chmh-r934,golang.org/x/net,golang.org/x/net,v0.64.0,declared,true,outside
+GO-2022-0193,CVE-2018-17143 GHSA-fcf9-6fv2-fc5v,golang.org/x/net,golang.org/x/net,v0.64.0,declared,true,outside
+GO-2022-0197,CVE-2018-17847 CVE-2018-17848 GHSA-4r78-hx75-jjj2 GHSA-mv93-wvcp-7m7r,golang.org/x/net,golang.org/x/net,v0.64.0,declared,true,outside
+GO-2022-0201,CVE-2018-6574,toolchain,toolchain,v1.26.12,declared,false,outside
+GO-2022-0203,CVE-2018-7187,toolchain,toolchain,v1.26.12,declared,false,outside
+GO-2022-0209,CVE-2019-11840 GHSA-r5c5-pr8j-pfp7,golang.org/x/crypto,golang.org/x/crypto,v0.60.0,declared,true,outside
+GO-2022-0211,CVE-2019-14809,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2022-0212,CVE-2019-16276,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2022-0213,CVE-2019-17596,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2022-0217,CVE-2019-6486,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2022-0220,CVE-2019-9634,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2022-0229,CVE-2020-7919 GHSA-cjjc-xp8v-855w,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2022-0229,CVE-2020-7919 GHSA-cjjc-xp8v-855w,golang.org/x/crypto,golang.org/x/crypto,v0.60.0,declared,true,outside
+GO-2022-0233,CVE-2021-23409 GHSA-xcf7-q56x-78gh,github.com/pires/go-proxyproto,github.com/pires/go-proxyproto,v0.11.0,declared,true,outside
+GO-2022-0236,CVE-2021-31525 GHSA-h86h-8ppg-mxmh,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2022-0236,CVE-2021-31525 GHSA-h86h-8ppg-mxmh,golang.org/x/net,golang.org/x/net,v0.64.0,declared,true,outside
+GO-2022-0247,CVE-2021-38297,toolchain,toolchain,v1.26.12,declared,false,outside
+GO-2022-0273,CVE-2021-39293,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2022-0288,CVE-2021-44716 GHSA-vc3p-29h2-gpcp,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2022-0288,CVE-2021-44716 GHSA-vc3p-29h2-gpcp,golang.org/x/net,golang.org/x/net,v0.64.0,declared,true,outside
+GO-2022-0289,CVE-2021-44717,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2022-0318,CVE-2022-23773,toolchain,toolchain,v1.26.12,declared,false,outside
+GO-2022-0390,CVE-2022-24769 GHSA-2mm7-x5h6-5pvq,github.com/docker/docker,github.com/docker/docker,v28.5.2+incompatible,declared,false,outside
+GO-2022-0433,CVE-2022-24675,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2022-0434,CVE-2022-27536,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2022-0435,CVE-2022-28327,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2022-0475,CVE-2020-28366,toolchain,toolchain,v1.26.12,declared,false,outside
+GO-2022-0476,CVE-2020-28367,toolchain,toolchain,v1.26.12,declared,false,outside
+GO-2022-0477,CVE-2022-30634,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2022-0493,CVE-2022-29526 GHSA-p782-xgp4-8hr8,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2022-0493,CVE-2022-29526 GHSA-p782-xgp4-8hr8,golang.org/x/sys,golang.org/x/sys,v0.50.0,declared,true,outside
+GO-2022-0515,CVE-2022-1962,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2022-0520,CVE-2022-32148,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2022-0521,CVE-2022-28131,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2022-0522,CVE-2022-30632,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2022-0523,CVE-2022-30633,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2022-0524,CVE-2022-30631,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2022-0525,CVE-2022-1705,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2022-0526,CVE-2022-30635,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2022-0527,CVE-2022-30630,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2022-0531,CVE-2022-30629,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2022-0532,CVE-2022-30580,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2022-0533,CVE-2022-29804,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2022-0535,CVE-2020-0601,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2022-0536,CVE-2019-9512 CVE-2019-9514 GHSA-39qc-96h7-956f GHSA-hgr8-6h9x-f7q9,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2022-0536,CVE-2019-9512 CVE-2019-9514 GHSA-39qc-96h7-956f GHSA-hgr8-6h9x-f7q9,golang.org/x/net,golang.org/x/net,v0.64.0,declared,true,outside
+GO-2022-0537,CVE-2022-32189,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2022-0603,CVE-2022-28948 GHSA-hp87-p4gw-j4gq,gopkg.in/yaml.v3,gopkg.in/yaml.v3,v3.0.1,declared,true,outside
+GO-2022-0625,CVE-2014-6408 GHSA-44gg-pmqr-4669,github.com/docker/docker,github.com/docker/docker,v28.5.2+incompatible,declared,false,outside
+GO-2022-0630,CVE-2014-6407 GHSA-5qgp-p5jc-w2rm,github.com/docker/docker,github.com/docker/docker,v28.5.2+incompatible,declared,false,outside
+GO-2022-0636,CVE-2014-5277 GHSA-8w94-cf6g-c8mg,github.com/docker/docker,github.com/docker/docker,v28.5.2+incompatible,declared,false,outside
+GO-2022-0638,CVE-2015-3630 GHSA-8fvr-5rqf-3wwh,github.com/docker/docker,github.com/docker/docker,v28.5.2+incompatible,declared,false,outside
+GO-2022-0640,CVE-2014-9357 GHSA-997c-fj8j-rq5h,github.com/docker/docker,github.com/docker/docker,v28.5.2+incompatible,declared,false,outside
+GO-2022-0647,CVE-2015-3629 GHSA-g44j-7vp3-68cv,github.com/docker/docker,github.com/docker/docker,v28.5.2+incompatible,declared,false,outside
+GO-2022-0649,CVE-2015-3627 GHSA-g7v2-2qxx-wjrw,github.com/docker/docker,github.com/docker/docker,v28.5.2+incompatible,declared,false,outside
+GO-2022-0705,CVE-2014-9358 GHSA-qmmc-jppf-32wv,github.com/docker/docker,github.com/docker/docker,v28.5.2+incompatible,declared,false,outside
+GO-2022-0708,CVE-2015-3631 GHSA-v4h8-794j-g8mm,github.com/docker/docker,github.com/docker/docker,v28.5.2+incompatible,declared,false,outside
+GO-2022-0751,CVE-2014-9356 GHSA-vj3f-3286-r4pf,github.com/docker/docker,github.com/docker/docker,v28.5.2+incompatible,declared,false,outside
+GO-2022-0752,CVE-2014-3499 GHSA-wxj3-qwv4-cvfm,github.com/docker/docker,github.com/docker/docker,v28.5.2+incompatible,declared,false,outside
+GO-2022-0761,CVE-2016-5386,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2022-0957,CVE-2020-36066 GHSA-wjm3-fq3r-5x46,github.com/tidwall/gjson,github.com/tidwall/gjson,v1.18.0,declared,false,outside
+GO-2022-0968,CVE-2021-43565 GHSA-gwc9-m7rh-j2ww,golang.org/x/crypto,golang.org/x/crypto,v0.60.0,declared,true,outside
+GO-2022-0969,CVE-2022-27664 GHSA-69cg-p879-7622,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2022-0969,CVE-2022-27664 GHSA-69cg-p879-7622,golang.org/x/net,golang.org/x/net,v0.64.0,declared,true,outside
+GO-2022-0985,CVE-2022-36109 GHSA-rc4r-wh2q-q6c4,github.com/docker/docker,github.com/docker/docker,v28.5.2+incompatible,declared,false,outside
+GO-2022-0988,CVE-2022-32190,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2022-1037,CVE-2022-2879,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2022-1038,CVE-2022-2880,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2022-1039,CVE-2022-41715,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2022-1059,CVE-2022-32149 GHSA-69ch-w2m2-3vjp,golang.org/x/text,golang.org/x/text,v0.44.0,declared,true,outside
+GO-2022-1095,CVE-2022-41716,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2022-1107,GHSA-vp35-85q5-9f25,github.com/docker/docker,github.com/docker/docker,v28.5.2+incompatible,declared,false,outside
+GO-2022-1143,CVE-2022-41720,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2022-1144,CVE-2022-41717 GHSA-xrjj-mj9h-534m,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2022-1144,CVE-2022-41717 GHSA-xrjj-mj9h-534m,golang.org/x/net,golang.org/x/net,v0.64.0,declared,true,outside
+GO-2023-1495,CVE-2022-41721 GHSA-fxg5-wq6x-vr4w,golang.org/x/net,golang.org/x/net,v0.64.0,declared,true,outside
+GO-2023-1546,CVE-2023-25151 GHSA-5r5m-65gx-7vrh,go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp,go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp,v0.69.0,declared,false,outside
+GO-2023-1568,CVE-2022-41722,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2023-1569,CVE-2022-41725,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2023-1570,CVE-2022-41724,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2023-1571,CVE-2022-41723 GHSA-vvpx-j8f3-3w6h,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2023-1571,CVE-2022-41723 GHSA-vvpx-j8f3-3w6h,golang.org/x/net,golang.org/x/net,v0.64.0,declared,true,outside
+GO-2023-1621,CVE-2023-24532,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2023-1631,CVE-2023-24535 GHSA-hw7c-3rfg-p46j,google.golang.org/protobuf,google.golang.org/protobuf,v1.36.11,declared,true,outside
+GO-2023-1699,CVE-2023-28840 GHSA-232p-vwff-86mp,github.com/docker/docker,github.com/docker/docker,v28.5.2+incompatible,declared,false,outside
+GO-2023-1700,CVE-2023-28841 GHSA-33pg-m6jh-5237,github.com/docker/docker,github.com/docker/docker,v28.5.2+incompatible,declared,false,outside
+GO-2023-1701,CVE-2023-28842 GHSA-6wrf-mxfj-pf5p,github.com/docker/docker,github.com/docker/docker,v28.5.2+incompatible,declared,false,outside
+GO-2023-1702,CVE-2023-24537,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2023-1703,CVE-2023-24538,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2023-1704,CVE-2023-24534,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2023-1705,CVE-2023-24536,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2023-1751,CVE-2023-24539,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2023-1752,CVE-2023-24540,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2023-1753,CVE-2023-29400,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2023-1765,CVE-2023-1732 GHSA-2q89-485c-9j2x,github.com/cloudflare/circl,github.com/cloudflare/circl,v1.6.4,declared,true,outside
+GO-2023-1839,CVE-2023-29402,toolchain,toolchain,v1.26.12,declared,false,outside
+GO-2023-1840,CVE-2023-29403,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2023-1841,CVE-2023-29404,toolchain,toolchain,v1.26.12,declared,false,outside
+GO-2023-1842,CVE-2023-29405,toolchain,toolchain,v1.26.12,declared,false,outside
+GO-2023-1878,CVE-2023-29406,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2023-1987,CVE-2023-29409,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2023-1988,CVE-2023-3978 GHSA-2wrh-6pvc-2jm9,golang.org/x/net,golang.org/x/net,v0.64.0,declared,true,outside
+GO-2023-1992,CVE-2019-11841 GHSA-x3jr-pf6g-c48f,golang.org/x/crypto,golang.org/x/crypto,v0.60.0,declared,true,outside
+GO-2023-2041,CVE-2023-39318,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2023-2042,CVE-2023-39320,toolchain,toolchain,v1.26.12,declared,false,outside
+GO-2023-2043,CVE-2023-39319,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2023-2044,CVE-2023-39321,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2023-2045,CVE-2023-39322,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2023-2077,CVE-2023-43644 GHSA-r5hm-mp3j-285g,github.com/sagernet/sing,github.com/sagernet/sing,v0.9.7-0.20261127131305-db09250ecaed,base-only,true,outside
+GO-2023-2095,CVE-2023-39323,toolchain,toolchain,v1.26.12,declared,false,outside
+GO-2023-2102,CVE-2023-39325 GHSA-4374-p667-p6c8,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2023-2102,CVE-2023-39325 GHSA-4374-p667-p6c8,golang.org/x/net,golang.org/x/net,v0.64.0,declared,true,outside
+GO-2023-2113,CVE-2023-45142 GHSA-rcjv-mgp8-qvmr,go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp,go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp,v0.69.0,declared,false,outside
+GO-2023-2153,GHSA-m425-mq94-257g,google.golang.org/grpc,google.golang.org/grpc,v1.83.2,declared,true,outside
+GO-2023-2160,CVE-2023-46239 GHSA-3q6m-v84f-6p9h,github.com/quic-go/quic-go,github.com/quic-go/quic-go,v0.60.0,declared,true,outside
+GO-2023-2185,CVE-2023-45283,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2023-2185,CVE-2023-45283,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2023-2186,CVE-2023-45284,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2023-2375,CVE-2023-45287,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2023-2382,CVE-2023-39326,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2023-2383,CVE-2023-45285,toolchain,toolchain,v1.26.12,declared,false,outside
+GO-2023-2402,CVE-2023-48795 GHSA-45x7-px36-x8w8,golang.org/x/crypto,golang.org/x/crypto,v0.60.0,declared,true,outside
+GO-2024-2453,GHSA-9763-4f94-gfch,github.com/cloudflare/circl,github.com/cloudflare/circl,v1.6.4,declared,true,outside
+GO-2024-2459,CVE-2023-49295 GHSA-ppxx-5m9h-6vxf,github.com/quic-go/quic-go,github.com/quic-go/quic-go,v0.60.0,declared,true,outside
+GO-2024-2500,CVE-2021-41091 GHSA-3fwx-pjgw-3558,github.com/docker/docker,github.com/docker/docker,v28.5.2+incompatible,declared,false,outside
+GO-2024-2512,CVE-2024-24557 GHSA-xw73-rw38-6vjc,github.com/docker/docker,github.com/docker/docker,v28.5.2+incompatible,declared,false,outside
+GO-2024-2521,CVE-2019-14271 GHSA-v2cv-wwxq-qq97,github.com/docker/docker,github.com/docker/docker,v28.5.2+incompatible,declared,false,outside
+GO-2024-2567,GHSA-fqpg-rq76-99pq,github.com/jackc/pgx/v5,github.com/jackc/pgx/v5,v5.9.2,declared,false,outside
+GO-2024-2598,CVE-2024-24783,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2024-2599,CVE-2023-45290,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2024-2600,CVE-2023-45289,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2024-2606,CVE-2024-27304 GHSA-7jwh-3vrq-q3m8 GHSA-mrww-27vc-gghv,github.com/jackc/pgx/v5,github.com/jackc/pgx/v5,v5.9.2,declared,false,outside
+GO-2024-2609,CVE-2024-24784,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2024-2610,CVE-2024-24785,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2024-2611,CVE-2024-24786 GHSA-8r3f-844c-mc37,google.golang.org/protobuf,google.golang.org/protobuf,v1.36.11,declared,true,outside
+GO-2024-2631,CVE-2024-28180 GHSA-c5q2-7r4c-mv6g,github.com/go-jose/go-jose/v4,github.com/go-jose/go-jose/v4,v4.1.6,declared,false,outside
+GO-2024-2659,CVE-2024-29018 GHSA-mq39-4gv4-mvpx,github.com/docker/docker,github.com/docker/docker,v28.5.2+incompatible,declared,false,outside
+GO-2024-2682,CVE-2024-22189 GHSA-c33x-xqrf-c478,github.com/quic-go/quic-go,github.com/quic-go/quic-go,v0.60.0,declared,true,outside
+GO-2024-2687,CVE-2023-45288 GHSA-4v7x-pqxf-cx7m,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2024-2687,CVE-2023-45288 GHSA-4v7x-pqxf-cx7m,golang.org/x/net,golang.org/x/net,v0.64.0,declared,true,outside
+GO-2024-2737,CVE-2024-32473 GHSA-x84c-p2g9-rqv9,github.com/docker/docker,github.com/docker/docker,v28.5.2+incompatible,declared,false,outside
+GO-2024-2824,CVE-2024-24788,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2024-2825,CVE-2024-24787,toolchain,toolchain,v1.26.12,declared,false,outside
+GO-2024-2887,CVE-2024-24790,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2024-2888,CVE-2024-24789,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2024-2913,CVE-2021-41089 GHSA-v994-f8vw-g7j4,github.com/docker/docker,github.com/docker/docker,v28.5.2+incompatible,declared,false,outside
+GO-2024-2914,GHSA-xmmx-7jpf-fx42,github.com/docker/docker,github.com/docker/docker,v28.5.2+incompatible,declared,false,outside
+GO-2024-2961,CVE-2022-30636,golang.org/x/crypto,golang.org/x/crypto,v0.60.0,declared,true,outside
+GO-2024-2962,CVE-2023-24531,toolchain,toolchain,v1.26.12,declared,false,outside
+GO-2024-2963,CVE-2024-24791,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2024-2977,CVE-2024-6284 GHSA-qjvf-8748-9w7h,github.com/google/nftables,github.com/google/nftables,v0.2.1-0.20240414091927-5e242ec57806,declared,false,outside
+GO-2024-2978,GHSA-xr7q-jx4m-x55m,google.golang.org/grpc,google.golang.org/grpc,v1.83.2,declared,true,outside
+GO-2024-3005,CVE-2024-41110,github.com/docker/docker,github.com/docker/docker,v28.5.2+incompatible,declared,false,outside
+GO-2024-3105,CVE-2024-34155,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2024-3106,CVE-2024-34156,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2024-3107,CVE-2024-34158,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2024-3302,CVE-2024-53259 GHSA-px8v-pp82-rcvr,github.com/quic-go/quic-go,github.com/quic-go/quic-go,v0.60.0,declared,true,outside
+GO-2024-3321,CVE-2024-45337 GHSA-v778-237x-gjrc,golang.org/x/crypto,golang.org/x/crypto,v0.60.0,declared,true,outside
+GO-2024-3333,CVE-2024-45338 GHSA-w32m-9786-jp63,golang.org/x/net,golang.org/x/net,v0.64.0,declared,true,outside
+GO-2024-3344,GHSA-32gq-x56h-299c,filippo.io/age,filippo.io/age,v1.3.1,declared,false,outside
+GO-2025-3373,CVE-2024-45341,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2025-3383,CVE-2024-45340,toolchain,toolchain,v1.26.12,declared,false,outside
+GO-2025-3420,CVE-2024-45336,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2025-3421,CVE-2025-22865,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2025-3428,CVE-2025-22867,toolchain,toolchain,v1.26.12,declared,false,outside
+GO-2025-3447,CVE-2025-22866,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2025-3485,CVE-2025-27144 GHSA-c6gw-w398-hv78,github.com/go-jose/go-jose/v4,github.com/go-jose/go-jose/v4,v4.1.6,declared,false,outside
+GO-2025-3487,CVE-2025-22869,golang.org/x/crypto,golang.org/x/crypto,v0.60.0,declared,true,outside
+GO-2025-3488,CVE-2025-22868,golang.org/x/oauth2,golang.org/x/oauth2,v0.36.0,declared,false,outside
+GO-2025-3503,CVE-2025-22870 GHSA-qxp5-gwg8-xv66,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2025-3503,CVE-2025-22870 GHSA-qxp5-gwg8-xv66,golang.org/x/net,golang.org/x/net,v0.64.0,declared,true,outside
+GO-2025-3540,CVE-2025-29923 GHSA-92cp-5422-2mw7,github.com/redis/go-redis/v9,github.com/redis/go-redis/v9,v9.8.0,declared,true,outside
+GO-2025-3540,CVE-2025-29923 GHSA-92cp-5422-2mw7,github.com/redis/go-redis/v9,github.com/redis/go-redis/v9,v9.8.0,declared,true,outside
+GO-2025-3540,CVE-2025-29923 GHSA-92cp-5422-2mw7,github.com/redis/go-redis/v9,github.com/redis/go-redis/v9,v9.8.0,declared,true,outside
+GO-2025-3563,CVE-2025-22871,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2025-3595,CVE-2025-22872,golang.org/x/net,golang.org/x/net,v0.64.0,declared,true,outside
+GO-2025-3638,GHSA-pmc3-p9hx-jq96,github.com/refraction-networking/utls,github.com/refraction-networking/utls,v1.8.2,declared,false,outside
+GO-2025-3735,CVE-2025-29785 GHSA-j972-j939-p2v3,github.com/quic-go/quic-go,github.com/quic-go/quic-go,v0.60.0,declared,true,outside
+GO-2025-3748,CVE-2025-49140 GHSA-f26w-gh5m-qq77,github.com/pion/interceptor,github.com/pion/interceptor,v0.1.44,declared,false,outside
+GO-2025-3749,CVE-2025-22874,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2025-3750,CVE-2025-0913,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2025-3751,CVE-2025-4673,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2025-3754,GHSA-2x5j-vhc8-9cwm,github.com/cloudflare/circl,github.com/cloudflare/circl,v1.6.4,declared,true,outside
+GO-2025-3770,GHSA-vrw8-fxc6-2r93,github.com/go-chi/chi/v5,github.com/go-chi/chi/v5,v5.5.0,declared,true,outside
+GO-2025-3828,CVE-2025-4674 CVE-2025-4674,toolchain,toolchain,v1.26.12,declared,false,outside
+GO-2025-3829,CVE-2025-54410 GHSA-4vq8-7jfc-9cvp,github.com/docker/docker,github.com/docker/docker,v28.5.2+incompatible,declared,false,outside
+GO-2025-3830,CVE-2025-54388 GHSA-x4rx-4gw3-53p4,github.com/docker/docker,github.com/docker/docker,v28.5.2+incompatible,declared,false,outside
+GO-2025-3849,CVE-2025-47907,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2025-3955,CVE-2025-47910 CVE-2025-47910,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2025-3956,CVE-2025-47906 CVE-2025-47906,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2025-4006,CVE-2025-61725 CVE-2025-61725,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2025-4007,CVE-2025-58187 CVE-2025-58187,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2025-4008,CVE-2025-58189 CVE-2025-58189,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2025-4009,CVE-2025-61723 CVE-2025-61723,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2025-4010,CVE-2025-47912 CVE-2025-47912,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2025-4011,CVE-2025-58185 CVE-2025-58185,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2025-4012,CVE-2025-58186 CVE-2025-58186,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2025-4013,CVE-2025-58188 CVE-2025-58188,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2025-4014,CVE-2025-58183 CVE-2025-58183,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2025-4015,CVE-2025-61724 CVE-2025-61724,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2025-4017,CVE-2025-59530 GHSA-47m2-4cr7-mhcw,github.com/quic-go/quic-go,github.com/quic-go/quic-go,v0.60.0,declared,true,outside
+GO-2025-4116,CVE-2025-47913,golang.org/x/crypto,golang.org/x/crypto,v0.60.0,declared,true,outside
+GO-2025-4134,CVE-2025-58181 GHSA-j5w8-q4qc-rx2x,golang.org/x/crypto,golang.org/x/crypto,v0.60.0,declared,true,outside
+GO-2025-4135,CVE-2025-47914 GHSA-f6x5-jh6r-wrfv,golang.org/x/crypto,golang.org/x/crypto,v0.60.0,declared,true,outside
+GO-2025-4155,CVE-2025-61729 CVE-2025-61729,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2025-4175,CVE-2025-61727,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2025-4233,CVE-2025-64702 GHSA-g754-hx8w-x2g6,github.com/quic-go/quic-go,github.com/quic-go/quic-go,v0.60.0,declared,true,outside
+GO-2026-4316,GHSA-mqqf-5wvp-8fh8,github.com/go-chi/chi/v5,github.com/go-chi/chi/v5,v5.5.0,declared,true,outside
+GO-2026-4337,CVE-2025-68121,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2026-4338,CVE-2025-68119 CVE-2025-68119,toolchain,toolchain,v1.26.12,declared,false,outside
+GO-2026-4339,CVE-2025-61731 CVE-2025-61731,toolchain,toolchain,v1.26.12,declared,false,outside
+GO-2026-4340,CVE-2025-61730 CVE-2025-61730,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2026-4341,CVE-2025-61726 CVE-2025-61726,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2026-4342,CVE-2025-61728 CVE-2025-61728,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2026-4394,CVE-2026-24051 GHSA-9h8m-3fm2-qjrq,go.opentelemetry.io/otel/sdk,go.opentelemetry.io/otel,v1.44.0,declared,false,path-outside
+GO-2026-4403,CVE-2025-22873,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2026-4433,CVE-2025-61732,toolchain,toolchain,v1.26.12,declared,false,outside
+GO-2026-4440,CVE-2025-47911,golang.org/x/net,golang.org/x/net,v0.64.0,declared,true,outside
+GO-2026-4441,CVE-2025-58190,golang.org/x/net,golang.org/x/net,v0.64.0,declared,true,outside
+GO-2026-4479,CVE-2026-26014 GHSA-9f3f-wv7r-qc8r,github.com/pion/dtls/v3,github.com/pion/dtls/v3,v3.1.14,declared,false,outside
+GO-2026-4503,CVE-2026-26958,filippo.io/edwards25519,filippo.io/edwards25519,v1.2.0,declared,false,outside
+GO-2026-4509,CVE-2026-27017 GHSA-7m29-f4hw-g2vx,github.com/refraction-networking/utls,github.com/refraction-networking/utls,v1.8.2,declared,false,outside
+GO-2026-4512,CVE-2026-26995 GHSA-rrxv-pmq9-x67r,github.com/refraction-networking/utls,github.com/refraction-networking/utls,v1.8.2,declared,false,outside
+GO-2026-4550,CVE-2026-1229 GHSA-q9hv-hpm4-hj6x,github.com/cloudflare/circl,github.com/cloudflare/circl,v1.6.4,declared,true,outside
+GO-2026-4559,CVE-2026-27141,golang.org/x/net,golang.org/x/net,v0.64.0,declared,true,outside
+GO-2026-4599,CVE-2026-27137,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2026-4600,CVE-2026-27138,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2026-4601,CVE-2026-25679,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2026-4602,CVE-2026-27139,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2026-4603,CVE-2026-27142,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2026-4762,CVE-2026-33186 GHSA-p77j-4mvh-x3m3,google.golang.org/grpc,google.golang.org/grpc,v1.83.2,declared,true,outside
+GO-2026-4771,CVE-2026-33815 GHSA-xgrm-4fwx-7qm8,github.com/jackc/pgx/v5,github.com/jackc/pgx/v5,v5.9.2,declared,false,outside
+GO-2026-4772,CVE-2026-33816 GHSA-9jj7-4m8r-rfcm,github.com/jackc/pgx/v5,github.com/jackc/pgx/v5,v5.9.2,declared,false,outside
+GO-2026-4864,CVE-2026-32282,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2026-4865,CVE-2026-32289,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2026-4866,CVE-2026-33810,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2026-4867,CVE-2026-27144,toolchain,toolchain,v1.26.12,declared,false,outside
+GO-2026-4868,CVE-2026-27143,toolchain,toolchain,v1.26.12,declared,false,outside
+GO-2026-4869,CVE-2026-32288,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2026-4870,CVE-2026-32283,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2026-4871,CVE-2026-27140,toolchain,toolchain,v1.26.12,declared,false,outside
+GO-2026-4883,CVE-2026-33997 GHSA-pxq6-2prw-chj9,github.com/docker/docker,github.com/docker/docker,v28.5.2+incompatible,declared,false,in_range
+GO-2026-4887,CVE-2026-34040 GHSA-x744-4wpc-v9h2,github.com/docker/docker,github.com/docker/docker,v28.5.2+incompatible,declared,false,in_range
+GO-2026-4918,CVE-2026-33814,golang.org/x/net,golang.org/x/net,v0.64.0,declared,true,outside
+GO-2026-4918,CVE-2026-33814,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2026-4945,CVE-2026-34986 GHSA-78h2-9frx-2jm8,github.com/go-jose/go-jose/v4,github.com/go-jose/go-jose/v4,v4.1.6,declared,false,outside
+GO-2026-4946,CVE-2026-32281,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2026-4947,CVE-2026-32280,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2026-4970,CVE-2026-39822,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2026-4971,CVE-2026-39836,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2026-4976,CVE-2026-39825,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2026-4977,CVE-2026-42499,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2026-4978,CVE-2026-39819,toolchain,toolchain,v1.26.12,declared,false,outside
+GO-2026-4979,CVE-2026-39817,toolchain,toolchain,v1.26.12,declared,false,outside
+GO-2026-4980,CVE-2026-39826,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2026-4981,CVE-2026-33811,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2026-4982,CVE-2026-39823,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2026-4984,CVE-2026-42501,toolchain,toolchain,v1.26.12,declared,false,outside
+GO-2026-4985,CVE-2026-39882 GHSA-w8rr-5gcm-pp58,go.opentelemetry.io/otel/exporters/otlp/otlplog/otlploghttp,go.opentelemetry.io/otel,v1.44.0,declared,false,path-outside
+GO-2026-4985,CVE-2026-39882 GHSA-w8rr-5gcm-pp58,go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetrichttp,go.opentelemetry.io/otel,v1.44.0,declared,false,path-outside
+GO-2026-4985,CVE-2026-39882 GHSA-w8rr-5gcm-pp58,go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp,go.opentelemetry.io/otel,v1.44.0,declared,false,path-outside
+GO-2026-4986,CVE-2026-39820,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2026-5004,CVE-2026-41889 GHSA-j88v-2chj-qfwx,github.com/jackc/pgx/v5,github.com/jackc/pgx/v5,v5.9.2,declared,false,outside
+GO-2026-5005,CVE-2026-39833 GHSA-jppx-rxg9-jmrx,golang.org/x/crypto,golang.org/x/crypto,v0.60.0,declared,true,outside
+GO-2026-5006,CVE-2026-39832 GHSA-f5wc-c3c7-36mc,golang.org/x/crypto,golang.org/x/crypto,v0.60.0,declared,true,outside
+GO-2026-5013,CVE-2026-46597,golang.org/x/crypto,golang.org/x/crypto,v0.60.0,declared,true,outside
+GO-2026-5014,CVE-2026-39828,golang.org/x/crypto,golang.org/x/crypto,v0.60.0,declared,true,outside
+GO-2026-5015,CVE-2026-39835,golang.org/x/crypto,golang.org/x/crypto,v0.60.0,declared,true,outside
+GO-2026-5016,CVE-2026-39827,golang.org/x/crypto,golang.org/x/crypto,v0.60.0,declared,true,outside
+GO-2026-5017,CVE-2026-39830,golang.org/x/crypto,golang.org/x/crypto,v0.60.0,declared,true,outside
+GO-2026-5018,CVE-2026-39829,golang.org/x/crypto,golang.org/x/crypto,v0.60.0,declared,true,outside
+GO-2026-5019,CVE-2026-39831,golang.org/x/crypto,golang.org/x/crypto,v0.60.0,declared,true,outside
+GO-2026-5020,CVE-2026-39834,golang.org/x/crypto,golang.org/x/crypto,v0.60.0,declared,true,outside
+GO-2026-5021,CVE-2026-42508 GHSA-5cgq-3rg8-m6cv,golang.org/x/crypto,golang.org/x/crypto,v0.60.0,declared,true,outside
+GO-2026-5023,CVE-2026-46595 GHSA-x527-x647-q7gg,golang.org/x/crypto,golang.org/x/crypto,v0.60.0,declared,true,outside
+GO-2026-5024,CVE-2026-39824,golang.org/x/sys,golang.org/x/sys,v0.50.0,declared,true,outside
+GO-2026-5025,CVE-2026-42506,golang.org/x/net,golang.org/x/net,v0.64.0,declared,true,outside
+GO-2026-5026,CVE-2026-39821,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2026-5026,CVE-2026-39821,golang.org/x/net,golang.org/x/net,v0.64.0,declared,true,outside
+GO-2026-5027,CVE-2026-42502,golang.org/x/net,golang.org/x/net,v0.64.0,declared,true,outside
+GO-2026-5028,CVE-2026-25680,golang.org/x/net,golang.org/x/net,v0.64.0,declared,true,outside
+GO-2026-5029,CVE-2026-25681,golang.org/x/net,golang.org/x/net,v0.64.0,declared,true,outside
+GO-2026-5030,CVE-2026-27136,golang.org/x/net,golang.org/x/net,v0.64.0,declared,true,outside
+GO-2026-5033,CVE-2026-46598,golang.org/x/crypto,golang.org/x/crypto,v0.60.0,declared,true,outside
+GO-2026-5037,CVE-2026-27145,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2026-5038,CVE-2026-42504,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2026-5039,CVE-2026-42507,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2026-5158,CVE-2026-41178 GHSA-5wrp-cwcj-q835,go.opentelemetry.io/otel,go.opentelemetry.io/otel,v1.44.0,declared,false,outside
+GO-2026-5281,CVE-2026-45287 GHSA-995v-fvrw-c78m,go.opentelemetry.io/otel/schema,go.opentelemetry.io/otel,v1.44.0,declared,false,path-outside
+GO-2026-5426,CVE-2026-39883 GHSA-hfvc-g4fc-pqhx,go.opentelemetry.io/otel/sdk,go.opentelemetry.io/otel,v1.44.0,declared,false,path-outside
+GO-2026-5506,CVE-2026-29181 GHSA-mh2q-q3fh-2475,go.opentelemetry.io/otel,go.opentelemetry.io/otel,v1.44.0,declared,false,outside
+GO-2026-5617,CVE-2026-42306 GHSA-rg2x-37c3-w2rh,github.com/docker/docker,github.com/docker/docker,v28.5.2+incompatible,declared,false,in_range
+GO-2026-5668,CVE-2026-41568 GHSA-vp62-88p7-qqf5,github.com/docker/docker,github.com/docker/docker,v28.5.2+incompatible,declared,false,in_range
+GO-2026-5676,CVE-2026-40898 GHSA-vvgj-x9jq-8cj9,github.com/quic-go/quic-go,github.com/quic-go/quic-go,v0.60.0,declared,true,outside
+GO-2026-5746,CVE-2026-41567 GHSA-x86f-5xw2-fm2r,github.com/docker/docker,github.com/docker/docker,v28.5.2+incompatible,declared,false,in_range
+GO-2026-5774,GHSA-3fxj-6jh8-hvhx,github.com/go-chi/chi/v5,github.com/go-chi/chi/v5,v5.5.0,declared,true,outside
+GO-2026-5775,GHSA-9g5q-2w5x-hmxf,github.com/go-chi/chi/v5,github.com/go-chi/chi/v5,v5.5.0,declared,true,outside
+GO-2026-5777,GHSA-rjr7-jggh-pgcp,github.com/go-chi/chi/v5,github.com/go-chi/chi/v5,v5.5.0,declared,true,outside
+GO-2026-5841,GHSA-259r-337f-4rfw,github.com/klauspost/compress,github.com/klauspost/compress,v1.20.2,declared,true,outside
+GO-2026-5856,CVE-2026-42505,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2026-5932,,golang.org/x/crypto,golang.org/x/crypto,v0.60.0,declared,true,outside
+GO-2026-5932,,golang.org/x/crypto/openpgp,golang.org/x/crypto,v0.60.0,declared,true,path-in_range
+GO-2026-5942,CVE-2026-46600,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2026-5942,CVE-2026-46600,golang.org/x/net,golang.org/x/net,v0.64.0,declared,true,outside
+GO-2026-5970,CVE-2026-56852,golang.org/x/text,golang.org/x/text,v0.44.0,declared,true,outside
+GO-2026-5972,CVE-2026-33818,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2026-6061,GHSA-hrxh-6v49-42gf,google.golang.org/grpc,google.golang.org/grpc,v1.83.2,declared,true,outside
+GO-2026-6088,CVE-2026-56859,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2026-6089,CVE-2026-56853,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2026-6090,CVE-2026-56862,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2026-6091,CVE-2026-56858,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2026-6163,CVE-2026-54909 GHSA-34rh-wp3j-6cxc,github.com/pion/stun/v3,github.com/pion/stun/v3,v3.1.5,declared,false,outside
+GO-2026-6165,CVE-2026-54908 GHSA-wg4g-wm44-ch5j,github.com/pion/dtls/v3,github.com/pion/dtls/v3,v3.1.14,declared,false,outside
+GO-2026-6179,CVE-2026-56865,toolchain,toolchain,v1.26.12,declared,false,outside
+GO-2026-6179,CVE-2026-56865,golang.org/x/mod,golang.org/x/mod,v0.42.0,declared,true,outside
+GO-2026-6180,CVE-2026-56864,toolchain,toolchain,v1.26.12,declared,false,outside
+GO-2026-6180,CVE-2026-56864,golang.org/x/mod,golang.org/x/mod,v0.42.0,declared,true,outside
+GO-2026-6218,CVE-2026-56860,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2026-6237,GHSA-jp3c-6v3g-mpxv,github.com/insomniacslk/dhcp,github.com/insomniacslk/dhcp,v0.0.0-20260719225207-c76316d4aa82,declared,true,outside
+GO-2026-6258,CVE-2026-45404 GHSA-42cj-99w8-cp2p,go.opentelemetry.io/otel/bridge/opentracing,go.opentelemetry.io/otel,v1.44.0,declared,false,path-in_range
+GO-2026-6303,CVE-2026-56854,golang.org/x/crypto,golang.org/x/crypto,v0.60.0,declared,true,outside
+GO-2026-6348,CVE-2026-84304 GHSA-vp52-pcj8-j9qc,google.golang.org/grpc,google.golang.org/grpc,v1.83.2,declared,true,outside
+GO-2026-6354,CVE-2026-78662,golang.org/x/crypto,golang.org/x/crypto,v0.60.0,declared,true,outside
+GO-2026-6355,CVE-2026-56855,golang.org/x/crypto,golang.org/x/crypto,v0.60.0,declared,true,outside
+GO-2026-6441,CVE-2026-84303 GHSA-qc2q-p7wx-3px3,google.golang.org/grpc,google.golang.org/grpc,v1.83.2,declared,true,outside
+GO-2026-6443,CVE-2026-84445 GHSA-2v4p-qf9q-27wj,google.golang.org/grpc,google.golang.org/grpc,v1.83.2,declared,true,outside
+GO-2026-6505,CVE-2026-81870 GHSA-8wmf-6v46-5gfg,go.opentelemetry.io/otel/exporters/otlp/otlptrace,go.opentelemetry.io/otel,v1.44.0,declared,false,path-in_range
+GO-2026-6505,CVE-2026-81870 GHSA-8wmf-6v46-5gfg,go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracegrpc,go.opentelemetry.io/otel,v1.44.0,declared,false,path-in_range
+GO-2026-6505,CVE-2026-81870 GHSA-8wmf-6v46-5gfg,go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp,go.opentelemetry.io/otel,v1.44.0,declared,false,path-in_range
+GO-2026-6505,CVE-2026-81870 GHSA-8wmf-6v46-5gfg,go.opentelemetry.io/otel/exporters/zipkin,go.opentelemetry.io/otel,v1.44.0,declared,false,path-in_range
+GO-2026-6505,CVE-2026-81870 GHSA-8wmf-6v46-5gfg,go.opentelemetry.io/otel/sdk,go.opentelemetry.io/otel,v1.44.0,declared,false,path-in_range
+GO-2026-6508,CVE-2026-81871 GHSA-w34q-cm8f-9c5x,go.opentelemetry.io/otel/exporters/otlp/otlplog/otlploggrpc,go.opentelemetry.io/otel,v1.44.0,declared,false,path-outside
+GO-2026-6599,CVE-2026-94448,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2026-6600,CVE-2026-97030,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2026-6601,CVE-2026-94444,toolchain,toolchain,v1.26.12,declared,false,outside
+GO-2026-6602,CVE-2026-94447,toolchain,toolchain,v1.26.12,declared,false,outside
+GO-2026-6603,CVE-2026-78659,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2026-6603,CVE-2026-78659,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2026-6603,CVE-2026-78659,golang.org/x/net,golang.org/x/net,v0.64.0,declared,true,outside
+GO-2026-6604,CVE-2026-56857,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2026-6605,CVE-2026-56866,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2026-6607,CVE-2026-97031,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2026-6608,CVE-2026-94440,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2026-6609,CVE-2026-78667,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2026-6610,CVE-2026-78660,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2026-6610,CVE-2026-78660,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2026-6610,CVE-2026-78660,golang.org/x/net,golang.org/x/net,v0.64.0,declared,true,outside
+GO-2026-6611,CVE-2026-78669,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2026-6611,CVE-2026-78669,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2026-6611,CVE-2026-78669,golang.org/x/net,golang.org/x/net,v0.64.0,declared,true,outside
+GO-2026-6612,CVE-2026-78663,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2026-6612,CVE-2026-78663,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2026-6612,CVE-2026-78663,golang.org/x/net,golang.org/x/net,v0.64.0,declared,true,outside
+GO-2026-6613,CVE-2026-94439,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2026-6615,CVE-2026-81872 GHSA-hjf4-fphr-2h65,go.opentelemetry.io/otel/sdk/log,go.opentelemetry.io/otel,v1.44.0,declared,false,path-outside
+GO-2026-6616,CVE-2026-81869 GHSA-p9f8-wvj8-2fg8,go.opentelemetry.io/otel/sdk,go.opentelemetry.io/otel,v1.44.0,declared,false,path-outside
+GO-2026-6617,CVE-2026-97032,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2026-6617,CVE-2026-97032,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2026-6617,CVE-2026-97032,golang.org/x/net,golang.org/x/net,v0.64.0,declared,true,outside
+GO-2026-6629,CVE-2026-56851,golang.org/x/text,golang.org/x/text,v0.44.0,declared,true,outside
+GO-2026-6809,CVE-2026-111943,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2026-6810,GHSA-mgcc-cww5-fp2q,github.com/go-jose/go-jose/v4,github.com/go-jose/go-jose/v4,v4.1.6,declared,false,outside
+GO-2026-6811,GHSA-4w3g-jfj2-cw2q,github.com/go-jose/go-jose/v4,github.com/go-jose/go-jose/v4,v4.1.6,declared,false,outside
+GO-2026-6812,GHSA-vvm8-gf78-28g4,github.com/go-jose/go-jose/v4,github.com/go-jose/go-jose/v4,v4.1.6,declared,false,outside
+GO-2026-6813,GHSA-6mp9-8xrw-74r4,github.com/go-jose/go-jose/v4,github.com/go-jose/go-jose/v4,v4.1.6,declared,false,outside
+GO-2026-6823,GHSA-j6qf-3m9c-vwj3,github.com/go-chi/chi/v5,github.com/go-chi/chi/v5,v5.5.0,declared,true,outside
+GO-2026-6824,GHSA-rqrp-8cg2-5958,github.com/go-chi/chi/v5,github.com/go-chi/chi/v5,v5.5.0,declared,true,outside
+GO-2026-6848,CVE-2026-97043,toolchain,toolchain,v1.26.12,declared,false,outside
+GO-2026-6849,CVE-2026-97042,toolchain,toolchain,v1.26.12,declared,false,outside
+GO-2026-6850,CVE-2026-97041,toolchain,toolchain,v1.26.12,declared,false,outside
+GO-2026-6851,CVE-2026-97040,toolchain,toolchain,v1.26.12,declared,false,outside
+GO-2026-6852,CVE-2026-97039,toolchain,toolchain,v1.26.12,declared,false,outside
+GO-2026-6853,CVE-2026-97038,toolchain,toolchain,v1.26.12,declared,false,outside
+GO-2026-6854,CVE-2026-97037,toolchain,toolchain,v1.26.12,declared,false,outside
+GO-2026-6855,CVE-2026-97036,toolchain,toolchain,v1.26.12,declared,false,outside
+GO-2026-6856,CVE-2026-97035,toolchain,toolchain,v1.26.12,declared,false,outside
+GO-2026-6857,CVE-2026-97034,toolchain,toolchain,v1.26.12,declared,false,outside
+GO-2026-6858,CVE-2026-97033,toolchain,toolchain,v1.26.12,declared,false,outside
+GO-2026-6859,CVE-2026-97054,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2026-6860,CVE-2026-78661,golang.org/x/net,golang.org/x/net,v0.64.0,declared,true,outside
+GO-2026-6865,CVE-2026-116591 GHSA-fpmh-frq8-7rj8,github.com/klauspost/compress,github.com/klauspost/compress,v1.20.2,declared,true,outside
+GO-2026-6866,CVE-2026-97045,golang.org/x/net,golang.org/x/net,v0.64.0,declared,true,outside
+GO-2026-6888,CVE-2026-111497 GHSA-c9gr-gmg4-2vqv,github.com/andybalholm/brotli,github.com/andybalholm/brotli,v1.2.7,declared,true,outside
+GO-2026-6940,GHSA-4xr6-hc3h-f6jq,github.com/gobwas/ws,github.com/gobwas/ws,v1.5.0,declared,false,outside
+GO-2026-6974,CVE-2026-128085 GHSA-q7gw-24fr-5p69,go.opentelemetry.io/otel/sdk,go.opentelemetry.io/otel,v1.44.0,declared,false,path-in_range
+GO-2026-6974,CVE-2026-128085 GHSA-q7gw-24fr-5p69,go.opentelemetry.io/otel/sdk/log,go.opentelemetry.io/otel,v1.44.0,declared,false,path-in_range
+GO-2026-6974,CVE-2026-128085 GHSA-q7gw-24fr-5p69,go.opentelemetry.io/otel/trace,go.opentelemetry.io/otel,v1.44.0,declared,false,path-in_range
+GO-2026-6975,CVE-2026-128086 GHSA-rrfc-gjm9-cgrj,go.opentelemetry.io/otel,go.opentelemetry.io/otel,v1.44.0,declared,false,in_range
+GO-2026-7037,CVE-2026-97048,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2026-7038,CVE-2026-97050,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2026-7038,CVE-2026-97050,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2026-7039,CVE-2026-97049,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2026-7040,CVE-2026-135388 GHSA-7c2r-jhm9-43vf,github.com/pion/dtls/v3,github.com/pion/dtls/v3,v3.1.14,declared,false,outside
+GO-2026-7049,CVE-2026-97053,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2026-7051,CVE-2026-97044,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2026-7051,CVE-2026-97044,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2026-7051,CVE-2026-97044,golang.org/x/net,golang.org/x/net,v0.64.0,declared,true,outside
+GO-2026-7052,CVE-2026-97047,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2026-7052,CVE-2026-97047,stdlib,stdlib,v1.26.12,declared,true,outside
+GO-2026-7052,CVE-2026-97047,golang.org/x/net,golang.org/x/net,v0.64.0,declared,true,outside
+GO-2026-7056,CVE-2026-135392 GHSA-jm57-r6vj-mwg9,github.com/pion/dtls/v3,github.com/pion/dtls/v3,v3.1.14,declared,false,outside
+GO-2026-7057,CVE-2026-135391 GHSA-jp25-wc3w-p9xp,github.com/pion/dtls/v3,github.com/pion/dtls/v3,v3.1.14,declared,false,outside
+GO-2026-7066,CVE-2026-135393 GHSA-qpgj-64qg-5m4r,github.com/pion/dtls/v3,github.com/pion/dtls/v3,v3.1.14,declared,false,outside
+GO-2026-7067,CVE-2026-92542 GHSA-6m9p-4h64-m6vh,github.com/docker/docker,github.com/docker/docker,v28.5.2+incompatible,declared,false,in_range
+GO-2026-7068,CVE-2026-135390 GHSA-cqhp-ggp7-58qj,github.com/pion/dtls/v3,github.com/pion/dtls/v3,v3.1.14,declared,false,outside
+GO-2026-7069,CVE-2026-135389 GHSA-hhpj-h56m-9f2p,github.com/pion/dtls/v3,github.com/pion/dtls/v3,v3.1.14,declared,false,outside
+GO-2026-7077,GHSA-2cq8-f6vp-3rjq,github.com/pkg/sftp,github.com/pkg/sftp,v1.13.13,declared,false,outside
+GO-2026-7150,GHSA-w3c3-gp3p-3wxm,github.com/gobwas/ws,github.com/gobwas/ws,v1.5.0,declared,false,in_range
+GHSA-44r7-7p62-q3fr,CVE-2019-19794,github.com/miekg/dns,github.com/miekg/dns,v1.1.72,declared,true,outside
+GHSA-5rcv-m4m3-hfh7,CVE-2020-14040,golang.org/x/text,golang.org/x/text,v0.44.0,declared,true,outside
+GHSA-9jcx-pr2f-qvq5,CVE-2018-17419,github.com/miekg/dns,github.com/miekg/dns,v1.1.72,declared,true,outside
+GHSA-ffhg-7mh4-33c4,CVE-2020-9283,golang.org/x/crypto,golang.org/x/crypto,v0.60.0,declared,true,outside
+GHSA-fqh4-rh59-xhvf,CVE-2021-23351,github.com/pires/go-proxyproto,github.com/pires/go-proxyproto,v0.11.0,declared,true,outside
+GHSA-vj3f-3286-r4pf,CVE-2014-9356,github.com/docker/docker,github.com/docker/docker,v28.5.2+incompatible,declared,false,outside
+GHSA-w73w-5m7g-f7qc,CVE-2020-26160,github.com/dgrijalva/jwt-go/v4,github.com/dgrijalva/jwt-go/v4,v4.0.0-preview1,declared,false,outside
+GHSA-wjm3-fq3r-5x46,CVE-2020-36066,github.com/tidwall/gjson,github.com/tidwall/gjson,v1.18.0,declared,false,outside
+GHSA-cjjc-xp8v-855w,CVE-2020-7919,golang.org/x/crypto,golang.org/x/crypto,v0.60.0,declared,true,outside
+GHSA-p55x-7x9v-q8m4,CVE-2017-15133,github.com/miekg/dns,github.com/miekg/dns,v1.1.72,declared,true,outside
+GHSA-w942-gw6m-p62c,CVE-2020-35380,github.com/tidwall/gjson,github.com/tidwall/gjson,v1.18.0,declared,false,outside
+GHSA-xcf7-q56x-78gh,CVE-2021-23409,github.com/pires/go-proxyproto,github.com/pires/go-proxyproto,v0.11.0,declared,true,outside
+GHSA-ppj4-34rq-v8j9,CVE-2021-42836,github.com/tidwall/gjson,github.com/tidwall/gjson,v1.18.0,declared,false,outside
+GHSA-77vh-xpmg-72qh,,github.com/opencontainers/image-spec,github.com/opencontainers/image-spec,v1.1.1,declared,false,outside
+GHSA-vc3p-29h2-gpcp,CVE-2021-44716,golang.org/x/net/http2,golang.org/x/net,v0.64.0,declared,true,path-outside
+GHSA-44gg-pmqr-4669,CVE-2014-6408,github.com/docker/docker,github.com/docker/docker,v28.5.2+incompatible,declared,false,outside
+GHSA-5qgp-p5jc-w2rm,CVE-2014-6407,github.com/docker/docker,github.com/docker/docker,v28.5.2+incompatible,declared,false,outside
+GHSA-8fvr-5rqf-3wwh,CVE-2015-3630,github.com/docker/docker,github.com/docker/docker,v28.5.2+incompatible,declared,false,outside
+GHSA-8w94-cf6g-c8mg,CVE-2014-5277,github.com/docker/docker,github.com/docker/docker,v28.5.2+incompatible,declared,false,outside
+GHSA-997c-fj8j-rq5h,CVE-2014-9357,github.com/docker/docker,github.com/docker/docker,v28.5.2+incompatible,declared,false,outside
+GHSA-g44j-7vp3-68cv,CVE-2015-3629,github.com/docker/docker,github.com/docker/docker,v28.5.2+incompatible,declared,false,outside
+GHSA-g7v2-2qxx-wjrw,CVE-2015-3627,github.com/docker/docker,github.com/docker/docker,v28.5.2+incompatible,declared,false,outside
+GHSA-qmmc-jppf-32wv,CVE-2014-9358,github.com/docker/docker,github.com/docker/docker,v28.5.2+incompatible,declared,false,outside
+GHSA-v4h8-794j-g8mm,CVE-2015-3631,github.com/docker/docker,github.com/docker/docker,v28.5.2+incompatible,declared,false,outside
+GHSA-wxj3-qwv4-cvfm,CVE-2014-3499,github.com/docker/docker,github.com/docker/docker,v28.5.2+incompatible,declared,false,outside
+GHSA-8c26-wmh5-6g9v,CVE-2022-27191,golang.org/x/crypto,golang.org/x/crypto,v0.60.0,declared,true,outside
+GHSA-2wp2-chmh-r934,CVE-2018-17142,golang.org/x/net,golang.org/x/net,v0.64.0,declared,true,outside
+GHSA-39qc-96h7-956f,CVE-2019-9514,golang.org/x/net,golang.org/x/net,v0.64.0,declared,true,outside
+GHSA-3vm4-22fp-5rfm,CVE-2020-29652,golang.org/x/crypto,golang.org/x/crypto,v0.60.0,declared,true,outside
+GHSA-4r78-hx75-jjj2,CVE-2018-17847,golang.org/x/net,golang.org/x/net,v0.64.0,declared,true,outside
+GHSA-5p4h-3377-7w67,CVE-2018-17075,golang.org/x/net,golang.org/x/net,v0.64.0,declared,true,outside
+GHSA-83g2-8m93-v3w7,CVE-2021-33194,golang.org/x/net,golang.org/x/net,v0.64.0,declared,true,outside
+GHSA-fcf9-6fv2-fc5v,CVE-2018-17143,golang.org/x/net,golang.org/x/net,v0.64.0,declared,true,outside
+GHSA-h86h-8ppg-mxmh,CVE-2021-31525,golang.org/x/net,golang.org/x/net,v0.64.0,declared,true,outside
+GHSA-hgr8-6h9x-f7q9,CVE-2019-9512,golang.org/x/net,golang.org/x/net,v0.64.0,declared,true,outside
+GHSA-hp87-p4gw-j4gq,CVE-2022-28948,gopkg.in/yaml.v3,gopkg.in/yaml.v3,v3.0.1,declared,true,outside
+GHSA-j249-ghv5-7mxv,CVE-2019-13509,github.com/docker/docker,github.com/docker/docker,v28.5.2+incompatible,declared,false,in_range
+GHSA-mv93-wvcp-7m7r,CVE-2018-17848,golang.org/x/net,golang.org/x/net,v0.64.0,declared,true,outside
+GHSA-r5c5-pr8j-pfp7,CVE-2019-11840,golang.org/x/crypto,golang.org/x/crypto,v0.60.0,declared,true,outside
+GHSA-v2cv-wwxq-qq97,CVE-2019-14271,github.com/docker/docker,github.com/docker/docker,v28.5.2+incompatible,declared,false,review
+GHSA-x3jr-pf6g-c48f,CVE-2019-11841,golang.org/x/crypto,golang.org/x/crypto,v0.60.0,declared,true,outside
+GHSA-p782-xgp4-8hr8,CVE-2022-29526,golang.org/x/sys,golang.org/x/sys,v0.50.0,declared,true,outside
+GHSA-69cg-p879-7622,CVE-2022-27664,golang.org/x/net,golang.org/x/net,v0.64.0,declared,true,outside
+GHSA-69cg-p879-7622,CVE-2022-27664,golang.org/x/net/http2,golang.org/x/net,v0.64.0,declared,true,path-outside
+GHSA-gwc9-m7rh-j2ww,CVE-2021-43565,golang.org/x/crypto,golang.org/x/crypto,v0.60.0,declared,true,outside
+GHSA-rc4r-wh2q-q6c4,CVE-2022-36109,github.com/docker/docker,github.com/docker/docker,v28.5.2+incompatible,declared,false,outside
+GHSA-69ch-w2m2-3vjp,CVE-2022-32149,golang.org/x/text,golang.org/x/text,v0.44.0,declared,true,outside
+GHSA-vp35-85q5-9f25,,github.com/docker/docker,github.com/docker/docker,v28.5.2+incompatible,declared,false,outside
+GHSA-ppp9-7jff-5vj2,CVE-2021-38561,golang.org/x/text,golang.org/x/text,v0.44.0,declared,true,outside
+GHSA-xrjj-mj9h-534m,CVE-2022-41717,golang.org/x/net/http2,golang.org/x/net,v0.64.0,declared,true,path-outside
+GHSA-xrjj-mj9h-534m,CVE-2022-41717,golang.org/x/net,golang.org/x/net,v0.64.0,declared,true,outside
+GHSA-fxg5-wq6x-vr4w,CVE-2022-41721,golang.org/x/net,golang.org/x/net,v0.64.0,declared,true,outside
+GHSA-5r5m-65gx-7vrh,CVE-2023-25151,go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp,go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp,v0.69.0,declared,false,outside
+GHSA-p64j-r5f4-pwwx,CVE-2020-36067,github.com/tidwall/gjson,github.com/tidwall/gjson,v1.18.0,declared,false,outside
+GHSA-vvpx-j8f3-3w6h,CVE-2022-41723,golang.org/x/net,golang.org/x/net,v0.64.0,declared,true,outside
+GHSA-xhjq-w7xm-p8qj,CVE-2017-3204,golang.org/x/crypto,golang.org/x/crypto,v0.60.0,declared,true,outside
+GHSA-hw7c-3rfg-p46j,CVE-2023-24535,google.golang.org/protobuf,google.golang.org/protobuf,v1.36.11,declared,true,outside
+GHSA-232p-vwff-86mp,CVE-2023-28840,github.com/docker/docker,github.com/docker/docker,v28.5.2+incompatible,declared,false,outside
+GHSA-232p-vwff-86mp,CVE-2023-28840,github.com/docker/docker,github.com/docker/docker,v28.5.2+incompatible,declared,false,outside
+GHSA-33pg-m6jh-5237,CVE-2023-28841,github.com/docker/docker,github.com/docker/docker,v28.5.2+incompatible,declared,false,outside
+GHSA-33pg-m6jh-5237,CVE-2023-28841,github.com/docker/docker,github.com/docker/docker,v28.5.2+incompatible,declared,false,outside
+GHSA-6wrf-mxfj-pf5p,CVE-2023-28842,github.com/docker/docker,github.com/docker/docker,v28.5.2+incompatible,declared,false,outside
+GHSA-6wrf-mxfj-pf5p,CVE-2023-28842,github.com/docker/docker,github.com/docker/docker,v28.5.2+incompatible,declared,false,outside
+GHSA-2q89-485c-9j2x,CVE-2023-1732,github.com/cloudflare/circl,github.com/cloudflare/circl,v1.6.4,declared,true,outside
+GHSA-2wrh-6pvc-2jm9,CVE-2023-3978,golang.org/x/net,golang.org/x/net,v0.64.0,declared,true,outside
+GHSA-r5hm-mp3j-285g,CVE-2023-43644,github.com/sagernet/sing,github.com/sagernet/sing,v0.9.7-0.20261127131305-db09250ecaed,base-only,true,outside
+GHSA-vfw5-hrgq-h5wf,CVE-2018-17846,golang.org/x/net,golang.org/x/net,v0.64.0,declared,true,outside
+GHSA-3q6m-v84f-6p9h,CVE-2023-46239,github.com/quic-go/quic-go,github.com/quic-go/quic-go,v0.60.0,declared,true,outside
+GHSA-4374-p667-p6c8,CVE-2023-39325,golang.org/x/net,golang.org/x/net,v0.64.0,declared,true,outside
+GHSA-jq35-85cj-fj4p,,github.com/docker/docker,github.com/docker/docker,v28.5.2+incompatible,declared,false,outside
+GHSA-jq35-85cj-fj4p,,github.com/docker/docker,github.com/docker/docker,v28.5.2+incompatible,declared,false,outside
+GHSA-jq35-85cj-fj4p,,github.com/docker/docker,github.com/docker/docker,v28.5.2+incompatible,declared,false,outside
+GHSA-m425-mq94-257g,,google.golang.org/grpc,google.golang.org/grpc,v1.83.2,declared,true,outside
+GHSA-m425-mq94-257g,,google.golang.org/grpc,google.golang.org/grpc,v1.83.2,declared,true,outside
+GHSA-m425-mq94-257g,,google.golang.org/grpc,google.golang.org/grpc,v1.83.2,declared,true,outside
+GHSA-qppj-fm5r-hxr3,CVE-2023-44487,golang.org/x/net,golang.org/x/net,v0.64.0,declared,true,outside
+GHSA-rcjv-mgp8-qvmr,CVE-2023-45142,go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp,go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp,v0.69.0,declared,false,outside
+GHSA-45x7-px36-x8w8,CVE-2023-48795,golang.org/x/crypto,golang.org/x/crypto,v0.60.0,declared,true,outside
+GHSA-45x7-px36-x8w8,CVE-2023-48795,golang.org/x/crypto,golang.org/x/crypto,v0.60.0,declared,true,outside
+GHSA-3fwx-pjgw-3558,CVE-2021-41091,github.com/docker/docker,github.com/docker/docker,v28.5.2+incompatible,declared,false,outside
+GHSA-6hwg-w5jg-9c6x,CVE-2020-27534,github.com/docker/docker,github.com/docker/docker,v28.5.2+incompatible,declared,false,in_range
+GHSA-9763-4f94-gfch,,github.com/cloudflare/circl,github.com/cloudflare/circl,v1.6.4,declared,true,outside
+GHSA-ppxx-5m9h-6vxf,CVE-2023-49295,github.com/quic-go/quic-go,github.com/quic-go/quic-go,v0.60.0,declared,true,outside
+GHSA-ppxx-5m9h-6vxf,CVE-2023-49295,github.com/quic-go/quic-go,github.com/quic-go/quic-go,v0.60.0,declared,true,outside
+GHSA-ppxx-5m9h-6vxf,CVE-2023-49295,github.com/quic-go/quic-go,github.com/quic-go/quic-go,v0.60.0,declared,true,outside
+GHSA-ppxx-5m9h-6vxf,CVE-2023-49295,github.com/quic-go/quic-go,github.com/quic-go/quic-go,v0.60.0,declared,true,outside
+GHSA-qrqr-3x5j-2xw9,CVE-2018-12608,github.com/docker/docker,github.com/docker/docker,v28.5.2+incompatible,declared,false,in_range
+GHSA-xw73-rw38-6vjc,CVE-2024-24557,github.com/docker/docker,github.com/docker/docker,v28.5.2+incompatible,declared,false,outside
+GHSA-xw73-rw38-6vjc,CVE-2024-24557,github.com/docker/docker,github.com/docker/docker,v28.5.2+incompatible,declared,false,outside
+GHSA-8r3f-844c-mc37,CVE-2024-24786,google.golang.org/protobuf,google.golang.org/protobuf,v1.36.11,declared,true,outside
+GHSA-8r3f-844c-mc37,CVE-2024-24786,google.golang.org/protobuf/encoding/protojson,google.golang.org/protobuf,v1.36.11,declared,true,path-outside
+GHSA-8r3f-844c-mc37,CVE-2024-24786,google.golang.org/protobuf/internal/encoding/json,google.golang.org/protobuf,v1.36.11,declared,true,path-outside
+GHSA-c5q2-7r4c-mv6g,CVE-2024-28180,github.com/go-jose/go-jose/v4,github.com/go-jose/go-jose/v4,v4.1.6,declared,false,outside
+GHSA-mq39-4gv4-mvpx,CVE-2024-29018,github.com/docker/docker,github.com/docker/docker,v28.5.2+incompatible,declared,false,outside
+GHSA-mq39-4gv4-mvpx,CVE-2024-29018,github.com/docker/docker,github.com/docker/docker,v28.5.2+incompatible,declared,false,outside
+GHSA-mq39-4gv4-mvpx,CVE-2024-29018,github.com/docker/docker,github.com/docker/docker,v28.5.2+incompatible,declared,false,outside
+GHSA-mrww-27vc-gghv,CVE-2024-27304,github.com/jackc/pgx/v5,github.com/jackc/pgx/v5,v5.9.2,declared,false,outside
+GHSA-2mm7-x5h6-5pvq,CVE-2022-24769,github.com/docker/docker,github.com/docker/docker,v28.5.2+incompatible,declared,false,outside
+GHSA-4v7x-pqxf-cx7m,CVE-2023-45288,golang.org/x/net/http2,golang.org/x/net,v0.64.0,declared,true,path-outside
+GHSA-4v7x-pqxf-cx7m,CVE-2023-45288,golang.org/x/net,golang.org/x/net,v0.64.0,declared,true,outside
+GHSA-c33x-xqrf-c478,CVE-2024-22189,github.com/quic-go/quic-go,github.com/quic-go/quic-go,v0.60.0,declared,true,outside
+GHSA-x84c-p2g9-rqv9,CVE-2024-32473,github.com/docker/docker,github.com/docker/docker,v28.5.2+incompatible,declared,false,outside
+GHSA-v994-f8vw-g7j4,CVE-2021-41089,github.com/docker/docker,github.com/docker/docker,v28.5.2+incompatible,declared,false,outside
+GHSA-xmmx-7jpf-fx42,,github.com/docker/docker,github.com/docker/docker,v28.5.2+incompatible,declared,false,outside
+GHSA-fqpg-rq76-99pq,,github.com/jackc/pgx/v5,github.com/jackc/pgx/v5,v5.9.2,declared,false,outside
+GHSA-qjvf-8748-9w7h,CVE-2024-6284,github.com/google/nftables,github.com/google/nftables,v0.2.1-0.20240414091927-5e242ec57806,declared,false,outside
+GHSA-v23v-6jw2-98fq,CVE-2024-41110,github.com/docker/docker,github.com/docker/docker,v28.5.2+incompatible,declared,false,review
+GHSA-v23v-6jw2-98fq,CVE-2024-41110,github.com/docker/docker,github.com/docker/docker,v28.5.2+incompatible,declared,false,outside
+GHSA-v23v-6jw2-98fq,CVE-2024-41110,github.com/docker/docker,github.com/docker/docker,v28.5.2+incompatible,declared,false,outside
+GHSA-v23v-6jw2-98fq,CVE-2024-41110,github.com/docker/docker,github.com/docker/docker,v28.5.2+incompatible,declared,false,outside
+GHSA-xr7q-jx4m-x55m,,google.golang.org/grpc,google.golang.org/grpc,v1.83.2,declared,true,outside
+GHSA-32gq-x56h-299c,,filippo.io/age,filippo.io/age,v1.3.1,declared,false,outside
+GHSA-px8v-pp82-rcvr,CVE-2024-53259,github.com/quic-go/quic-go,github.com/quic-go/quic-go,v0.60.0,declared,true,outside
+GHSA-v778-237x-gjrc,CVE-2024-45337,golang.org/x/crypto,golang.org/x/crypto,v0.60.0,declared,true,outside
+GHSA-w32m-9786-jp63,CVE-2024-45338,golang.org/x/net/html,golang.org/x/net,v0.64.0,declared,true,path-outside
+GHSA-c6gw-w398-hv78,CVE-2025-27144,github.com/go-jose/go-jose/v4,github.com/go-jose/go-jose/v4,v4.1.6,declared,false,outside
+GHSA-92cp-5422-2mw7,CVE-2025-29923,github.com/redis/go-redis/v9,github.com/redis/go-redis/v9,v9.8.0,declared,true,outside
+GHSA-92cp-5422-2mw7,CVE-2025-29923,github.com/redis/go-redis/v9,github.com/redis/go-redis/v9,v9.8.0,declared,true,review
+GHSA-92cp-5422-2mw7,CVE-2025-29923,github.com/redis/go-redis/v9,github.com/redis/go-redis/v9,v9.8.0,declared,true,outside
+GHSA-qxp5-gwg8-xv66,CVE-2025-22870,golang.org/x/net,golang.org/x/net,v0.64.0,declared,true,outside
+GHSA-hcg3-q754-cr77,CVE-2025-22869,golang.org/x/crypto,golang.org/x/crypto,v0.60.0,declared,true,outside
+GHSA-pmc3-p9hx-jq96,CVE-2026-26994,github.com/refraction-networking/utls,github.com/refraction-networking/utls,v1.8.2,declared,false,outside
+GHSA-vvgc-356p-c3xw,CVE-2025-22872,golang.org/x/net,golang.org/x/net,v0.64.0,declared,true,outside
+GHSA-2x5j-vhc8-9cwm,CVE-2025-8556,github.com/cloudflare/circl,github.com/cloudflare/circl,v1.6.4,declared,true,outside
+GHSA-f26w-gh5m-qq77,CVE-2025-49140,github.com/pion/interceptor,github.com/pion/interceptor,v0.1.44,declared,false,outside
+GHSA-j972-j939-p2v3,CVE-2025-29785,github.com/quic-go/quic-go,github.com/quic-go/quic-go,v0.60.0,declared,true,outside
+GHSA-vrw8-fxc6-2r93,CVE-2025-71405,github.com/go-chi/chi/v5,github.com/go-chi/chi/v5,v5.5.0,declared,true,outside
+GHSA-4vq8-7jfc-9cvp,CVE-2025-54410,github.com/docker/docker,github.com/docker/docker,v28.5.2+incompatible,declared,false,outside
+GHSA-4vq8-7jfc-9cvp,CVE-2025-54410,github.com/docker/docker,github.com/docker/docker,v28.5.2+incompatible,declared,false,outside
+GHSA-6v2p-p543-phr9,CVE-2025-22868,golang.org/x/oauth2,golang.org/x/oauth2,v0.36.0,declared,false,outside
+GHSA-x4rx-4gw3-53p4,CVE-2025-54388,github.com/docker/docker,github.com/docker/docker,v28.5.2+incompatible,declared,false,outside
+GHSA-47m2-4cr7-mhcw,CVE-2025-59530,github.com/quic-go/quic-go,github.com/quic-go/quic-go,v0.60.0,declared,true,outside
+GHSA-47m2-4cr7-mhcw,CVE-2025-59530,github.com/quic-go/quic-go,github.com/quic-go/quic-go,v0.60.0,declared,true,outside
+GHSA-56w8-48fp-6mgv,CVE-2025-47913,golang.org/x/crypto/ssh/agent,golang.org/x/crypto,v0.60.0,declared,true,path-outside
+GHSA-f6x5-jh6r-wrfv,CVE-2025-47914,golang.org/x/crypto,golang.org/x/crypto,v0.60.0,declared,true,outside
+GHSA-j5w8-q4qc-rx2x,CVE-2025-58181,golang.org/x/crypto,golang.org/x/crypto,v0.60.0,declared,true,outside
+GHSA-g754-hx8w-x2g6,CVE-2025-64702,github.com/quic-go/quic-go,github.com/quic-go/quic-go,v0.60.0,declared,true,outside
+GHSA-mqqf-5wvp-8fh8,CVE-2025-69725,github.com/go-chi/chi/v5,github.com/go-chi/chi/v5,v5.5.0,declared,true,outside
+GHSA-7m29-f4hw-g2vx,CVE-2026-27017,github.com/refraction-networking/utls,github.com/refraction-networking/utls,v1.8.2,declared,false,outside
+GHSA-9f3f-wv7r-qc8r,CVE-2026-26014,github.com/pion/dtls/v3,github.com/pion/dtls/v3,v3.1.14,declared,false,outside
+GHSA-9f3f-wv7r-qc8r,CVE-2026-26014,github.com/pion/dtls/v3,github.com/pion/dtls/v3,v3.1.14,declared,false,outside
+GHSA-9h8m-3fm2-qjrq,CVE-2026-24051,go.opentelemetry.io/otel/sdk,go.opentelemetry.io/otel,v1.44.0,declared,false,path-outside
+GHSA-fw7p-63qq-7hpr,CVE-2026-26958,filippo.io/edwards25519,filippo.io/edwards25519,v1.2.0,declared,false,outside
+GHSA-q9hv-hpm4-hj6x,CVE-2026-1229,github.com/cloudflare/circl,github.com/cloudflare/circl,v1.6.4,declared,true,outside
+GHSA-rrxv-pmq9-x67r,CVE-2026-26995,github.com/refraction-networking/utls,github.com/refraction-networking/utls,v1.8.2,declared,false,outside
+GHSA-w4gw-w5jq-g9jh,CVE-2025-47911,golang.org/x/net/html,golang.org/x/net,v0.64.0,declared,true,path-outside
+GHSA-p77j-4mvh-x3m3,CVE-2026-33186,google.golang.org/grpc,google.golang.org/grpc,v1.83.2,declared,true,outside
+GHSA-pxq6-2prw-chj9,CVE-2026-33997,github.com/docker/docker,github.com/docker/docker,v28.5.2+incompatible,declared,false,in_range
+GHSA-78h2-9frx-2jm8,CVE-2026-34986,github.com/go-jose/go-jose/v4,github.com/go-jose/go-jose/v4,v4.1.6,declared,false,outside
+GHSA-9jj7-4m8r-rfcm,CVE-2026-33816,github.com/jackc/pgx/v5,github.com/jackc/pgx/v5,v5.9.2,declared,false,outside
+GHSA-hfvc-g4fc-pqhx,CVE-2026-39883,go.opentelemetry.io/otel/sdk,go.opentelemetry.io/otel,v1.44.0,declared,false,path-outside
+GHSA-j88v-2chj-qfwx,CVE-2026-41889,github.com/jackc/pgx/v5,github.com/jackc/pgx/v5,v5.9.2,declared,false,outside
+GHSA-mh2q-q3fh-2475,CVE-2026-29181,go.opentelemetry.io/otel,go.opentelemetry.io/otel,v1.44.0,declared,false,outside
+GHSA-w8rr-5gcm-pp58,CVE-2026-39882,go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp,go.opentelemetry.io/otel,v1.44.0,declared,false,path-outside
+GHSA-w8rr-5gcm-pp58,CVE-2026-39882,go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetrichttp,go.opentelemetry.io/otel,v1.44.0,declared,false,path-outside
+GHSA-w8rr-5gcm-pp58,CVE-2026-39882,go.opentelemetry.io/otel/exporters/otlp/otlplog/otlploghttp,go.opentelemetry.io/otel,v1.44.0,declared,false,path-outside
+GHSA-xgrm-4fwx-7qm8,CVE-2026-33815,github.com/jackc/pgx/v5,github.com/jackc/pgx/v5,v5.9.2,declared,false,outside
+GHSA-4vpj-hr3r-4gpg,CVE-2026-39824,golang.org/x/sys/windows,golang.org/x/sys,v0.50.0,declared,true,path-outside
+GHSA-5cv4-jp36-h3mw,CVE-2026-25680,golang.org/x/net,golang.org/x/net,v0.64.0,declared,true,outside
+GHSA-5wrp-cwcj-q835,CVE-2026-41178,go.opentelemetry.io/otel/baggage,go.opentelemetry.io/otel,v1.44.0,declared,false,path-outside
+GHSA-5wrp-cwcj-q835,CVE-2026-41178,go.opentelemetry.io/otel/propagation,go.opentelemetry.io/otel,v1.44.0,declared,false,path-outside
+GHSA-5wrp-cwcj-q835,CVE-2026-41178,go.opentelemetry.io/otel/baggage,go.opentelemetry.io/otel,v1.44.0,declared,false,path-outside
+GHSA-5wrp-cwcj-q835,CVE-2026-41178,go.opentelemetry.io/otel/propagation,go.opentelemetry.io/otel,v1.44.0,declared,false,path-outside
+GHSA-995v-fvrw-c78m,CVE-2026-45287,go.opentelemetry.io/otel/schema/v1.1,go.opentelemetry.io/otel,v1.44.0,declared,false,path-outside
+GHSA-995v-fvrw-c78m,CVE-2026-45287,go.opentelemetry.io/otel/schema/v1.0,go.opentelemetry.io/otel,v1.44.0,declared,false,path-outside
+GHSA-995v-fvrw-c78m,CVE-2026-45287,go.opentelemetry.io/otel/schema,go.opentelemetry.io/otel,v1.44.0,declared,false,path-outside
+GHSA-rg2x-37c3-w2rh,CVE-2026-42306,github.com/docker/docker,github.com/docker/docker,v28.5.2+incompatible,declared,false,in_range
+GHSA-vp62-88p7-qqf5,CVE-2026-41568,github.com/docker/docker,github.com/docker/docker,v28.5.2+incompatible,declared,false,in_range
+GHSA-x86f-5xw2-fm2r,CVE-2026-41567,github.com/docker/docker,github.com/docker/docker,v28.5.2+incompatible,declared,false,in_range
+GHSA-3fxj-6jh8-hvhx,,github.com/go-chi/chi/v5/middleware,github.com/go-chi/chi/v5,v5.5.0,declared,true,path-outside
+GHSA-3fxj-6jh8-hvhx,,github.com/go-chi/chi/v5,github.com/go-chi/chi/v5,v5.5.0,declared,true,outside
+GHSA-45gg-vh54-h5m9,CVE-2026-39828,golang.org/x/crypto,golang.org/x/crypto,v0.60.0,declared,true,outside
+GHSA-5cgq-3rg8-m6cv,CVE-2026-42508,golang.org/x/crypto,golang.org/x/crypto,v0.60.0,declared,true,outside
+GHSA-78mq-xcr3-xm33,CVE-2026-39835,golang.org/x/crypto,golang.org/x/crypto,v0.60.0,declared,true,outside
+GHSA-89gr-r52h-f8rx,CVE-2026-39831,golang.org/x/crypto,golang.org/x/crypto,v0.60.0,declared,true,outside
+GHSA-9g5q-2w5x-hmxf,,github.com/go-chi/chi/v5/middleware,github.com/go-chi/chi/v5,v5.5.0,declared,true,path-outside
+GHSA-9m57-25v3-79x9,CVE-2026-46598,golang.org/x/crypto,golang.org/x/crypto,v0.60.0,declared,true,outside
+GHSA-f5wc-c3c7-36mc,CVE-2026-39832,golang.org/x/crypto,golang.org/x/crypto,v0.60.0,declared,true,outside
+GHSA-jppx-rxg9-jmrx,CVE-2026-39833,golang.org/x/crypto,golang.org/x/crypto,v0.60.0,declared,true,outside
+GHSA-q4h4-gmj2-qvw2,CVE-2026-46597,golang.org/x/crypto,golang.org/x/crypto,v0.60.0,declared,true,outside
+GHSA-qpw4-5x99-6vjp,CVE-2026-39827,golang.org/x/crypto,golang.org/x/crypto,v0.60.0,declared,true,outside
+GHSA-rjr7-jggh-pgcp,,github.com/go-chi/chi/v5,github.com/go-chi/chi/v5,v5.5.0,declared,true,outside
+GHSA-rm3j-f69w-wqmq,CVE-2026-39834,golang.org/x/crypto,golang.org/x/crypto,v0.60.0,declared,true,outside
+GHSA-vgwf-h737-ff37,CVE-2026-39830,golang.org/x/crypto,golang.org/x/crypto,v0.60.0,declared,true,outside
+GHSA-vvgj-x9jq-8cj9,CVE-2026-40898,github.com/quic-go/quic-go,github.com/quic-go/quic-go,v0.60.0,declared,true,outside
+GHSA-w879-237q-wc7r,CVE-2026-39829,golang.org/x/crypto,golang.org/x/crypto,v0.60.0,declared,true,outside
+GHSA-x527-x647-q7gg,CVE-2026-46595,golang.org/x/crypto,golang.org/x/crypto,v0.60.0,declared,true,outside
+GHSA-34rh-wp3j-6cxc,CVE-2026-54909,github.com/pion/stun/v3,github.com/pion/stun/v3,v3.1.5,declared,false,outside
+GHSA-hrxh-6v49-42gf,,google.golang.org/grpc,google.golang.org/grpc,v1.83.2,declared,true,outside
+GHSA-wg4g-wm44-ch5j,CVE-2026-54908,github.com/pion/dtls/v3,github.com/pion/dtls/v3,v3.1.14,declared,false,outside
+GHSA-42cj-99w8-cp2p,CVE-2026-45404,go.opentelemetry.io/otel/bridge/opentracing,go.opentelemetry.io/otel,v1.44.0,declared,false,path-in_range
+GHSA-2v4p-qf9q-27wj,CVE-2026-84445,google.golang.org/grpc,google.golang.org/grpc,v1.83.2,declared,true,outside
+GHSA-2v4p-qf9q-27wj,CVE-2026-84445,google.golang.org/grpc,google.golang.org/grpc,v1.83.2,declared,true,outside
+GHSA-2v4p-qf9q-27wj,CVE-2026-84445,google.golang.org/grpc,google.golang.org/grpc,v1.83.2,declared,true,outside
+GHSA-2v4p-qf9q-27wj,CVE-2026-84445,google.golang.org/grpc,google.golang.org/grpc,v1.83.2,declared,true,outside
+GHSA-8wmf-6v46-5gfg,CVE-2026-81870,go.opentelemetry.io/otel/sdk,go.opentelemetry.io/otel,v1.44.0,declared,false,path-in_range
+GHSA-8wmf-6v46-5gfg,CVE-2026-81870,go.opentelemetry.io/otel/exporters/otlp/otlptrace,go.opentelemetry.io/otel,v1.44.0,declared,false,path-in_range
+GHSA-8wmf-6v46-5gfg,CVE-2026-81870,go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracegrpc,go.opentelemetry.io/otel,v1.44.0,declared,false,path-in_range
+GHSA-8wmf-6v46-5gfg,CVE-2026-81870,go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp,go.opentelemetry.io/otel,v1.44.0,declared,false,path-in_range
+GHSA-8wmf-6v46-5gfg,CVE-2026-81870,go.opentelemetry.io/otel/exporters/zipkin,go.opentelemetry.io/otel,v1.44.0,declared,false,path-in_range
+GHSA-hjf4-fphr-2h65,CVE-2026-81872,go.opentelemetry.io/otel/sdk/log,go.opentelemetry.io/otel,v1.44.0,declared,false,path-outside
+GHSA-p9f8-wvj8-2fg8,CVE-2026-81869,go.opentelemetry.io/otel/sdk,go.opentelemetry.io/otel,v1.44.0,declared,false,path-outside
+GHSA-qc2q-p7wx-3px3,CVE-2026-84303,google.golang.org/grpc,google.golang.org/grpc,v1.83.2,declared,true,outside
+GHSA-vp52-pcj8-j9qc,CVE-2026-84304,google.golang.org/grpc,google.golang.org/grpc,v1.83.2,declared,true,outside
+GHSA-w34q-cm8f-9c5x,CVE-2026-81871,go.opentelemetry.io/otel/exporters/otlp/otlplog/otlploggrpc,go.opentelemetry.io/otel,v1.44.0,declared,false,path-outside
+GHSA-259r-337f-4rfw,CVE-2026-63209,github.com/klauspost/compress,github.com/klauspost/compress,v1.20.2,declared,true,outside
+GHSA-4w3g-jfj2-cw2q,CVE-2026-116585,github.com/go-jose/go-jose/v4,github.com/go-jose/go-jose/v4,v4.1.6,declared,false,outside
+GHSA-75pg-wvh3-34jr,CVE-2026-78661,golang.org/x/net/html,golang.org/x/net,v0.64.0,declared,true,path-outside
+GHSA-fpmh-frq8-7rj8,CVE-2026-116591,github.com/klauspost/compress,github.com/klauspost/compress,v1.20.2,declared,true,outside
+GHSA-gx9w-9qq8-m485,CVE-2026-56851,golang.org/x/text/secure/precis,golang.org/x/text,v0.44.0,declared,true,path-outside
+GHSA-j6qf-3m9c-vwj3,CVE-2026-114437,github.com/go-chi/chi/v5,github.com/go-chi/chi/v5,v5.5.0,declared,true,outside
+GHSA-mgcc-cww5-fp2q,CVE-2026-116587,github.com/go-jose/go-jose/v4,github.com/go-jose/go-jose/v4,v4.1.6,declared,false,outside
+GHSA-vvm8-gf78-28g4,CVE-2026-116586,github.com/go-jose/go-jose/v4,github.com/go-jose/go-jose/v4,v4.1.6,declared,false,outside
+GHSA-7c2r-jhm9-43vf,CVE-2026-135388,github.com/pion/dtls/v3,github.com/pion/dtls/v3,v3.1.14,declared,false,outside
+GHSA-jp3c-6v3g-mpxv,,github.com/insomniacslk/dhcp,github.com/insomniacslk/dhcp,v0.0.0-20260719225207-c76316d4aa82,declared,true,outside
+GHSA-q7gw-24fr-5p69,CVE-2026-128085,go.opentelemetry.io/otel/sdk,go.opentelemetry.io/otel,v1.44.0,declared,false,path-in_range
+GHSA-q7gw-24fr-5p69,CVE-2026-128085,go.opentelemetry.io/otel/sdk/log,go.opentelemetry.io/otel,v1.44.0,declared,false,path-in_range
+GHSA-q7gw-24fr-5p69,CVE-2026-128085,go.opentelemetry.io/otel/trace,go.opentelemetry.io/otel,v1.44.0,declared,false,path-in_range
+GHSA-rrfc-gjm9-cgrj,CVE-2026-128086,go.opentelemetry.io/otel/baggage,go.opentelemetry.io/otel,v1.44.0,declared,false,path-in_range
+GHSA-rrfc-gjm9-cgrj,CVE-2026-128086,go.opentelemetry.io/otel/propagation,go.opentelemetry.io/otel,v1.44.0,declared,false,path-in_range
+GHSA-6m9p-4h64-m6vh,CVE-2026-92542,github.com/docker/docker,github.com/docker/docker,v28.5.2+incompatible,declared,false,outside
+GHSA-6m9p-4h64-m6vh,CVE-2026-92542,github.com/docker/docker,github.com/docker/docker,v28.5.2+incompatible,declared,false,in_range
+GHSA-7cfq-22r6-qp73,CVE-2026-92543,github.com/docker/docker,github.com/docker/docker,v28.5.2+incompatible,declared,false,in_range
+GHSA-cqhp-ggp7-58qj,CVE-2026-135390,github.com/pion/dtls/v3,github.com/pion/dtls/v3,v3.1.14,declared,false,outside
+GHSA-hhpj-h56m-9f2p,CVE-2026-135389,github.com/pion/dtls/v3,github.com/pion/dtls/v3,v3.1.14,declared,false,outside
+GHSA-jm57-r6vj-mwg9,CVE-2026-135392,github.com/pion/dtls/v3,github.com/pion/dtls/v3,v3.1.14,declared,false,outside
+GHSA-jp25-wc3w-p9xp,CVE-2026-135391,github.com/pion/dtls/v3,github.com/pion/dtls/v3,v3.1.14,declared,false,outside
+GHSA-qpgj-64qg-5m4r,CVE-2026-135393,github.com/pion/dtls/v3,github.com/pion/dtls/v3,v3.1.14,declared,false,outside

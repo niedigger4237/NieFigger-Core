@@ -1,7 +1,7 @@
 name: NF Core Windows x64 experiment
 on:
   push:
-    branches: [experiment/nf-core-windows, experiment/windows-s22-sync, experiment/windows-dns-policy]
+    branches: [experiment/final-integration, experiment/nf-core-windows, experiment/windows-s22-sync, experiment/windows-dns-policy]
     paths:
       - '.github/workflows/nf-core-windows.yml'
       - 'buildScript/windows/**'
@@ -15,7 +15,7 @@ permissions:
   contents: read
 jobs:
   windows:
-    if: (github.ref == 'refs/heads/experiment/nf-core-windows' || (github.ref == 'refs/heads/experiment/windows-s22-sync' || github.ref == 'refs/heads/experiment/windows-dns-policy'))
+    if: github.ref == 'refs/heads/experiment/final-integration' || ((github.ref == 'refs/heads/experiment/nf-core-windows' || (github.ref == 'refs/heads/experiment/windows-s22-sync' || github.ref == 'refs/heads/experiment/windows-dns-policy')))
     runs-on: windows-latest
     timeout-minutes: 35
     env:
@@ -24,7 +24,7 @@ jobs:
       GOOS: windows
       GOARCH: amd64
       CGO_ENABLED: '0'
-      NF_TAGS: 'with_gvisor,with_quic,with_dhcp,with_wireguard,with_utls,with_clash_api,badlinkname,tfogo_checklinkname0'
+      NF_TAGS: 'with_gvisor,with_quic,with_dhcp,with_wireguard,with_utls,with_clash_api,badlinkname,tfogo_checklinkname0,with_masque'
     steps:
       - uses: actions/checkout@v5
         with:
@@ -117,7 +117,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
   shared:
-    if: (github.ref == 'refs/heads/experiment/windows-s22-sync' || github.ref == 'refs/heads/experiment/windows-dns-policy')
+    if: github.ref == 'refs/heads/experiment/final-integration' || ((github.ref == 'refs/heads/experiment/windows-s22-sync' || github.ref == 'refs/heads/experiment/windows-dns-policy'))
     runs-on: ubuntu-latest
     env:
       GOWORK: 'off'
@@ -134,4 +134,4 @@ jobs:
       - name: Shared DNS, persistence and route regressions
         working-directory: source/sing-box
         run: |
-          go test -mod=readonly -race -count=1 -ldflags "$(cat release/LDFLAGS)" -tags 'with_gvisor,with_quic,with_dhcp,with_wireguard,with_utls,with_clash_api,badlinkname,tfogo_checklinkname0' ./experimental/cachefile ./common/nfdnsscope ./dns ./dns/transport/local ./dns/transport/local/systemconfig ./route
+          go test -mod=readonly -race -count=1 -ldflags "$(cat release/LDFLAGS)" -tags 'with_gvisor,with_quic,with_dhcp,with_wireguard,with_utls,with_clash_api,badlinkname,tfogo_checklinkname0,with_masque' ./experimental/cachefile ./common/nfdnsscope ./dns ./dns/transport/local ./dns/transport/local/systemconfig ./route

@@ -1,0 +1,13 @@
+origin/experiment/nf-core-masque-android source/sing-box/transport/masque/nf_transport_m3_test.go
+origin/experiment/nf-core-masque-windows source/sing-box/box.go
+origin/experiment/nf-core-masque-windows source/sing-box/transport/masque/nf_transport_m3_test.go
+origin/experiment/nf-core-windows source/sing-box/box.go
+origin/experiment/s20-masque-session-lifecycle source/sing-box/transport/masque/nf_transport_m3_test.go
+origin/experiment/s22c-session-diagnostics source/sing-box/transport/masque/nf_transport_m3_test.go
+origin/experiment/s32-architecture-contract source/sing-box/transport/masque/nf_transport_m3_test.go
+origin/experiment/s34-isolated-ci source/sing-box/transport/masque/nf_transport_m3_test.go
+origin/experiment/s35-session-observer source/sing-box/transport/masque/nf_transport_m3_test.go
+origin/experiment/s36-diagnostic-adapter source/sing-box/transport/masque/nf_transport_m3_test.go
+origin/experiment/s37-local-observer source/sing-box/transport/masque/nf_transport_m3_test.go
+origin/experiment/windows-dns-policy source/sing-box/box.go
+origin/experiment/windows-s22-sync source/sing-box/box.go

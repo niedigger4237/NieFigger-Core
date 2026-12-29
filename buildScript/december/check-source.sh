@@ -14,6 +14,7 @@ expected={
     "github.com/sagernet/wireguard-go":"../wireguard-nf",
     "github.com/sagernet/sing-tun":"../sing-tun-nf",
     "github.com/metacubex/utls":"../utls-lx",
+    "github.com/sagernet/cronet-go":"../cronet-go-nf",
 }
 for name, path in expected.items():
     assert r[name]["Path"] == path and not r[name].get("Version"), name

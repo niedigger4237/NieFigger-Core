@@ -1,0 +1,103 @@
+name: NF Core LX isolated regressions
+on:
+  push:
+    branches: [experiment/final-integration, experiment/lxbox-core-improvements]
+    paths:
+      - 'source/**'
+      - 'buildScript/lx/**'
+      - '.github/workflows/nf-lx.yml'
+permissions:
+  contents: read
+env:
+  GOWORK: 'off'
+  GOTOOLCHAIN: local
+  NF_TAGS: with_gvisor,with_quic,with_dhcp,with_wireguard,with_utls,with_clash_api,badlinkname,tfogo_checklinkname0,with_masque
+jobs:
+  local:
+    if: github.ref == 'refs/heads/experiment/final-integration' || (github.ref == 'refs/heads/experiment/lxbox-core-improvements')
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.26.12'
+          cache-dependency-path: source/sing-box/go.sum
+      - name: Source contract
+        run: bash buildScript/december/check-source.sh
+      - name: Build and vet
+        working-directory: source/sing-box
+        run: |
+          bash ../../buildScript/lx/reproduce.sh
+          "$RUNNER_TEMP/nf" version
+          python3 "$GITHUB_WORKSPACE/buildScript/lx/check-client.py" "$RUNNER_TEMP/nf"
+          go vet -mod=readonly -tags "$NF_TAGS" . ./common/wgbudget ./transport/masque ./protocol/masque ./protocol/group ./route github.com/sagernet/sing-tun ./protocol/wireguard ./transport/wireguard
+          go mod verify
+      - name: Run S38 through S50 three times under the race detector
+        working-directory: source/sing-box
+        run: bash ../../buildScript/lx/suite.sh repeat
+  audit:
+    if: github.ref == 'refs/heads/experiment/final-integration' || (github.ref == 'refs/heads/experiment/lxbox-core-improvements')
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [core, race, optional]
+    defaults:
+      run:
+        working-directory: source/sing-box
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.26.12'
+          cache-dependency-path: source/sing-box/go.sum
+      - name: Vet core and both local network modules
+        if: matrix.suite == 'core'
+        run: go vet -mod=readonly -tags "$NF_TAGS" ./... github.com/sagernet/wireguard-go/... github.com/sagernet/sing-tun/...
+      - name: Test in private network namespaces
+        if: ${{ !cancelled() }}
+        run: bash ../../buildScript/lx/suite.sh "${{ matrix.suite }}"
+      - name: Exercise root-only networking and file ownership checks offline
+        if: ${{ !cancelled() && matrix.suite == 'core' }}
+        run: bash ../../buildScript/lx/suite.sh network
+      - name: Exercise veth failover, MTU changes and netem in private namespaces
+        if: ${{ !cancelled() && matrix.suite == 'core' }}
+        run: bash ../../buildScript/lx/suite.sh faults
+      - name: Check native Cronet lifetime with cgocheck2
+        if: ${{ !cancelled() && matrix.suite == 'optional' }}
+        run: bash ../../buildScript/lx/suite.sh cronet
+  cross:
+    if: github.ref == 'refs/heads/experiment/final-integration' || (github.ref == 'refs/heads/experiment/lxbox-core-improvements')
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: android
+            arch: arm64
+          - os: windows
+            arch: amd64
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.26.12'
+          cache-dependency-path: source/sing-box/go.sum
+      - name: Cross-compile CLI
+        working-directory: source/sing-box
+        env:
+          GOOS: ${{ matrix.os }}
+          GOARCH: ${{ matrix.arch }}
+          CGO_ENABLED: '0'
+        run: |
+          bash ../../buildScript/lx/reproduce.sh
+          file "$RUNNER_TEMP/nf"

@@ -1,0 +1,53 @@
+package dns
+
+import (
+	"fmt"
+	"net/netip"
+	"runtime"
+	"testing"
+	"time"
+
+	D "github.com/miekg/dns"
+	"github.com/sagernet/sing-box/adapter"
+	"github.com/sagernet/sing-box/log"
+)
+
+func TestNF59Load(t *testing.T) {
+	for _, n := range []int{1024, 10000, 100000} {
+		c := NewClient(ClientOptions{Context: t.Context(), CacheCapacity: uint32(n), Logger: log.NewNOPFactory().Logger()})
+		f := &fakeDNSTransport{tag: "local", address: netip.MustParseAddr("192.0.2.7")}
+		keys := make([]dnsCacheKey, n)
+		for i := range keys {
+			q := new(D.Msg).SetQuestion(fmt.Sprintf("k%d.test.", i), D.TypeA)
+			keys[i] = c.newCacheKey(f, q.Question[0], q, adapter.DNSQueryOptions{})
+		}
+		var base, filled, end runtime.MemStats
+		runtime.GC()
+		runtime.ReadMemStats(&base)
+		start := time.Now()
+		for _, k := range keys {
+			c.storeCache(k, FixedResponse(1, k.Question, []netip.Addr{f.address}, 300), 300)
+		}
+		build := time.Since(start)
+		runtime.GC()
+		runtime.ReadMemStats(&filled)
+		rounds := 100000
+		misses := 0
+		start = time.Now()
+		for i := range rounds {
+			key := keys[(i*7919)%n]
+			msg, ttl, stale := c.loadResponse(key)
+			if msg == nil {
+				misses++
+				continue
+			}
+			if stale || ttl <= 0 || msg.Question[0] != key.Question {
+				t.Fatal(i, c.cache.Len(), msg, ttl, stale, key.Question)
+			}
+		}
+		elapsed := time.Since(start)
+		runtime.ReadMemStats(&end)
+		fmt.Printf("DNS59,%d,%d,%d,%d,%d,%.2f,%.2f,%.2f\n", n, c.cache.Len(), misses, build.Microseconds(), int64(filled.HeapAlloc)-int64(base.HeapAlloc), float64(elapsed.Nanoseconds())/float64(rounds), float64(end.TotalAlloc-filled.TotalAlloc)/float64(rounds), float64(end.Mallocs-filled.Mallocs)/float64(rounds))
+		runtime.KeepAlive(keys)
+	}
+}

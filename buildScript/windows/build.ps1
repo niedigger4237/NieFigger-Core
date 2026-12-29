@@ -8,7 +8,7 @@ $env:GOWORK = 'off'
 $env:GOOS = 'windows'
 $env:GOARCH = 'amd64'
 $env:CGO_ENABLED = '0'
-$tags = 'with_gvisor,with_quic,with_dhcp,with_wireguard,with_utls,with_clash_api,badlinkname,tfogo_checklinkname0'
+$tags = 'with_gvisor,with_quic,with_dhcp,with_wireguard,with_utls,with_clash_api,badlinkname,tfogo_checklinkname0,with_masque'
 function Invoke-Checked {
     param([scriptblock]$Command)
     & $Command
@@ -24,6 +24,11 @@ Push-Location $source
 try {
     $modules = go mod edit -json | ConvertFrom-Json
     if ($LASTEXITCODE -ne 0 -or $modules.Go -ne '1.26.12') { throw 'Unexpected Go module' }
+    # Cronet is optional at link time. Validate its source even on the pure Go target.
+    $cronet = @($modules.Replace | Where-Object { $_.Old.Path -eq 'github.com/sagernet/cronet-go' })
+    if ($cronet.Count -ne 1 -or $cronet[0].New.Path -ne '../cronet-go-nf' -or $cronet[0].New.Version) {
+        throw 'Unexpected Cronet source'
+    }
     $expected = @{
         'github.com/sagernet/wireguard-go' = '../wireguard-nf'
         'github.com/sagernet/sing-tun' = '../sing-tun-nf'
@@ -43,9 +48,10 @@ try {
     $shared = (Get-Content release/LDFLAGS -Raw).Trim()
     $exe = Join-Path $out 'nf-core.exe'
     $ldflags = "-s -w -buildid= -X github.com/sagernet/sing-box/constant.Version=$version $shared"
-    Invoke-Checked { go build -mod=readonly -trimpath -buildvcs=false "-tags=$tags" "-ldflags=$ldflags" -o $exe ./cmd/sing-box }
+    Invoke-Checked { go build -pgo=off -mod=readonly -trimpath -buildvcs=false "-tags=$tags" "-ldflags=$ldflags" -o $exe ./cmd/sing-box }
     $versionOutput = & $exe version
     if ($LASTEXITCODE -ne 0 -or ($versionOutput -join "`n") -notmatch 'windows/amd64') { throw 'Unexpected runtime version' }
+    if (($versionOutput -join "`n") -notmatch '\bwith_masque\b') { throw 'Missing MASQUE support' }
     $versionOutput | Set-Content -Encoding utf8 (Join-Path $out 'version.txt')
     $metadata = go version -m $exe
     if ($LASTEXITCODE -ne 0) { throw 'Cannot inspect binary metadata' }

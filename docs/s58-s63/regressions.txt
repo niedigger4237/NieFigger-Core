@@ -1,0 +1,70 @@
+=== S58 eea2e05
+--- FAIL: TestNFS58MieruIdleClose (1.02s)
+    nf_idle_test.go:88: closed Mieru underlay rearmed its read deadline and kept the socket
+--- FAIL: TestNFS58MieruIdleClose (1.01s)
+    nf_idle_test.go:88: closed Mieru underlay rearmed its read deadline and kept the socket
+--- FAIL: TestNFS58MieruIdleClose (1.02s)
+    nf_idle_test.go:88: closed Mieru underlay rearmed its read deadline and kept the socket
+FAIL
+FAIL	github.com/sagernet/sing-box/protocol/mieru	3.089s
+FAIL
+=== S58 b26aff8
+ok  	github.com/sagernet/sing-box/protocol/mieru	1.048s
+=== S59 93d08b4
+--- FAIL: TestNFS59CacheIsolation (0.00s)
+    --- FAIL: TestNFS59CacheIsolation/TTL (0.00s)
+        nf_policy_test.go:48: policy TTL 120 returned 59
+        nf_policy_test.go:48: policy TTL 0 returned 59
+        nf_policy_test.go:48: policy TTL 0 returned 59
+        nf_policy_test.go:52: original TTL: 59
+    --- FAIL: TestNFS59CacheIsolation/HTTPS (0.00s)
+        nf_policy_test.go:64: wrong HTTPS hints for strategy 4: policy.test.	299	IN	HTTPS	1 . ipv4hint="192.0.2.2"
+        nf_policy_test.go:61: missing original hints
+    --- FAIL: TestNFS59CacheIsolation/checking-disabled (0.00s)
+        nf_policy_test.go:76: expected two independent exchanges, got 1
+--- FAIL: TestNFS59Concurrent (0.07s)
+    nf_policy_test.go:92: id=2 TTL=60: ;; opcode: QUERY, status: NOERROR, id: 2
+        ;; flags: qr aa rd ra; QUERY: 1, ANSWER: 1, AUTHORITY: 0, ADDITIONAL: 0
+
+        ;; QUESTION SECTION:
+        ;parallel.test.	IN	 A
+
+        ;; ANSWER SECTION:
+        parallel.test.	119	IN	A	192.0.2.1
+         <nil>
+[…]
+         <nil>
+    nf_policy_test.go:98: exchanges=1 want 2
+FAIL
+FAIL	github.com/sagernet/sing-box/dns	0.162s
+FAIL
+=== S59 8c67626
+ok  	github.com/sagernet/sing-box/dns	2.101s
+ok  	github.com/sagernet/sing-box/dns/transport	2.743s
+=== S59 7e6acf9
+--- FAIL: TestNFS59RequestOptions (0.00s)
+    --- FAIL: TestNFS59RequestOptions/non-recursive (0.00s)
+        nf_policy_test.go:201: got 192.0.2.1 for non-recursive, want 192.0.2.2
+        nf_policy_test.go:205: expected 2 exchanges, got 1
+    --- FAIL: TestNFS59RequestOptions/authenticated-data (0.00s)
+        nf_policy_test.go:201: got 192.0.2.1 for authenticated-data, want 192.0.2.2
+        nf_policy_test.go:205: expected 2 exchanges, got 1
+    --- FAIL: TestNFS59RequestOptions/edns-1232 (0.00s)
+        nf_policy_test.go:201: got 192.0.2.1 for edns-1232, want 192.0.2.2
+        nf_policy_test.go:205: expected 2 exchanges, got 1
+    --- FAIL: TestNFS59RequestOptions/edns-4096 (0.00s)
+        nf_policy_test.go:201: got 192.0.2.1 for edns-4096, want 192.0.2.2
+        nf_policy_test.go:205: expected 2 exchanges, got 1
+FAIL
+FAIL	github.com/sagernet/sing-box/dns	0.007s
+FAIL
+=== S59 4a1b0a7
+ok  	github.com/sagernet/sing-box/dns	4.731s
+ok  	github.com/sagernet/sing-box/dns/transport	29.358s
+=== S59, EDNS
+ok  	github.com/sagernet/sing-box/dns	1.736s
+ok  	github.com/sagernet/sing-box/dns/transport	2.399s
+=== MASQUE -race -count=50
+ok  	github.com/sagernet/sing-box/transport/masque	18.171s
+=== MASQUE -race -count=200
+ok  	github.com/sagernet/sing-box/transport/masque	69.881s

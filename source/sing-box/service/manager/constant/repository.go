@@ -1,6 +1,7 @@
 package constant
 
 type Repository interface {
+	Close() error
 	CreateSquad(user SquadCreate) (Squad, error)
 	GetSquads(filters map[string][]string) ([]Squad, error)
 	GetSquadsCount(filters map[string][]string) (int, error)

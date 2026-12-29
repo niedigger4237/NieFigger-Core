@@ -44,6 +44,9 @@ type Service struct {
 
 	broadcastQueue wpconstant.Queue
 	broadcastPool  wpconstant.Pool
+	broadcastMu    sync.RWMutex
+	stopped        bool
+	stopOnce       sync.Once
 
 	mtx         sync.RWMutex
 	connLockMtx sync.Mutex
@@ -123,7 +126,6 @@ func NewService(ctx context.Context, logger log.ContextLogger, tag string, optio
 		broadcastWorkers[i] = worker.NewWorkerFactory(broadcastQueue)
 	}
 	broadcastPool := pool.NewPool(broadcastWorkers)
-	broadcastPool.Start()
 	service := &Service{
 		Adapter:          boxService.NewAdapter(C.TypeManager, tag),
 		ctx:              ctx,
@@ -138,7 +140,7 @@ func NewService(ctx context.Context, logger log.ContextLogger, tag string, optio
 	}
 	limiters, err := service.repository.GetTrafficLimiters(map[string][]string{})
 	if err != nil {
-		return nil, err
+		return nil, E.Errors(err, repository.Close())
 	}
 	for _, limiter := range limiters {
 		service.trafficUsage[limiter.ID] = &TrafficUsage{
@@ -146,6 +148,8 @@ func NewService(ctx context.Context, logger log.ContextLogger, tag string, optio
 			quota: limiter.RawQuota,
 		}
 	}
+	broadcastPool.Start()
+	boxService.OnConstructionRollback(ctx, service.shutdown)
 	return service, nil
 }
 
@@ -913,11 +917,21 @@ func (s *Service) Start(stage adapter.StartStage, scope *adapter.Scope) error {
 	if stage != adapter.StartStateInitialize {
 		return nil
 	}
-	scope.Add(func() error {
-		s.broadcastPool.Stop()
-		return nil
-	})
+	scope.Add(s.shutdown)
 	return nil
+}
+
+func (s *Service) shutdown() (err error) {
+	s.stopOnce.Do(func() {
+		// Wait for existing dispatches before stopping the consumers of the
+		// unbuffered queue. Never enqueue after the workers have exited.
+		s.broadcastMu.Lock()
+		s.stopped = true
+		s.broadcastMu.Unlock()
+		s.broadcastPool.Stop()
+		err = s.repository.Close()
+	})
+	return
 }
 
 type TrafficUsage struct {
@@ -932,6 +946,11 @@ func (s *Service) closeAllNodes() {
 }
 
 func (s *Service) dispatchToNodes(nodes []constant.Node, fn func(node constant.ConnectedNode)) {
+	s.broadcastMu.RLock()
+	defer s.broadcastMu.RUnlock()
+	if s.stopped {
+		return
+	}
 	awaits := make([]<-chan struct{}, 0, len(nodes))
 	for _, node := range nodes {
 		connectedNode, ok := s.nodes[node.UUID]

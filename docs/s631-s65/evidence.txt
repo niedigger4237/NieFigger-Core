@@ -1,0 +1,57 @@
+=== ann1
+["Repeat","--- FAIL: TestNFS501Release/cancel (2.07s)"]
+["Repeat","--- FAIL: TestNFS501Release/success (2.08s)"]
+["Repeat","--- FAIL: TestNFS501Release (4.25s)"]
+["Repeat","nf_h2_health_test.go:282: retained 1 closed sockets after 186 GC calls (first=2 longest=2.418397ms elapsed=2.003580943s goroutines=4)"]
+["Repeat","nf_h2_health_test.go:282: retained 1 closed sockets after 187 GC calls (first=5 longest=3.677071ms elapsed=2.009288695s goroutines=4)"]
+["Repeat","Failed packages github.com/sagernet/sing-box/transport/masque"]
+=== diaglog
+NFdiag 7 closed=true check=false owner=false timerField=false ccAlive=false timerAlive=true
+    nf_h2_health_test.go:283: retained 1 closed sockets after 159 GC calls (first=2 longest=22.6971ms elapsed=2.00652844s goroutines=4)
+--- FAIL: TestNFS501Release (2.43s)
+    --- FAIL: TestNFS501Release/reject (2.10s)
+NFdiag 6 closed=true check=false owner=false timerField=false ccAlive=false timerAlive=true
+    nf_h2_health_test.go:283: retained 1 closed sockets after 151 GC calls (first=3 longest=122.410498ms elapsed=2.008311764s goroutines=4)
+--- FAIL: TestNFS501Release (2.74s)
+    --- FAIL: TestNFS501Release/success (2.16s)
+NFdiag 7 closed=true check=false owner=false timerField=false ccAlive=false timerAlive=true
+    nf_h2_health_test.go:283: retained 1 closed sockets after 150 GC calls (first=4 longest=57.847106ms elapsed=2.013614193s goroutines=4)
+--- FAIL: TestNFS501Release (2.56s)
+    --- FAIL: TestNFS501Release/success (2.10s)
+NFdiag 6 closed=true check=false owner=false timerField=false ccAlive=false timerAlive=true
+    nf_h2_health_test.go:283: retained 1 closed sockets after 124 GC calls (first=2 longest=71.006237ms elapsed=2.002777207s goroutines=4)
+--- FAIL: TestNFS501Release (2.55s)
+    --- FAIL: TestNFS501Release/cancel (2.14s)
+=== timerred
+--- FAIL: TestNFS631StoppedTimer (2.01s)
+    nf_release_race_test.go:139: stopped timer still owns closed session
+--- FAIL: TestNFS631StoppedTimer (2.00s)
+    nf_release_race_test.go:139: stopped timer still owns closed session
+--- FAIL: TestNFS631StoppedTimer (2.01s)
+    nf_release_race_test.go:139: stopped timer still owns closed session
+FAIL
+FAIL	github.com/sagernet/sing-box/transport/masque	6.054s
+FAIL
+=== bef64
+--- FAIL: TestNFS64RejectedKey (0.00s)
+    nf_auth_test.go:34: credential appeared in log or response
+FAIL
+FAIL	github.com/sagernet/sing-box/service/ccm	0.010s
+--- FAIL: TestNFS64RejectedKey (0.00s)
+    nf_auth_test.go:34: credential appeared in log or response
+FAIL
+FAIL	github.com/sagernet/sing-box/service/ocm	0.015s
+--- FAIL: TestNFS64BridgeCredentials (0.00s)
+    nf_log_test.go:56: proxy credentials in trace
+FAIL
+FAIL	github.com/sagernet/sing-box/protocol/tor	0.022s
+--- FAIL: TestNFS64JoinLog (0.00s)
+    nf_log_test.go:27: join token in diagnostics
+FAIL
+FAIL	github.com/sagernet/sing-box/transport/call/vk	0.021s
+FAIL
+=== greenfinal
+ok  	github.com/sagernet/sing-box/transport/call/vk	1.125s
+ok  	github.com/sagernet/sing-box/service/ccm	1.071s
+ok  	github.com/sagernet/sing-box/service/ocm	1.055s
+ok  	github.com/sagernet/sing-box/protocol/tor	1.041s

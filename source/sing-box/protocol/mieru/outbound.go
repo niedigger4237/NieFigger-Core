@@ -6,6 +6,8 @@ import (
 	"net"
 	"net/netip"
 	"os"
+	"sync"
+	"time"
 
 	"github.com/sagernet/sing-box/adapter"
 	"github.com/sagernet/sing-box/adapter/outbound"
@@ -34,7 +36,43 @@ type Outbound struct {
 	dialer    N.Dialer
 	logger    log.ContextLogger
 	options   option.MieruOutboundOptions
-	client    mieruclient.Client
+	clientMu  sync.RWMutex
+	client    *scopedClient
+}
+
+// Mieru can attach a new underlay after a concurrent Mux.Close has
+// already drained its list. Allow concurrent dials, but finish setup
+// before calling Stop. Established streams hold no setup lock.
+type scopedClient struct {
+	mieruclient.Client
+	lifetime context.Context
+	setup    sync.RWMutex
+}
+
+func (c *scopedClient) DialContext(ctx context.Context, addr net.Addr) (net.Conn, error) {
+	c.setup.RLock()
+	defer c.setup.RUnlock()
+	if err := c.lifetime.Err(); err != nil {
+		return nil, err
+	}
+	dialCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	stop := context.AfterFunc(c.lifetime, cancel)
+	defer stop()
+	conn, err := c.Client.DialContext(dialCtx, addr)
+	if c.lifetime.Err() != nil {
+		err = c.lifetime.Err()
+	} else if ctx.Err() != nil {
+		err = ctx.Err()
+	}
+	if err != nil {
+		// The pinned client can return a session alongside a handshake error.
+		if conn != nil {
+			_ = conn.Close()
+		}
+		return nil, err
+	}
+	return conn, nil
 }
 
 func RegisterOutbound(registry *outbound.Registry) {
@@ -82,15 +120,60 @@ func (o *Outbound) Start(stage adapter.StartStage, scope *adapter.Scope) error {
 	if err := c.Start(); err != nil {
 		return fmt.Errorf("failed to start mieru client: %w", err)
 	}
-	o.logger.NoticeContext(o.ctx, "mieru client is started")
-	o.client = c
+	client := &scopedClient{Client: c, lifetime: scope.Context()}
+	o.clientMu.Lock()
+	if o.client != nil {
+		o.clientMu.Unlock()
+		_ = c.Stop()
+		return E.New("Mieru client already started")
+	}
 	scope.Add(func() error {
-		return common.Close(o.client)
+		o.clientMu.Lock()
+		if o.client != client {
+			o.clientMu.Unlock()
+			return nil
+		}
+		o.client = nil
+		o.clientMu.Unlock()
+		// Scope.Close cancels the lifetime before invoking cleanups.
+		// Mieru's Stop also terminates the mux maintenance loop.
+		client.setup.Lock()
+		defer client.setup.Unlock()
+		return c.Stop()
 	})
+	// A Close racing with Add may already have collected its callbacks.
+	if err := client.lifetime.Err(); err != nil {
+		o.clientMu.Unlock()
+		_ = c.Stop()
+		return err
+	}
+	o.client = client
+	o.clientMu.Unlock()
+	o.logger.NoticeContext(o.ctx, "mieru client is started")
 	return nil
 }
 
+// Do not wait for PostStart here: a dependent transport may call this
+// during an earlier startup stage. Return an ordinary retryable error
+// rather than panic or block the lifecycle.
+func (o *Outbound) readyClient(ctx context.Context) (mieruclient.Client, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	o.clientMu.RLock()
+	client := o.client
+	o.clientMu.RUnlock()
+	if client == nil {
+		return nil, E.New("Mieru is not ready yet")
+	}
+	return client, nil
+}
+
 func (o *Outbound) DialContext(ctx context.Context, network string, destination M.Socksaddr) (net.Conn, error) {
+	client, err := o.readyClient(ctx)
+	if err != nil {
+		return nil, err
+	}
 	ctx, metadata := adapter.ExtendContext(ctx)
 	metadata.Outbound = o.Tag()
 	metadata.Destination = destination
@@ -101,14 +184,14 @@ func (o *Outbound) DialContext(ctx context.Context, network string, destination 
 		if err != nil {
 			return nil, E.Cause(err, "failed to convert destination address")
 		}
-		return o.client.DialContext(ctx, d)
+		return client.DialContext(ctx, d)
 	case N.NetworkUDP:
 		o.logger.InfoContext(ctx, "outbound UoT packet connection to ", destination)
 		d, err := socksAddrToNetAddrSpec(destination, "udp")
 		if err != nil {
 			return nil, E.Cause(err, "failed to convert destination address")
 		}
-		streamConn, err := o.client.DialContext(ctx, d)
+		streamConn, err := client.DialContext(ctx, d)
 		if err != nil {
 			return nil, err
 		}
@@ -122,6 +205,10 @@ func (o *Outbound) DialContext(ctx context.Context, network string, destination 
 }
 
 func (o *Outbound) ListenPacket(ctx context.Context, destination M.Socksaddr) (net.PacketConn, error) {
+	client, err := o.readyClient(ctx)
+	if err != nil {
+		return nil, err
+	}
 	ctx, metadata := adapter.ExtendContext(ctx)
 	metadata.Outbound = o.Tag()
 	metadata.Destination = destination
@@ -130,7 +217,7 @@ func (o *Outbound) ListenPacket(ctx context.Context, destination M.Socksaddr) (n
 	if err != nil {
 		return nil, E.Cause(err, "failed to convert destination address")
 	}
-	streamConn, err := o.client.DialContext(ctx, d)
+	streamConn, err := client.DialContext(ctx, d)
 	if err != nil {
 		return nil, err
 	}
@@ -144,7 +231,41 @@ type mieruDialer struct {
 
 func (md mieruDialer) DialContext(ctx context.Context, network, address string) (net.Conn, error) {
 	addr := M.ParseSocksaddr(address)
-	return md.dialer.DialContext(ctx, network, addr)
+	conn, err := md.dialer.DialContext(ctx, network, addr)
+	if err != nil || conn == nil || N.NetworkName(network) != N.NetworkTCP {
+		return conn, err
+	}
+	return &mieruStreamConn{Conn: conn}, nil
+}
+
+// Mieru v3.33.0 uses SetDeadline(now) to stop StreamUnderlay and
+// SetReadDeadline for per-segment timeouts. The latter can race with
+// Close between the event loop's done check and its next Read. Keep an
+// expired shutdown deadline in force until another full SetDeadline.
+// This adapter is private to the underlying TCP socket, never a Session.
+type mieruStreamConn struct {
+	net.Conn
+	deadlineMu sync.Mutex
+	stopping   bool
+}
+
+func (c *mieruStreamConn) SetDeadline(t time.Time) error {
+	c.deadlineMu.Lock()
+	defer c.deadlineMu.Unlock()
+	if err := c.Conn.SetDeadline(t); err != nil {
+		return err
+	}
+	c.stopping = !t.IsZero() && !t.After(time.Now())
+	return nil
+}
+
+func (c *mieruStreamConn) SetReadDeadline(t time.Time) error {
+	c.deadlineMu.Lock()
+	defer c.deadlineMu.Unlock()
+	if c.stopping {
+		return net.ErrClosed
+	}
+	return c.Conn.SetReadDeadline(t)
 }
 
 func (md mieruDialer) ListenPacket(ctx context.Context, network, laddr, raddr string) (net.PacketConn, error) {

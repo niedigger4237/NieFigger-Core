@@ -22,6 +22,7 @@ import (
 	"github.com/sagernet/sing-tun"
 	"github.com/sagernet/sing/common/buf"
 	E "github.com/sagernet/sing/common/exceptions"
+	"github.com/sagernet/sing/common/logger"
 	M "github.com/sagernet/sing/common/metadata"
 	N "github.com/sagernet/sing/common/network"
 	"github.com/sagernet/wireguard-go/device"
@@ -33,11 +34,16 @@ var _ Device = (*stackDevice)(nil)
 type stackDevice struct {
 	stack          *stack.Stack
 	mtu            uint32
+	fragmentLogger logger.ContextLogger
+	fragment4Once  sync.Once
+	fragment6Once  sync.Once
 	events         chan wgTun.Event
 	outbound       chan *stack.PacketBuffer
 	packetOutbound chan *buf.Buffer
 	done           chan struct{}
 	closeOnce      sync.Once
+	outputAccess   sync.RWMutex
+	inputAccess    sync.RWMutex
 	dispatcher     stack.NetworkDispatcher
 	inet4Address   netip.Addr
 	inet6Address   netip.Addr
@@ -48,6 +54,7 @@ type stackDevice struct {
 func newStackDevice(options DeviceOptions) (*stackDevice, error) {
 	tunDevice := &stackDevice{
 		mtu:            options.MTU,
+		fragmentLogger: options.Logger,
 		events:         make(chan wgTun.Event, 1),
 		outbound:       make(chan *stack.PacketBuffer, 256),
 		packetOutbound: make(chan *buf.Buffer, 256),
@@ -74,6 +81,8 @@ func newStackDevice(options DeviceOptions) (*stackDevice, error) {
 		}
 		gErr := ipStack.AddProtocolAddress(tun.DefaultNIC, protoAddr, stack.AddressProperties{})
 		if gErr != nil {
+			ipStack.Close()
+			ipStack.Wait()
 			return nil, E.New("parse local address ", protoAddr.AddressWithPrefix, ": ", gErr.String())
 		}
 	}
@@ -205,17 +214,62 @@ func (w *stackDevice) Read(bufs [][]byte, sizes []int, offset int) (count int, e
 			copyN += copy(bufs[0][offset+copyN:], view)
 		}
 		sizes[0] = copyN
+		w.nfReportFragment(bufs[0][offset : offset+copyN])
 		return 1, nil
 	case packet := <-w.packetOutbound:
 		defer packet.Release()
 		sizes[0] = copy(bufs[0][offset:], packet.Bytes())
+		w.nfReportFragment(bufs[0][offset : offset+sizes[0]])
 		return 1, nil
 	case <-w.done:
 		return 0, os.ErrClosed
 	}
 }
 
+// Report only the first observed fragment of each family per virtual stack.
+// Do not log packet contents, peer addresses or identifiers.
+func (w *stackDevice) nfReportFragment(packet []byte) {
+	if w.fragmentLogger == nil {
+		return
+	}
+	switch nfStackFragmentFamily(packet) {
+	case 4:
+		w.fragment4Once.Do(func() {
+			w.fragmentLogger.Info("WireGuard virtual stack: outgoing IPv4 fragmentation observed; MTU=", w.mtu)
+		})
+	case 6:
+		w.fragment6Once.Do(func() {
+			w.fragmentLogger.Info("WireGuard virtual stack: outgoing IPv6 fragmentation observed; MTU=", w.mtu)
+		})
+	}
+}
+
+// Detect locally emitted IPv4 fragments and IPv6 packets carrying an immediate
+// Fragment Header. Other IPv6 extension chains are not classified here.
+func nfStackFragmentFamily(packet []byte) int {
+	if len(packet) == 0 {
+		return 0
+	}
+	switch packet[0] >> 4 {
+	case 4:
+		if len(packet) >= 20 && (packet[6]&0x3f != 0 || packet[7] != 0) {
+			return 4
+		}
+	case 6:
+		if len(packet) >= 48 && packet[6] == 44 {
+			return 6
+		}
+	}
+	return 0
+}
+
 func (w *stackDevice) Write(bufs [][]byte, offset int) (count int, err error) {
+	// A final packet may arrive after Close starts detaching the NIC.
+	w.inputAccess.RLock()
+	defer w.inputAccess.RUnlock()
+	if w.dispatcher == nil {
+		return 0, os.ErrClosed
+	}
 	for _, b := range bufs {
 		b = b[offset:]
 		if len(b) == 0 {
@@ -257,6 +311,8 @@ func (w *stackDevice) Events() <-chan wgTun.Event {
 func (w *stackDevice) Close() error {
 	w.closeOnce.Do(func() {
 		close(w.done)
+		// Release blocked producers before joining in-flight deliveries.
+		(*wireEndpoint)(w).Attach(nil)
 		close(w.events)
 		if w.icmpForwarder != nil {
 			w.icmpForwarder.Close()
@@ -269,6 +325,20 @@ func (w *stackDevice) Close() error {
 			endpoint.Abort()
 		}
 		w.stack.Wait()
+		// Join producers that were already inside WritePackets when
+		// done closed. Consumers and this drain share queue ownership.
+		w.outputAccess.Lock()
+		defer w.outputAccess.Unlock()
+		for {
+			select {
+			case packet := <-w.outbound:
+				packet.DecRef()
+			case packet := <-w.packetOutbound:
+				packet.Release()
+			default:
+				return
+			}
+		}
 	})
 	return nil
 }
@@ -304,10 +374,14 @@ func (ep *wireEndpoint) Capabilities() stack.LinkEndpointCapabilities {
 }
 
 func (ep *wireEndpoint) Attach(dispatcher stack.NetworkDispatcher) {
+	ep.inputAccess.Lock()
 	ep.dispatcher = dispatcher
+	ep.inputAccess.Unlock()
 }
 
 func (ep *wireEndpoint) IsAttached() bool {
+	ep.inputAccess.RLock()
+	defer ep.inputAccess.RUnlock()
 	return ep.dispatcher != nil
 }
 
@@ -326,11 +400,19 @@ func (ep *wireEndpoint) ParseHeader(ptr *stack.PacketBuffer) bool {
 }
 
 func (ep *wireEndpoint) WritePackets(list stack.PacketBufferList) (int, tcpip.Error) {
-	for _, packetBuffer := range list.AsSlice() {
+	ep.outputAccess.RLock()
+	defer ep.outputAccess.RUnlock()
+	select {
+	case <-ep.done:
+		return 0, &tcpip.ErrClosedForSend{}
+	default:
+	}
+	for i, packetBuffer := range list.AsSlice() {
 		packetBuffer.IncRef()
 		select {
 		case <-ep.done:
-			return 0, &tcpip.ErrClosedForSend{}
+			packetBuffer.DecRef()
+			return i, &tcpip.ErrClosedForSend{}
 		case ep.outbound <- packetBuffer:
 		}
 	}
@@ -341,4 +423,11 @@ func (ep *wireEndpoint) Close() {
 }
 
 func (ep *wireEndpoint) SetOnCloseAction(f func()) {
+}
+
+// An application Close can leave FIN retransmits or queued payloads behind.
+// Reconsider at the next idle deadline instead of cutting them short.
+func (w *stackDevice) idleSafe() bool {
+	return len(w.stack.RegisteredEndpoints()) == 0 && len(w.stack.CleanupEndpoints()) == 0 &&
+		len(w.outbound) == 0 && len(w.packetOutbound) == 0
 }

@@ -87,6 +87,12 @@ func (s *Scope) Context() context.Context {
 	return s.ctx
 }
 
+// Cancel signals lifetime cancellation without running cleanup callbacks.
+// Close must still be called to release resources.
+func (s *Scope) Cancel() {
+	s.cancel()
+}
+
 func (s *Scope) Add(cleanup func() error) {
 	s.access.Lock()
 	s.cleanups.PushBack(cleanup)

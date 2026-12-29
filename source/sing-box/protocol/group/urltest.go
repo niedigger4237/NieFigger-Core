@@ -39,6 +39,9 @@ var (
 )
 
 type URLTest struct {
+	balance    *urlBalance
+	membersMu  sync.RWMutex
+	providerMu sync.Mutex
 	outbound.Adapter
 	ctx                          context.Context
 	outbound                     adapter.OutboundManager
@@ -50,6 +53,7 @@ type URLTest struct {
 	idleTimeout                  time.Duration
 	group                        *URLTestGroup
 	checkAccess                  sync.Mutex
+	recoveryCtx                  context.Context
 	interruptExternalConnections bool
 
 	provider       adapter.ProviderManager
@@ -90,7 +94,7 @@ func NewURLTest(ctx context.Context, router adapter.Router, logger log.ContextLo
 			return nil, E.New("duplicate tag: ", tag)
 		}
 	}
-	return outbound, nil
+	return configureBalance(outbound, options)
 }
 
 func (s *URLTest) Start(stage adapter.StartStage, scope *adapter.Scope) error {
@@ -134,8 +138,10 @@ func (s *URLTest) Start(stage adapter.StartStage, scope *adapter.Scope) error {
 		if err != nil {
 			return err
 		}
+		group.balanced = s.balance != nil
 		s.group = group
 	case adapter.StartStateStarted:
+		s.recoveryCtx = scope.Context()
 		s.group.PostStart()
 		scope.Add(s.group.Close)
 	}
@@ -143,6 +149,8 @@ func (s *URLTest) Start(stage adapter.StartStage, scope *adapter.Scope) error {
 }
 
 func (s *URLTest) All() []string {
+	s.membersMu.RLock()
+	defer s.membersMu.RUnlock()
 	return s.tags
 }
 
@@ -168,6 +176,9 @@ func (s *URLTest) References() ([]string, []string) {
 	group := s.group
 	if group == nil {
 		return nil, nil
+	}
+	if s.balance != nil {
+		return s.All(), nil
 	}
 	var references []string
 	selectedOutboundTCP := group.selectedOutboundTCP.Load()
@@ -224,7 +235,13 @@ func (s *URLTest) DialContext(ctx context.Context, network string, destination M
 	default:
 		return nil, E.Extend(N.ErrUnknownNetwork, network)
 	}
-	if outbound == nil {
+	if s.balance != nil {
+		var err error
+		outbound, err = s.pick(ctx, N.NetworkName(network), destination)
+		if err != nil {
+			return nil, err
+		}
+	} else if outbound == nil {
 		outbound, _ = s.group.Select(network)
 	}
 	if outbound == nil {
@@ -245,7 +262,13 @@ func (s *URLTest) DialContext(ctx context.Context, network string, destination M
 func (s *URLTest) ListenPacket(ctx context.Context, destination M.Socksaddr) (net.PacketConn, error) {
 	s.group.Touch()
 	outbound := s.group.selectedOutboundUDP.Load()
-	if outbound == nil {
+	if s.balance != nil {
+		var err error
+		outbound, err = s.pick(ctx, N.NetworkUDP, destination)
+		if err != nil {
+			return nil, err
+		}
+	} else if outbound == nil {
 		outbound, _ = s.group.Select(N.NetworkUDP)
 	}
 	if outbound == nil {
@@ -268,8 +291,9 @@ func (s *URLTest) onProviderUpdated(tag string) error {
 	if !loaded {
 		return E.New("outbound provider not found: ", tag)
 	}
+	s.providerMu.Lock()
 	var (
-		tags      = s.Dependencies()
+		tags      = slices.Clone(s.Dependencies())
 		outbounds []adapter.Outbound
 	)
 	for _, tag := range tags {
@@ -305,7 +329,12 @@ func (s *URLTest) onProviderUpdated(tag string) error {
 		tags = append(tags, detour.Tag())
 		outbounds = append(outbounds, detour)
 	}
-	s.tags, s.group.outbounds = tags, outbounds
+	s.membersMu.Lock()
+	s.tags = tags
+	s.membersMu.Unlock()
+	s.group.membersMu.Lock()
+	s.group.outbounds = outbounds
+	s.group.membersMu.Unlock()
 	s.group.access.Lock()
 	if s.group.ticker != nil {
 		s.group.ticker.Reset(s.group.interval)
@@ -316,11 +345,14 @@ func (s *URLTest) onProviderUpdated(tag string) error {
 		s.cancel()
 	}
 	s.cancel = cancel
+	s.providerMu.Unlock()
 	s.URLTest(ctx)
 	return nil
 }
 
 type URLTestGroup struct {
+	membersMu                    sync.RWMutex
+	balanced                     bool
 	ctx                          context.Context
 	outbound                     adapter.OutboundManager
 	pause                        pause.Manager
@@ -439,7 +471,7 @@ func (g *URLTestGroup) Select(network string) (adapter.Outbound, bool) {
 			minDelay = history.Delay
 		}
 	}
-	for _, detour := range g.outbounds {
+	for _, detour := range g.members() {
 		if !common.Contains(detour.Network(), network) {
 			continue
 		}
@@ -453,7 +485,7 @@ func (g *URLTestGroup) Select(network string) (adapter.Outbound, bool) {
 		}
 	}
 	if minOutbound == nil {
-		for _, detour := range g.outbounds {
+		for _, detour := range g.members() {
 			if !common.Contains(detour.Network(), network) {
 				continue
 			}
@@ -503,7 +535,14 @@ func (g *URLTestGroup) urlTest(ctx context.Context, force bool) (map[string]uint
 		return make(map[string]uint16), nil
 	}
 	defer g.checking.Store(false)
-	result := urlTestOutbounds(ctx, g.outbound, g.history, g.logger, g.outbounds, g.link, g.interval, force)
+	members := g.members()
+	if g.balanced && !force {
+		members = common.Filter(members, func(o adapter.Outbound) bool {
+			lazy, ok := o.(interface{ LazyBuildPending() bool })
+			return !ok || !lazy.LazyBuildPending()
+		})
+	}
+	result := urlTestOutbounds(ctx, g.outbound, g.history, g.logger, members, g.link, g.interval, force)
 	if ctx.Err() == nil {
 		g.performUpdateCheck()
 	}
@@ -565,6 +604,9 @@ func (b *urlTestBatch) test(outbounds []adapter.Outbound, link string, interval 
 		tag := detour.Tag()
 		if b.checked[tag] {
 			continue
+		}
+		if balanced, ok := detour.(*balancedURLTest); ok {
+			detour = balanced.URLTest
 		}
 		switch nested := detour.(type) {
 		case *URLTest:
@@ -651,8 +693,51 @@ func (g *URLTestGroup) performUpdateCheck() bool {
 		g.selectedOutboundUDP.Store(outbound)
 		selected = true
 	}
-	if updated {
+	if updated && !g.balanced {
 		g.interruptGroup.Interrupt(g.interruptExternalConnections)
 	}
 	return selected
+}
+
+// CanCoordinateRecovery excludes provider membership (not represented by the
+// registered dependency graph) and stale cached instances.
+func (s *URLTest) CanCoordinateRecovery() bool {
+	if s.useAllProviders || len(s.providerTags) != 0 || s.group == nil ||
+		s.recoveryCtx == nil || s.recoveryCtx.Err() != nil ||
+		!s.group.started.Load() || s.group.closed.Load() {
+		return false
+	}
+	if len(s.group.outbounds) == 0 {
+		return false
+	}
+	for _, member := range s.group.outbounds {
+		current, ok := s.outbound.Outbound(member.Tag())
+		if !ok || current != member {
+			return false
+		}
+	}
+	return true
+}
+
+// ObserveNetworkRecovery is the existing forced check, tied both to the
+// physical event and the group scope rather than the coordinator's deadline.
+func (s *URLTest) ObserveNetworkRecovery(ctx context.Context) {
+	if ctx.Err() != nil || !s.CanCoordinateRecovery() {
+		return
+	}
+	group := s.group
+	if group.pause.IsDevicePaused() || group.pause.IsNetworkPaused() {
+		return
+	}
+	checkCtx, cancel := context.WithCancel(ctx)
+	stop := context.AfterFunc(s.recoveryCtx, cancel)
+	go func() {
+		defer cancel()
+		defer stop()
+		s.checkAccess.Lock()
+		defer s.checkAccess.Unlock()
+		if checkCtx.Err() == nil && !group.closed.Load() {
+			group.CheckOutbounds(checkCtx, true)
+		}
+	}()
 }

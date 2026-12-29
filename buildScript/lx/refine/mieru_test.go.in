@@ -1,0 +1,122 @@
+package include
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"runtime/pprof"
+	"strconv"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/enfein/mieru/v3/pkg/metrics"
+	"github.com/enfein/mieru/v3/pkg/protocol"
+)
+
+// Only built by the measurement overlay. The clock, cache contents,
+// timeouts, network paths and metric collection are those of the pinned module.
+func TestNFS572Lifecycle(t *testing.T) {
+	dir := os.Getenv("NF572_DIR")
+	mode := os.Getenv("NF572_MODE")
+	n, err := strconv.Atoi(os.Getenv("NF572_N"))
+	if err != nil || (n != 1000 && n != 5000 && n != 10000) || dir == "" {
+		t.Fatal("set NF572_DIR and NF572_N")
+	}
+	start := time.Now()
+	snapshot := func(label string) {
+		mem, rss, g, fd := nfResourceSnapshot(t)
+		cur, prev, udp, udpPrev := protocol.NFReplaySizes()
+		groups, counters, entries, slots := metrics.NFHistory()
+		fmt.Printf("NF572,%s,%d,%s,%.3f,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d\n", mode, n, label, time.Since(start).Seconds(), mem.HeapAlloc, mem.HeapInuse, rss, g, fd, metrics.CurrEstablished.Load(), protocol.UnderlayCurrEstablished.Load(), cur, prev, udp, udpPrev, groups, counters, entries, slots)
+		for _, name := range []string{"heap", "goroutine"} {
+			f, err := os.Create(filepath.Join(dir, label+"."+name))
+			if err != nil {
+				t.Fatal(err)
+			}
+			err = pprof.Lookup(name).WriteTo(f, 0)
+			if e := f.Close(); err != nil || e != nil {
+				t.Fatal(err, e)
+			}
+		}
+	}
+	wait := func(seconds int) { time.Sleep(time.Until(start.Add(time.Duration(seconds) * time.Second))) }
+	burst := func(name string, count int) {
+		if !t.Run(name, func(t *testing.T) {
+			out, dst := nfStreamPair(t, "mieru")
+			payload := bytes.Repeat([]byte{0x5b}, 4096)
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			for range 4 {
+				if err := nfExchange(ctx, out, dst, payload); err != nil {
+					t.Fatal(err)
+				}
+			}
+			cycles := 1
+			if mode == "steady" {
+				cycles = 250
+			}
+			for cycle := range cycles {
+				if mode == "steady" {
+					wait(3 * cycle)
+				}
+				var group sync.WaitGroup
+				for worker := range 8 {
+					group.Go(func() {
+						for i := worker; i < count/cycles; i += 8 {
+							if ctx.Err() != nil {
+								return
+							}
+							if err := nfExchange(ctx, out, dst, payload); err != nil {
+								cancel()
+								t.Errorf("cycle %d: %v", i, err)
+								return
+							}
+						}
+					})
+				}
+				group.Wait()
+				if t.Failed() {
+					return
+				}
+				if mode == "steady" {
+					switch cycle {
+					case 0, 60, 119, 121, 180, 239, 242:
+						snapshot(fmt.Sprintf("steady%d", cycle*3))
+					}
+				}
+			}
+			snapshot(name + "-live")
+		}) {
+			t.FailNow()
+		}
+		stop := time.Now()
+		for _, sec := range []time.Duration{500 * time.Millisecond, 5 * time.Second, 30 * time.Second} {
+			time.Sleep(time.Until(stop.Add(sec)))
+			snapshot(name + "-" + sec.String())
+		}
+	}
+	snapshot("start")
+	burst("batch0", n)
+	switch mode {
+	case "short", "steady":
+	case "active":
+		for i := 1; i <= 3; i++ {
+			wait(370*i - 15)
+			snapshot(fmt.Sprintf("before%d", i))
+			wait(370 * i)
+			burst(fmt.Sprintf("batch%d", i), n)
+		}
+	case "idle":
+		for _, sec := range []int{350, 370, 710, 735} {
+			wait(sec)
+			snapshot(fmt.Sprintf("idle%d", sec))
+		}
+		wait(740)
+		burst("resume", 1)
+	default:
+		t.Fatal("unknown mode")
+	}
+}

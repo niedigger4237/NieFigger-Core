@@ -101,7 +101,7 @@ func (m *Manager) Start(stage adapter.StartStage, scope *adapter.Scope) error {
 func (m *Manager) Outbounds() []adapter.Outbound {
 	m.access.RLock()
 	defer m.access.RUnlock()
-	return m.outbounds
+	return slices.Clone(m.outbounds)
 }
 
 func (m *Manager) Outbound(tag string) (adapter.Outbound, bool) {

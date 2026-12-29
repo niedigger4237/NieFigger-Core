@@ -227,6 +227,8 @@ func (peer *Peer) SendHandshakeInitiation(isRetry bool) error {
 		peer.device.log.Errorf("AWG: dynamic I1 generation failed")
 		return err
 	}
+	generation := peer.device.net.nfBindGeneration.Load()
+	trialPacket, trial := peer.nfHandshakeTrial(isRetry && initial != nil, generation)
 	candidates := peer.resolveEndpoints()
 
 	msg, err := peer.device.CreateMessageInitiation(peer)
@@ -271,7 +273,9 @@ func (peer *Peer) SendHandshakeInitiation(isRetry bool) error {
 	rand.Read(trailer)
 
 	sendBuffer = append(sendBuffer, buffer)
-	if len(candidates) > 0 {
+	if trial != 0 {
+		err = peer.nfSendTrialInitiation(sendBuffer, candidates, trialPacket, trial, generation, msg.Sender)
+	} else if len(candidates) > 0 {
 		err = peer.sendHandshakeBuffers(sendBuffer, candidates)
 	} else {
 		err = peer.SendBuffers(sendBuffer)
@@ -282,6 +286,22 @@ func (peer *Peer) SendHandshakeInitiation(isRetry bool) error {
 	peer.timersHandshakeInitiated()
 
 	return err
+}
+
+// Hold the same bind read lock as the ordinary send path so a queued trial
+// cannot be substituted after S10 has replaced its generation.
+func (peer *Peer) nfSendTrialInitiation(buffers [][]byte, candidates []conn.Endpoint, packet []byte, choice int, generation uint64, sender uint32) error {
+	d := peer.device
+	d.net.RLock()
+	defer d.net.RUnlock()
+	if peer.nfTrialLive(generation) && d.nfAWGRecovery.record(generation, sender, choice) {
+		buffers[0] = packet
+		d.log.Verbosef("AWG recovery: temporary I1 trial %d", choice)
+	}
+	if len(candidates) > 0 {
+		return peer.sendHandshakeBuffersLocked(buffers, candidates)
+	}
+	return peer.sendBuffersLocked(buffers)
 }
 
 func (peer *Peer) SendHandshakeResponse() error {

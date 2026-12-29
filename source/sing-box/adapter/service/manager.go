@@ -67,3 +67,18 @@ func (m *Manager) Create(ctx context.Context, logger log.ContextLogger, tag stri
 	m.serviceByTag[tag] = service
 	return nil
 }
+
+// A constructor may allocate resources before the first lifecycle stage.
+// Only opt-in services bind a rollback to the containing Box. The service
+// must make its normal shutdown and this fallback mutually idempotent.
+type constructionKey struct{}
+
+func WithConstructionScope(ctx context.Context, scope *adapter.Scope) context.Context {
+	return context.WithValue(ctx, constructionKey{}, scope)
+}
+
+func OnConstructionRollback(ctx context.Context, cleanup func() error) {
+	if scope, ok := ctx.Value(constructionKey{}).(*adapter.Scope); ok {
+		scope.Add(cleanup)
+	}
+}

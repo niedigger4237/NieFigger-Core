@@ -34,6 +34,8 @@ func NewSQLiteRepository(ctx context.Context, dsn string) (*SQLiteRepository, er
 	return &SQLiteRepository{db: db, ctx: ctx}, nil
 }
 
+func (r *SQLiteRepository) Close() error { return r.db.Close() }
+
 func notFoundErr(err error) error {
 	if errors.Is(err, dbsql.ErrNoRows) {
 		return constant.ErrNotFound

@@ -1,0 +1,224 @@
+[
+  {
+    "path": "android_386/libcronet.a",
+    "size": 74844448,
+    "git_blob": "c21810fdae19c23f0a1995d01d4123de5a3c8bab",
+    "sha256": "c053bdaac0408f812b53146729c6a9be3e7491a086d3c2b20e52a8a86a565414"
+  },
+  {
+    "path": "android_amd64/libcronet.a",
+    "size": 67145186,
+    "git_blob": "c4871aba970deb37f9bf0a47afbfdb256fc1ae0f",
+    "sha256": "3f4d7464d0ccbebd1e4c95d1a342392f2e4d85f3140c8ec21fb5cee4fb5fba06"
+  },
+  {
+    "path": "android_arm/libcronet.a",
+    "size": 85851296,
+    "git_blob": "ba8f3e01724c70b40194729f968f0d5576688def",
+    "sha256": "1a82b2abef9b6bea224317d1be3318a0c093b5a0aa7a65261ef29594e5153827"
+  },
+  {
+    "path": "android_arm64/libcronet.a",
+    "size": 71031392,
+    "git_blob": "e2a21d2af5f8bbda7b5020fe1230d698db2d2f8c",
+    "sha256": "15ee05fa13bb868eba111af2bb91a8071a9dc2c8c7ad9b7849698235a61bd086"
+  },
+  {
+    "path": "darwin_amd64/libcronet.a",
+    "size": 50816560,
+    "git_blob": "f886e3f59c9b69c081f3dd4bb8a9485fceb03780",
+    "sha256": "7959e707e5405c033338e00562348ce0249ce1be26f05bc62d5755ee8bab0931"
+  },
+  {
+    "path": "darwin_arm64/libcronet.a",
+    "size": 48142480,
+    "git_blob": "0176116fd1e249b97174e3dd2219d89e6da27c9b",
+    "sha256": "d25cd5f048901cc16abbf875a9ca79ad542656e34c44d184acf4ef8823733be9"
+  },
+  {
+    "path": "ios_amd64_simulator/libcronet.a",
+    "size": 48730448,
+    "git_blob": "d7cef6a9398447630a6f22114cd2aca5766b4d91",
+    "sha256": "e02f6bf2f6de736a0130f3600188934bceb699cfe62a62274bf57b511910b331"
+  },
+  {
+    "path": "ios_arm64/libcronet.a",
+    "size": 46312928,
+    "git_blob": "0f2f2c3931b3c1273c0e81b4af4fe50c41d49205",
+    "sha256": "cdb90e94872a8e5f2d655b2accf197dd7829daa9979e30ebc0cfa0a702e9fae4"
+  },
+  {
+    "path": "ios_arm64_simulator/libcronet.a",
+    "size": 46315256,
+    "git_blob": "977d11708156bf62c4700c5360df5e971bd60020",
+    "sha256": "092b55a81154a82cb914780f3be26f1618109442e8e09ab55120fd832bc046e1"
+  },
+  {
+    "path": "linux_386/libcronet.a",
+    "size": 54020170,
+    "git_blob": "61e10ecca8c5dfa91bd31a7a0c89ba73f91056fa",
+    "sha256": "1c8f09c10f8f78f72a1d7b5ca9af835d0338692e4ee877f2bfe979b3172577e0"
+  },
+  {
+    "path": "linux_386/libcronet.so",
+    "size": 11762812,
+    "git_blob": "5534b7a7a481633703e5efde4aa40167a5731f39",
+    "sha256": "e2fa9950e0ca947760adb203677a35af5ec58e3dd059e15fcec8f029c46d17c9"
+  },
+  {
+    "path": "linux_386_musl/libcronet.a",
+    "size": 53509654,
+    "git_blob": "4270d7998e63e60a273485007e38d5cf615f54f3",
+    "sha256": "7f5d228b2e490d9b7dda382df906dc4d28360fbde67e53b894e10d6925150452"
+  },
+  {
+    "path": "linux_amd64/libcronet.a",
+    "size": 60684234,
+    "git_blob": "140dc64b397ce02363cc5401161f36f379667ae7",
+    "sha256": "dfe7e2bd69627a032044c5ca6c44594ea6e5c2fa1557b848ae8b65a6d7eacecd"
+  },
+  {
+    "path": "linux_amd64/libcronet.so",
+    "size": 12386536,
+    "git_blob": "cfdc67c4df3cb5e14a2b11e8b55aeafa7ece8b08",
+    "sha256": "fcc7c263c15e4276a315dc094f584f8737874387d06830fd9c29e3acf7a44aa9"
+  },
+  {
+    "path": "linux_amd64_musl/libcronet.a",
+    "size": 60052882,
+    "git_blob": "06f7f300bf394a11c9a32dbb947005439ed8b956",
+    "sha256": "6ea1d5c8bd061fb356790fbee83e279447bbc9964b949779ff7373acb3968362"
+  },
+  {
+    "path": "linux_arm/libcronet.a",
+    "size": 62152020,
+    "git_blob": "3996a21400a480084b795ff68ec32c28a96ac009",
+    "sha256": "f08d7ade9c58b0e92359aa31164df46d2963c04f771d5108888a9f0450f33d90"
+  },
+  {
+    "path": "linux_arm/libcronet.so",
+    "size": 10381440,
+    "git_blob": "7659d034a103debdb9d24eec5ff4951ffa7f8fc5",
+    "sha256": "395374bea0999f0fe8ae6f7f94f584011358899ed974e6dc094b62b77902d647"
+  },
+  {
+    "path": "linux_arm64/libcronet.a",
+    "size": 63386542,
+    "git_blob": "b2146b81704f352ca18252663f468dc641a14c24",
+    "sha256": "330ef6b6a8d4449a79d94d448fec81e187f41d8c5465cf7e14f937538996a201"
+  },
+  {
+    "path": "linux_arm64/libcronet.so",
+    "size": 12888456,
+    "git_blob": "cc339a47b4f6745158b18479e76eb777c923b6c1",
+    "sha256": "9633c2d0e1e4a41d9ba5da72810d87d6211e12cb6ce126ed5043f288023196b9"
+  },
+  {
+    "path": "linux_arm64_musl/libcronet.a",
+    "size": 62668300,
+    "git_blob": "abd4fd60de62b372aeeb6150ffb41be03f6b400f",
+    "sha256": "88cb7443c1f1f739e79520ffe460f808936620a08ae30a88a80ec0b4f80751a8"
+  },
+  {
+    "path": "linux_arm_musl/libcronet.a",
+    "size": 61587144,
+    "git_blob": "7da038c98f1f53889e506f0b39f544dedf154583",
+    "sha256": "ca479051b23011125cc2b0e06608ac50861c3da9907f6e3ade5e89d798fa73bf"
+  },
+  {
+    "path": "linux_loong64/libcronet.a",
+    "size": 71064752,
+    "git_blob": "801da1af88b69c76125c3c42d4eb20c8fc9347a8",
+    "sha256": "c6d3b00bd9742e216ec25bdb0cb7036c25a3d79d6aa917ae046ffbc5bbbe7783"
+  },
+  {
+    "path": "linux_loong64/libcronet.so",
+    "size": 12929024,
+    "git_blob": "947722a76071768101c9ca6735e43f6f1d60dcf1",
+    "sha256": "5babbe23baff6cbaac8fa33898b60eaeeebdb1d1185c417986b13a8a92d21ccd"
+  },
+  {
+    "path": "linux_loong64_musl/libcronet.a",
+    "size": 70216148,
+    "git_blob": "063c6e903db60bb6c03d5aed7932087f6f56334b",
+    "sha256": "0cb4f6f6f2e25c1dc38851d7ca55e4d2490c20aeb042cfb37eb9f1469ba09896"
+  },
+  {
+    "path": "linux_mips64le/libcronet.a",
+    "size": 91168042,
+    "git_blob": "96e64322dedf23bfca70a9fc2309846ee3cbc030",
+    "sha256": "75656f779bca8129121feb2c4d597bde400da12a2e26107e644ef82f22cd49eb"
+  },
+  {
+    "path": "linux_mips64le/libcronet.so",
+    "size": 17220032,
+    "git_blob": "a9c6da018006e09bd5dda47e010d2a8cba2509c0",
+    "sha256": "bb56c9d5ab48b34401909637441aba1688efe1e4545a2e577151fe31e6968644"
+  },
+  {
+    "path": "linux_mipsle/libcronet.a",
+    "size": 70981990,
+    "git_blob": "77657d64fbf0985262b2247af322f3e89243c466",
+    "sha256": "d229a1acc0fa34423aaedd0c106524e6fb11c1d31a2d8308ca668175b32f9665"
+  },
+  {
+    "path": "linux_mipsle/libcronet.so",
+    "size": 17313592,
+    "git_blob": "83c0f942dbe13a9fe1394caa0505d93b00dab58c",
+    "sha256": "1ecde8809d9854cee3dd02b2ea6c6a49b3e96f1fb16295682790bf7a53b9d613"
+  },
+  {
+    "path": "linux_mipsle_musl/libcronet.a",
+    "size": 70311110,
+    "git_blob": "35a1c5df5c18e33b2289df2a267ab1e5cb04828e",
+    "sha256": "48d88362ec5a86c922e64962e46ff8e2b33b040aed41921fb46b7a9ca289154e"
+  },
+  {
+    "path": "linux_riscv64/libcronet.a",
+    "size": 75312716,
+    "git_blob": "1a31210ea43410a24c38ff383290dc5516d868bf",
+    "sha256": "16f6a8caf1bc8f9f47fbcc1bfac3fef9c33b2f11e0e3d0091cd118876ddc1c56"
+  },
+  {
+    "path": "linux_riscv64/libcronet.so",
+    "size": 14521352,
+    "git_blob": "30802bc470eb1d0a34ef8a17890caa6aab7d490b",
+    "sha256": "0628aeada121c87a089d21b8f75dc4400d3e1bb5b681465bbcc865c2623203cb"
+  },
+  {
+    "path": "linux_riscv64_musl/libcronet.a",
+    "size": 74419420,
+    "git_blob": "df22b478b023f0d6f938799b48e057c4e607c385",
+    "sha256": "7a1ae48f96ea7d6f2eefa74a3a2af117b21dfcbacf5d6cac0fce205b344508ea"
+  },
+  {
+    "path": "tvos_amd64_simulator/libcronet.a",
+    "size": 48630312,
+    "git_blob": "39bc8ae90ea3f9875c76ab4e023a95784d49a825",
+    "sha256": "8ffb9c07f1818b49a0963d2c4f489b4b894914ade2baccc40c1a9b8cf9a0acfc"
+  },
+  {
+    "path": "tvos_arm64/libcronet.a",
+    "size": 46203592,
+    "git_blob": "85d7edc3ad1d1eaed5fb87b2ac4b98bd0e201ca7",
+    "sha256": "0c703abe0df9d3d0b6837ab2ca1b699abc1be6341e64f78921c2353639c881be"
+  },
+  {
+    "path": "tvos_arm64_simulator/libcronet.a",
+    "size": 46206384,
+    "git_blob": "2e230676c14064458203f4491eee3f0802504ef9",
+    "sha256": "7cc6f0d924e195f5be1ff27a9a02605636003084751e040ed43844a95858900f"
+  },
+  {
+    "path": "windows_amd64/libcronet.dll",
+    "size": 9901056,
+    "git_blob": "44990f4a35af71e4a1c11d61837cba522d5709a2",
+    "sha256": "605af9efeb8daeab3926f6c3f34e0f075edf31645e2952be2e2a5dca13a97fc2"
+  },
+  {
+    "path": "windows_arm64/libcronet.dll",
+    "size": 8767488,
+    "git_blob": "cdba25316048864ffa68e352539440e27ae5d3d7",
+    "sha256": "166e17e0bbc5ae7c86e83628caf8157d02d88cc5009d9a25f41ea8331792a328"
+  }
+]

@@ -82,13 +82,10 @@ func (m *ConnectionManager) CloseAll() {
 
 func (m *ConnectionManager) TrackConn(conn net.Conn) net.Conn {
 	m.access.Lock()
-	element := m.connections.PushBack(conn)
+	tracked := &trackedConn{Conn: conn, manager: m}
+	tracked.element = m.connections.PushBack(tracked)
 	m.access.Unlock()
-	return &trackedConn{
-		Conn:    conn,
-		manager: m,
-		element: element,
-	}
+	return tracked
 }
 
 func (m *ConnectionManager) TrackPacketConn(conn net.PacketConn) net.PacketConn {
@@ -163,6 +160,7 @@ func (m *ConnectionManager) NewConnection(ctx context.Context, this N.Dialer, co
 	if closed {
 		return
 	}
+	remoteConn = newTCPRelay(conn, remoteConn, halfClosedIdle)
 	if sourceEOF {
 		go m.finishConnectionCopy(ctx, conn, remoteConn, nil, false, &done, onClose)
 	} else {
@@ -310,18 +308,29 @@ func (m *ConnectionManager) connectionCopy(ctx context.Context, source net.Conn,
 }
 
 func (m *ConnectionManager) finishConnectionCopy(ctx context.Context, source net.Conn, destination net.Conn, err error, direction bool, done *atomic.Bool, onClose N.CloseHandlerFunc) {
+	relay, _ := destination.(*tcpRelay)
+	if direction {
+		relay, _ = source.(*tcpRelay)
+	}
+	shutdown := func() {
+		if relay != nil {
+			relay.shutdown()
+		} else {
+			common.Close(source, destination)
+		}
+	}
 	var disconnectedHalfClose bool
-	if err != nil {
-		common.Close(source, destination)
-	} else {
+	if err == nil {
 		destinationWriter, _ := N.UnwrapCountWriter(destination, nil)
 		duplexDst, isDuplex := N.UnwrapWriter(destinationWriter).(N.WriteCloser)
 		if isDuplex {
 			err = duplexDst.CloseWrite()
 			disconnectedHalfClose = isDisconnectedTCPHalfClose(err)
-			if err != nil {
-				common.Close(source, destination)
+			if err == nil && relay != nil {
+				relay.halfClosed()
 			}
+		} else if relay != nil {
+			relay.closeSide(direction)
 		} else {
 			destination.Close()
 		}
@@ -330,7 +339,9 @@ func (m *ConnectionManager) finishConnectionCopy(ctx context.Context, source net
 		if onClose != nil {
 			onClose(err)
 		}
-		common.Close(source, destination)
+		shutdown()
+	} else if err != nil {
+		shutdown()
 	}
 	// Only classify a final half-close error, never a copy failure.
 	if disconnectedHalfClose {
@@ -457,12 +468,16 @@ func (m *ConnectionManager) packetConnectionCopy(ctx context.Context, source N.P
 }
 
 type trackedConn struct {
+	closed atomic.Bool
 	net.Conn
 	manager *ConnectionManager
 	element *list.Element[io.Closer]
 }
 
 func (c *trackedConn) Close() error {
+	if c.closed.Swap(true) {
+		return nil
+	}
 	c.manager.access.Lock()
 	c.manager.connections.Remove(c.element)
 	c.manager.access.Unlock()

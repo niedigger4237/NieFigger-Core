@@ -119,6 +119,9 @@ type dnsCacheKey struct {
 	persistentWindowsNamespace bool
 	persistentClearEpoch uint64
 	persistentRewriteTTLSet bool
+	nonRecursive bool
+	authenticatedData bool
+	udpSize uint16
 	persistentRewriteTTL uint32
 	persistentHTTPSStrategy C.DomainStrategy
 }
@@ -170,7 +173,16 @@ func (c *Client) newCacheKey(transport adapter.DNSTransport, question dns.Questi
 		clientSubnet: clientSubnet,
 		environment:  c.environmentHash(transport),
 	}
-	if c.scopedPersistentDNS() {
+	if message != nil {
+		key.nonRecursive = !message.RecursionDesired
+		key.authenticatedData = message.AuthenticatedData
+		if opt := message.IsEdns0(); opt != nil {
+			key.udpSize = opt.UDPSize()
+		}
+	}
+	// Both the RAM cache and scoped store contain the final, transformed
+	// answer. Use the same policy for cache hits and in-flight waiters.
+	if c.cache != nil || c.scopedPersistentDNS() {
 		if options.RewriteTTL != nil {
 			key.persistentRewriteTTLSet = true
 			key.persistentRewriteTTL = *options.RewriteTTL
@@ -178,6 +190,8 @@ func (c *Client) newCacheKey(transport adapter.DNSTransport, question dns.Questi
 		if question.Qtype == dns.TypeHTTPS && (options.Strategy == C.DomainStrategyIPv4Only || options.Strategy == C.DomainStrategyIPv6Only) {
 			key.persistentHTTPSStrategy = options.Strategy
 		}
+	}
+	if c.scopedPersistentDNS() {
 		c.persistentClearAccess.RLock()
 		key.persistentWindowsNamespace = c.persistentWindowsNamespace
 		key.persistentClearEpoch = c.persistentClearEpoch.Load()
@@ -185,6 +199,16 @@ func (c *Client) newCacheKey(transport adapter.DNSTransport, question dns.Questi
 		c.persistentClearAccess.RUnlock()
 	}
 	return key
+}
+
+// A legacy disk store has no policy dimension in its on-disk key. Keep its
+// namespace intact and bypass it for answers that would lose their policy.
+func (c *Client) responseCacheAllowed(question dns.Question, options adapter.DNSQueryOptions) bool {
+	if c.dnsCache == nil || c.scopedPersistentDNS() {
+		return true
+	}
+	return options.RewriteTTL == nil && !(question.Qtype == dns.TypeHTTPS &&
+		(options.Strategy == C.DomainStrategyIPv4Only || options.Strategy == C.DomainStrategyIPv6Only))
 }
 
 func (c *Client) finishCacheKey(transport adapter.DNSTransport, key dnsCacheKey) (dnsCacheKey, bool) {
@@ -337,7 +361,7 @@ func (c *Client) beginExchange(ctx context.Context, transport adapter.DNSTranspo
 		}
 		return nil, FixedResponseStatus(message, dns.RcodeSuccess), exchangeDone, nil
 	}
-	isSimpleRequest := len(message.Question) == 1 &&
+	isSimpleRequest := !message.CheckingDisabled && c.responseCacheAllowed(question, options) && len(message.Question) == 1 &&
 		len(message.Ns) == 0 &&
 		(len(message.Extra) == 0 || len(message.Extra) == 1 &&
 			message.Extra[0].Header().Rrtype == dns.TypeOPT &&
@@ -346,6 +370,11 @@ func (c *Client) beginExchange(ctx context.Context, transport adapter.DNSTranspo
 			common.All(message.Extra[0].(*dns.OPT).Option, func(it dns.EDNS0) bool {
 				return it.Option() == dns.EDNS0SUBNET
 			}))
+	// Neither disk format records RD, AD or the advertised UDP size.
+	// Only the ordinary recursive request can use those stores.
+	if c.dnsCache != nil && (!message.RecursionDesired || message.AuthenticatedData || len(message.Extra) != 0) {
+		isSimpleRequest = false
+	}
 	message = c.prepareExchangeMessage(message, options)
 	managedCache := transport.Type() == "nf-android-system"
 	if managedCache {
@@ -651,7 +680,7 @@ func (c *Client) lookupToExchange(ctx context.Context, transport adapter.DNSTran
 		Question: []dns.Question{question},
 	}
 	// Managed DNS must use the environment-checked Exchange path.
-	disableCache := c.disableCache || options.DisableCache || transport.Type() == "nf-android-system" || !c.persistentTransportCacheAllowed(transport.Type())
+	disableCache := !c.responseCacheAllowed(question, options) || c.disableCache || options.DisableCache || transport.Type() == "nf-android-system" || !c.persistentTransportCacheAllowed(transport.Type())
 	if !disableCache {
 		cachedAddresses, err := c.questionCache(ctx, transport, &message, options, responseChecker)
 		if err != ErrNotCached {

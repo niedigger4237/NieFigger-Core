@@ -98,7 +98,7 @@ func (c *gTCPConn) Read(b []byte) (int, error) {
 func (c *gTCPConn) readTo(writer io.Writer, deadline <-chan struct{}) (int, error) {
 	select {
 	case <-deadline:
-		return 0, c.newOpError("read", os.ErrDeadlineExceeded)
+		return 0, c.waitError("read")
 	default:
 	}
 
@@ -114,7 +114,7 @@ func (c *gTCPConn) readTo(writer io.Writer, deadline <-chan struct{}) (int, erro
 			}
 			select {
 			case <-deadline:
-				return 0, c.newOpError("read", os.ErrDeadlineExceeded)
+				return 0, c.waitError("read")
 			case <-notifyCh:
 			}
 		}
@@ -129,7 +129,7 @@ func (c *gTCPConn) readTo(writer io.Writer, deadline <-chan struct{}) (int, erro
 func (c *gTCPConn) waitReadable(deadline <-chan struct{}) error {
 	select {
 	case <-deadline:
-		return c.newOpError("read", os.ErrDeadlineExceeded)
+		return c.waitError("read")
 	default:
 	}
 	if c.ep.Readiness(waiter.ReadableEvents)&waiter.ReadableEvents != 0 {
@@ -142,7 +142,7 @@ func (c *gTCPConn) waitReadable(deadline <-chan struct{}) error {
 	for c.ep.Readiness(waiter.ReadableEvents)&waiter.ReadableEvents == 0 {
 		select {
 		case <-deadline:
-			return c.newOpError("read", os.ErrDeadlineExceeded)
+			return c.waitError("read")
 		case <-notifyCh:
 		}
 	}
@@ -161,7 +161,7 @@ func (c *gTCPConn) Write(b []byte) (int, error) {
 
 	select {
 	case <-deadline:
-		return 0, c.newOpError("write", os.ErrDeadlineExceeded)
+		return 0, c.waitError("write")
 	default:
 	}
 
@@ -185,7 +185,7 @@ func (c *gTCPConn) Write(b []byte) (int, error) {
 			} else {
 				select {
 				case <-deadline:
-					return nBytes, c.newOpError("write", os.ErrDeadlineExceeded)
+					return nBytes, c.waitError("write")
 				case <-ch:
 					continue
 				}
@@ -198,7 +198,9 @@ func (c *gTCPConn) Write(b []byte) (int, error) {
 }
 
 func (c *gTCPConn) Close() error {
-	c.ep.Close()
+	if c.shutdown() {
+		c.ep.Close()
+	}
 	return nil
 }
 
@@ -236,6 +238,16 @@ func (c *gTCPConn) SetWriteDeadline(t time.Time) error {
 	return c.gTCPDeadline.SetWriteDeadline(t)
 }
 
+func (c *gTCPConn) waitError(op string) error {
+	c.mu.Lock()
+	closed := c.closed
+	c.mu.Unlock()
+	if closed {
+		return c.newOpError(op, net.ErrClosed)
+	}
+	return c.newOpError(op, os.ErrDeadlineExceeded)
+}
+
 func (c *gTCPConn) newOpError(op string, err error) *net.OpError {
 	return &net.OpError{
 		Op:     op,
@@ -247,12 +259,40 @@ func (c *gTCPConn) newOpError(op string, err error) *net.OpError {
 }
 
 type gTCPDeadline struct {
-	mu sync.Mutex
+	mu     sync.Mutex
+	closed bool
 
 	readTimer     *time.Timer
 	readCancelCh  chan struct{}
 	writeTimer    *time.Timer
 	writeCancelCh chan struct{}
+}
+
+// Wake both registered waiters even if the endpoint issues no readiness
+// event on Close. Serialize cancellation with deadline replacement.
+func (d *gTCPDeadline) shutdown() bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.closed {
+		return false
+	}
+	d.closed = true
+	cancelWait(d.readTimer, d.readCancelCh)
+	cancelWait(d.writeTimer, d.writeCancelCh)
+	d.readTimer, d.writeTimer = nil, nil
+	return true
+}
+
+func cancelWait(timer *time.Timer, ch chan struct{}) {
+	// If Stop fails, the timer callback owns this channel.
+	if timer != nil && !timer.Stop() {
+		return
+	}
+	select {
+	case <-ch:
+	default:
+		close(ch)
+	}
 }
 
 func (d *gTCPDeadline) init() {
@@ -276,6 +316,10 @@ func (d *gTCPDeadline) writeCancel() <-chan struct{} {
 
 func (d *gTCPDeadline) SetDeadline(t time.Time) error {
 	d.mu.Lock()
+	if d.closed {
+		d.mu.Unlock()
+		return net.ErrClosed
+	}
 	d.setDeadline(&d.readCancelCh, &d.readTimer, t)
 	d.setDeadline(&d.writeCancelCh, &d.writeTimer, t)
 	d.mu.Unlock()
@@ -284,6 +328,10 @@ func (d *gTCPDeadline) SetDeadline(t time.Time) error {
 
 func (d *gTCPDeadline) SetReadDeadline(t time.Time) error {
 	d.mu.Lock()
+	if d.closed {
+		d.mu.Unlock()
+		return net.ErrClosed
+	}
 	d.setDeadline(&d.readCancelCh, &d.readTimer, t)
 	d.mu.Unlock()
 	return nil
@@ -291,6 +339,10 @@ func (d *gTCPDeadline) SetReadDeadline(t time.Time) error {
 
 func (d *gTCPDeadline) SetWriteDeadline(t time.Time) error {
 	d.mu.Lock()
+	if d.closed {
+		d.mu.Unlock()
+		return net.ErrClosed
+	}
 	d.setDeadline(&d.writeCancelCh, &d.writeTimer, t)
 	d.mu.Unlock()
 	return nil
@@ -314,6 +366,7 @@ func (d *gTCPDeadline) setDeadline(cancelCh *chan struct{}, timer **time.Timer, 
 
 	timeout := time.Until(t)
 	if timeout <= 0 {
+		*timer = nil
 		close(*cancelCh)
 		return
 	}

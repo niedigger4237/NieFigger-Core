@@ -11,7 +11,6 @@ import (
 	"net/url"
 	"strings"
 	"sync"
-	"time"
 
 	M "github.com/sagernet/sing/common/metadata"
 	N "github.com/sagernet/sing/common/network"
@@ -23,6 +22,7 @@ import (
 )
 
 const h2DatagramCapsuleType uint64 = 0
+const maxH2CapsulePayload = 65535 + 40
 
 const (
 	ipv4HeaderLen = 20
@@ -30,47 +30,83 @@ const (
 )
 
 func ConnectTunnelH2(ctx context.Context, dialer N.Dialer, tlsConfig aTLS.Config, endpoint *net.TCPAddr, connectUri string) (io.Closer, IpConn, *http.Response, error) {
+	return connectTunnelH2(ctx, dialer, tlsConfig, endpoint, connectUri, nil)
+}
+
+func connectTunnelH2(ctx context.Context, dialer N.Dialer, tlsConfig aTLS.Config, endpoint *net.TCPAddr, connectUri string, measure *setupMeasurement) (io.Closer, IpConn, *http.Response, error) {
 	if endpoint == nil {
 		return nil, nil, nil, errors.New("missing HTTP/2 TCP endpoint")
 	}
 
-	tlsConfig.SetNextProtos([]string{"h2"})
-
-	conn, err := dialer.DialContext(ctx, N.NetworkTCP, M.SocksaddrFromNetIP(endpoint.AddrPort()))
+	template, err := uritemplate.New(connectUri)
 	if err != nil {
 		return nil, nil, nil, err
 	}
+	tlsConfig = tlsConfig.Clone()
+	tlsConfig.SetNextProtos([]string{"h2"})
+
+	measure.mark("tcp")
+	conn, err := dialer.DialContext(ctx, N.NetworkTCP, M.SocksaddrFromNetIP(endpoint.AddrPort()))
+	if err != nil {
+		return nil, nil, nil, fmt.Errorf("MASQUE H2 TCP dial: %w", err)
+	}
+	measure.mark("tls")
+	// Bound all setup I/O, including HTTP/2 client preface/SETTINGS writes.
+	// Detach the callback only after CONNECT succeeds; the session then owns conn.
+	stopClose := context.AfterFunc(ctx, func() { _ = conn.Close() })
+	defer stopClose()
 	tlsConn, err := tlsConfig.Client(conn)
 	if err != nil {
 		_ = conn.Close()
-		return nil, nil, nil, err
+		return nil, nil, nil, fmt.Errorf("MASQUE H2 TLS setup: %w", err)
 	}
 	if err = tlsConn.HandshakeContext(ctx); err != nil {
 		_ = conn.Close()
-		return nil, nil, nil, err
+		if ctx.Err() != nil {
+			err = ctx.Err()
+		}
+		return nil, nil, nil, fmt.Errorf("MASQUE H2 TLS handshake: %w", err)
 	}
 
-	tr := &http2.Transport{
-		ReadIdleTimeout: 30 * time.Second,
-	}
-	cc, err := tr.NewClientConn(tlsConn)
-	if err != nil {
+	if tlsConn.ConnectionState().NegotiatedProtocol != "h2" {
 		_ = tlsConn.Close()
-		return nil, nil, nil, fmt.Errorf("connect-ip: failed to create client connection: %w", err)
+		return nil, nil, nil, errors.New("MASQUE HTTP/2 ALPN not negotiated")
+	}
+	measure.mark("http_init")
+	pool := new(h2SingleConn)
+	tr := &http2.Transport{ConnPool: pool}
+	health := &h2HealthConn{Conn: tlsConn}
+	cc, err := tr.NewClientConn(health)
+	if err != nil {
+		_ = health.Close()
+		if ctx.Err() != nil {
+			err = ctx.Err()
+		}
+		return nil, nil, nil, fmt.Errorf("MASQUE H2 HTTP/2 preface: %w", err)
+	}
+
+	pool.slot.Store(cc)
+	if !health.start(cc) {
+		_ = cc.Close()
+		return nil, nil, nil, net.ErrClosed
 	}
 
 	additionalHeaders := http.Header{
 		"User-Agent": []string{""},
 	}
-	template := uritemplate.MustNew(connectUri)
 
 	h2Headers := additionalHeaders.Clone()
+	h2Headers.Set("Capsule-Protocol", "?1")
 	h2Headers.Set("cf-connect-proto", "cf-connect-ip")
 	h2Headers.Set("pq-enabled", "false")
 
-	ipConn, rsp, err := dialH2(ctx, cc, template, h2Headers)
+	measure.mark("connect_ip")
+	ipConn, rsp, err := dialH2(ctx, tr, template, h2Headers)
 	if err != nil {
 		_ = cc.Close()
+		if ctx.Err() != nil {
+			err = ctx.Err()
+		}
 		if strings.Contains(err.Error(), "tls: access denied") {
 			return nil, nil, nil, errors.New("login failed! Please double-check if your tls key and cert is enrolled in the Cloudflare Access service")
 		}
@@ -83,7 +119,24 @@ func ConnectTunnelH2(ctx context.Context, dialer N.Dialer, tlsConfig aTLS.Config
 		return nil, nil, rsp, fmt.Errorf("failed to dial connect-ip: %v", rsp.Status)
 	}
 
-	return cc, ipConn, rsp, nil
+	measure.mark("ready")
+	stopped := stopClose()
+	if !stopped || ctx.Err() != nil {
+		_ = cc.Close()
+		_ = ipConn.Close()
+		err := ctx.Err()
+		if err == nil {
+			err = context.Canceled
+		}
+		return nil, nil, rsp, fmt.Errorf("MASQUE H2 CONNECT canceled: %w", err)
+	}
+	if health.stopped() {
+		_ = cc.Close()
+		_ = ipConn.Close()
+		return nil, nil, rsp, net.ErrClosed
+	}
+	measure.mark("established")
+	return h2SessionCloser(cc, ipConn), ipConn, rsp, nil
 }
 
 func dialH2(ctx context.Context, rt http.RoundTripper, template *uritemplate.Template, additionalHeaders http.Header) (*h2IpConn, *http.Response, error) {
@@ -115,18 +168,28 @@ func dialH2(ctx context.Context, rt http.RoundTripper, template *uritemplate.Tem
 
 	stop := context.AfterFunc(ctx, cancel)
 	rsp, err := rt.RoundTrip(req)
-	stop()
-	if err != nil {
-		cancel()
-		_ = pr.Close()
-		_ = pw.Close()
-		return nil, nil, fmt.Errorf("connect-ip: failed to send request: %w", err)
+	stopped := stop()
+	if err == nil && (!stopped || ctx.Err() != nil) {
+		err = ctx.Err()
+		if err == nil {
+			err = context.Canceled
+		}
 	}
-	if rsp.StatusCode < 200 || rsp.StatusCode > 299 {
+	// Release request-side waiters before closing the response. A body
+	// may wait for the request stream to finish during Close.
+	if err == nil && (rsp == nil || rsp.Body == nil) {
+		err = errors.New("incomplete HTTP/2 response")
+	}
+	if err != nil || rsp.StatusCode < 200 || rsp.StatusCode > 299 {
 		cancel()
 		_ = pr.Close()
 		_ = pw.Close()
-		_ = rsp.Body.Close()
+		if rsp != nil && rsp.Body != nil {
+			_ = rsp.Body.Close()
+		}
+		if err != nil {
+			return nil, rsp, fmt.Errorf("connect-ip: failed to send request: %w", err)
+		}
 		return nil, rsp, fmt.Errorf("connect-ip: server responded with %d", rsp.StatusCode)
 	}
 
@@ -149,7 +212,7 @@ func authorityFromURL(u *url.URL) string {
 	if host == "" {
 		return u.Host
 	}
-	return host + ":443"
+	return net.JoinHostPort(host, "443")
 }
 
 type h2IpConn struct {
@@ -157,8 +220,10 @@ type h2IpConn struct {
 
 	mu sync.Mutex
 
-	closeChan chan struct{}
-	closeErr  error
+	closeChan      chan struct{}
+	closeErr       error
+	closeOnce      sync.Once
+	streamCloseErr error
 }
 
 func (c *h2IpConn) ReadPacket() (b []byte, err error) {
@@ -182,22 +247,7 @@ start:
 }
 
 func (c *h2IpConn) handleIncomingProxiedPacket(data []byte) error {
-	if len(data) == 0 {
-		return errors.New("connect-ip: empty packet")
-	}
-	switch v := ipVersion(data); v {
-	default:
-		return fmt.Errorf("connect-ip: unknown IP versions: %d", v)
-	case 4:
-		if len(data) < ipv4HeaderLen {
-			return fmt.Errorf("connect-ip: malformed datagram: too short")
-		}
-	case 6:
-		if len(data) < ipv6HeaderLen {
-			return fmt.Errorf("connect-ip: malformed datagram: too short")
-		}
-	}
-	return nil
+	return validateIPPacket(data)
 }
 
 func (c *h2IpConn) WritePacket(b []byte) (icmp []byte, err error) {
@@ -217,29 +267,22 @@ func (c *h2IpConn) WritePacket(b []byte) (icmp []byte, err error) {
 }
 
 func (c *h2IpConn) composeDatagram(b []byte) ([]byte, error) {
-	if len(b) == 0 {
-		return nil, nil
+	if err := validateIPPacket(b); err != nil {
+		return nil, err
 	}
-	switch v := ipVersion(b); v {
-	default:
-		return nil, fmt.Errorf("connect-ip: unknown IP versions: %d", v)
+	// Do not mutate the caller's packet when a write fails.
+	b = append([]byte(nil), b...)
+	switch ipVersion(b) {
 	case 4:
-		if len(b) < ipv4HeaderLen {
-			return nil, fmt.Errorf("connect-ip: IPv4 packet too short")
-		}
-		ttl := b[8]
-		if ttl <= 1 {
-			return nil, fmt.Errorf("connect-ip: datagram TTL too small: %d", ttl)
+		if b[8] <= 1 {
+			return nil, errors.New("connect-ip: datagram TTL too small")
 		}
 		b[8]--
-		binary.BigEndian.PutUint16(b[10:12], calculateIPv4Checksum(([ipv4HeaderLen]byte)(b[:ipv4HeaderLen])))
+		headerLen := int(b[0]&15) * 4
+		binary.BigEndian.PutUint16(b[10:12], ipv4HeaderChecksum(b[:headerLen]))
 	case 6:
-		if len(b) < ipv6HeaderLen {
-			return nil, fmt.Errorf("connect-ip: IPv6 packet too short")
-		}
-		hopLimit := b[7]
-		if hopLimit <= 1 {
-			return nil, fmt.Errorf("connect-ip: datagram Hop Limit too small: %d", hopLimit)
+		if b[7] <= 1 {
+			return nil, errors.New("connect-ip: datagram Hop Limit too small")
 		}
 		b[7]--
 	}
@@ -247,19 +290,19 @@ func (c *h2IpConn) composeDatagram(b []byte) ([]byte, error) {
 }
 
 func (c *h2IpConn) Close() error {
-	c.mu.Lock()
-	if c.closeErr == nil {
+	c.closeOnce.Do(func() {
+		c.mu.Lock()
 		c.closeErr = net.ErrClosed
 		close(c.closeChan)
-	}
-	c.mu.Unlock()
-	err := c.str.Close()
-	return err
+		c.mu.Unlock()
+		c.streamCloseErr = c.str.Close()
+	})
+	return c.streamCloseErr
 }
 
 func ipVersion(b []byte) uint8 { return b[0] >> 4 }
 
-func calculateIPv4Checksum(header [ipv4HeaderLen]byte) uint16 {
+func ipv4HeaderChecksum(header []byte) uint16 {
 	var sum uint32
 	for i := 0; i < len(header); i += 2 {
 		if i == 10 {
@@ -296,19 +339,28 @@ func (s *h2DatagramStream) ReceiveDatagram(_ context.Context) ([]byte, error) {
 		if err != nil {
 			return nil, err
 		}
-		payload := make([]byte, payloadLen)
+		if payloadLen > maxH2CapsulePayload {
+			return nil, errors.New("connect-ip: oversized HTTP/2 capsule")
+		}
+		if capsuleType != h2DatagramCapsuleType {
+			if _, err := io.CopyN(io.Discard, reader, int64(payloadLen)); err != nil {
+				return nil, err
+			}
+			continue
+		}
+		payload := make([]byte, int(payloadLen))
 		_, err = io.ReadFull(reader, payload)
 		if err != nil {
 			return nil, err
-		}
-		if capsuleType != h2DatagramCapsuleType {
-			continue
 		}
 		return payload, nil
 	}
 }
 
 func (s *h2DatagramStream) SendDatagram(data []byte) error {
+	if len(data) > maxH2CapsulePayload {
+		return errors.New("connect-ip: oversized HTTP/2 datagram")
+	}
 	frame := make([]byte, 0, quicvarint.Len(h2DatagramCapsuleType)+quicvarint.Len(uint64(len(data)))+len(data))
 	frame = quicvarint.Append(frame, h2DatagramCapsuleType)
 	frame = quicvarint.Append(frame, uint64(len(data)))
@@ -324,8 +376,7 @@ func (s *h2DatagramStream) SendDatagram(data []byte) error {
 }
 
 func (s *h2DatagramStream) Close() error {
-	_ = s.requestBody.Close()
-	err := s.responseBody.Close()
 	s.cancel()
-	return err
+	_ = s.requestBody.Close()
+	return s.responseBody.Close()
 }

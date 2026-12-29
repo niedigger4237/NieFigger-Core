@@ -17,6 +17,9 @@ func cycleStrategy(outbounds []adapter.Outbound, logger logger.ContextLogger, de
 	return func(ctx context.Context, network string, destination M.Socksaddr) (net.Conn, error) {
 		for {
 			for _, outbound := range outbounds {
+				if err := ctx.Err(); err != nil {
+					return nil, err
+				}
 				conn, err := outbound.DialContext(ctx, network, destination)
 				if err != nil {
 					logger.InfoContext(ctx, err)
@@ -39,6 +42,9 @@ func sequentialStrategy(outbounds []adapter.Outbound, logger logger.ContextLogge
 	return func(ctx context.Context, network string, destination M.Socksaddr) (net.Conn, error) {
 		var err error
 		for _, outbound := range outbounds {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
 			var conn net.Conn
 			conn, err = outbound.DialContext(ctx, network, destination)
 			if err != nil {

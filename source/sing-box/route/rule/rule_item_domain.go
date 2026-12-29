@@ -3,6 +3,7 @@ package rule
 import (
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/sagernet/sing-box/adapter"
 	"github.com/sagernet/sing/common/domain"
@@ -12,8 +13,9 @@ import (
 var _ RuleItem = (*DomainItem)(nil)
 
 type DomainItem struct {
-	matcher     *domain.Matcher
-	description string
+	matcher *domain.Matcher
+	// Literal when matcher is nil, otherwise the display text of the matcher.
+	label string
 }
 
 func NewDomainItem(domains []string, domainSuffixes []string) (*DomainItem, error) {
@@ -22,6 +24,11 @@ func NewDomainItem(domains []string, domainSuffixes []string) (*DomainItem, erro
 	}
 	if slices.Contains(domainSuffixes, "") {
 		return nil, E.New("domain_suffix: empty item is not allowed")
+	}
+	// A singleton needs no reversed trie. Keep the matcher for its
+	// reserved prefix/root labels and for all suffix and binary rules.
+	if len(domains) == 1 && len(domainSuffixes) == 0 && utf8.ValidString(domains[0]) && !strings.ContainsAny(domains[0], "\r\n") {
+		return &DomainItem{label: domains[0]}, nil
 	}
 	var description string
 	if dLen := len(domains); dLen > 0 {
@@ -45,16 +52,13 @@ func NewDomainItem(domains []string, domainSuffixes []string) (*DomainItem, erro
 			description += "domain_suffix=[" + strings.Join(domainSuffixes, " ") + "]"
 		}
 	}
-	return &DomainItem{
-		domain.NewMatcher(domains, domainSuffixes, false),
-		description,
-	}, nil
+	return &DomainItem{matcher: domain.NewMatcher(domains, domainSuffixes, false), label: description}, nil
 }
 
 func NewRawDomainItem(matcher *domain.Matcher) *DomainItem {
 	return &DomainItem{
-		matcher,
-		"domain/domain_suffix=<binary>",
+		matcher: matcher,
+		label:   "domain/domain_suffix=<binary>",
 	}
 }
 
@@ -68,9 +72,16 @@ func (r *DomainItem) Match(metadata *adapter.InboundContext) bool {
 	if domainHost == "" {
 		return false
 	}
-	return r.matcher.Match(strings.ToLower(domainHost))
+	domainHost = strings.ToLower(domainHost)
+	if r.matcher == nil {
+		return domainHost == r.label
+	}
+	return r.matcher.Match(domainHost)
 }
 
 func (r *DomainItem) String() string {
-	return r.description
+	if r.matcher == nil {
+		return "domain=" + r.label
+	}
+	return r.label
 }

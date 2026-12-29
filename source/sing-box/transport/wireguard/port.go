@@ -1,16 +1,30 @@
 package wireguard
 
 import (
+	"net"
 	"net/netip"
 	"sync/atomic"
 
 	"github.com/sagernet/sing-tun"
 	"github.com/sagernet/sing-tun/gtcpip/header"
+
 	E "github.com/sagernet/sing/common/exceptions"
 	"github.com/sagernet/wireguard-go/device"
 )
 
 func (e *Endpoint) PortAddresses() (netip.Addr, netip.Addr) {
+	if e.managed != nil {
+		// Address discovery must not allocate a cold stack.
+		var v4, v6 netip.Addr
+		for _, p := range e.options.Address {
+			if p.Addr().Is4() {
+				v4 = p.Addr()
+			} else {
+				v6 = p.Addr()
+			}
+		}
+		return v4, v6
+	}
 	return e.tunDevice.Inet4Address(), e.tunDevice.Inet6Address()
 }
 
@@ -19,39 +33,20 @@ func (e *Endpoint) PortMTU() uint32 {
 }
 
 func (e *Endpoint) WritePackets(packets [][]byte) error {
-	wgDevice := e.device
+	if e.managed != nil {
+		finish, err := e.pinPackets()
+		if err != nil {
+			return err
+		}
+		defer finish()
+	}
+	wgDevice := e.packetDevice.Load()
 	if wgDevice == nil {
 		return E.New("WireGuard device is not ready")
 	}
-	packetRefs := make([]*device.InputPacketRef, 0, len(packets))
-	refs := make([]device.InputPacketRef, len(packets))
-	packetSlices := make([][]byte, len(packets))
-	for i, packet := range packets {
-		if len(packet) == 0 {
-			continue
-		}
-		var destination []byte
-		switch header.IPVersion(packet) {
-		case header.IPv4Version:
-			if len(packet) < header.IPv4MinimumSize {
-				continue
-			}
-			destination = header.IPv4(packet).DestinationAddressSlice()
-		case header.IPv6Version:
-			if len(packet) < header.IPv6MinimumSize {
-				continue
-			}
-			destination = header.IPv6(packet).DestinationAddressSlice()
-		default:
-			continue
-		}
-		packetSlices[i] = packet
-		refs[i] = device.InputPacketRef{
-			Destination:  destination,
-			PacketSlices: packetSlices[i : i+1],
-		}
-		packetRefs = append(packetRefs, &refs[i])
-	}
+	batch := acquireBatch(packets)
+	defer batch.release()
+	packetRefs := batch.valid
 	if len(packetRefs) == 0 {
 		return nil
 	}
@@ -87,6 +82,15 @@ func (e *Endpoint) AttachReturn(returnPath tun.Return) error {
 	headroom := returnPath.ReturnHeadroom()
 	if headroom > device.MessageTransportOffsetContent {
 		return E.New("return path headroom ", headroom, " exceeds available ", device.MessageTransportOffsetContent)
+	}
+	if e.managed != nil {
+		e.stateAccess.Lock()
+		defer e.stateAccess.Unlock()
+		if e.closed {
+			return net.ErrClosed
+		}
+		e.managed.forwarding = true
+		e.managed.stopTimer()
 	}
 	newState := &returnPathState{
 		returnPath: returnPath,

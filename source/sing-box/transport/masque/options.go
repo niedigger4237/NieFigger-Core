@@ -21,6 +21,7 @@ type TunnelOptions struct {
 	Endpoint             net.Addr
 	TLSConfig            tls.Config
 	UseHTTP2             bool
+	HTTP2Fallback        *net.TCPAddr
 	UDPTimeout           time.Duration
 	UDPKeepalivePeriod   time.Duration
 	UDPInitialPacketSize uint16

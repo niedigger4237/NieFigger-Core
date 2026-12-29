@@ -1,0 +1,33 @@
+job,title,message
+162513528780,Lifecycle,nf_soak_linux_test.go:93: S50 h3 cycles=24 sockets=1/1 goroutines=8/8 heap(warm/built/suspended/cold)=2442104/2771320/2493416/2498408
+162513528780,Lifecycle,nf_soak_linux_test.go:93: S50 h2 cycles=24 sockets=1/1 goroutines=4/4 heap(warm/built/suspended/cold)=2415576/2436416/2350976/2354544
+162513528780,Lifecycle,nf_soak_linux_test.go:93: S50 h3 cycles=24 sockets=1/1 goroutines=8/8 heap(warm/built/suspended/cold)=2034432/2318528/2025216/2044176
+162513528780,Lifecycle,nf_soak_linux_test.go:93: S50 h2 cycles=24 sockets=1/1 goroutines=4/4 heap(warm/built/suspended/cold)=1944808/1971736/1943440/1920400
+162513528780,Lifecycle,nf_soak_linux_test.go:93: S50 h3 cycles=24 sockets=1/1 goroutines=8/8 heap(warm/built/suspended/cold)=1568792/1875600/1607512/1618536
+162513528780,Lifecycle,nf_soak_linux_test.go:93: S50 h2 cycles=24 sockets=1/1 goroutines=4/4 heap(warm/built/suspended/cold)=1417496/1602448/1496416/1473008
+162513528780,Lifecycle,nf_teardown_test.go:91: cycles=12 opens=12 closes=12 goroutines before=2 immediate=9 settled=2 HeapAlloc before=1268632 active=1733320 suspended=1525584 cold=1295960
+162513528780,Stages, S38=24 S39=6 S40=3 S41=6 S42=18 S43=6 S44=12 S45=9 S46=15 S47=12 S48=15 S49=21 S50=9 S51=6 S52=15 S53=6 S54=6 S55=9 S56=18 S57=3 S58=12 S59=30 S60=9 S61=6 S62=3 S63=6 S571=3 S572=15 S50.1=9
+162513528780,Reliability,"Packages passed 13, top-level tests 147, skips 0"
+162513528780,Repeat,"Packages passed 9, top-level tests 549, skips 0"
+162513528831,Native,still blocked streams=1 read=true bytes=3
+162513528831,Native,released streams=0
+162513528831,Native,still blocked streams=1 read=true bytes=3
+162513528831,Native,"cronet_churn_test.go:38: batch 2: heap=3343024 fd=9 goroutines=5 VmRSS: 124396 kB, Threads: 13"
+162513528831,Cronet,"Packages passed 3, top-level tests 41, skips 0"
+162513528831,Tailscale,"Packages passed 0, top-level tests 0, skips 0"
+162513528831,Extra,"Packages passed 2, top-level tests 20, skips 0"
+162513528831,Optional,"Packages passed 5, top-level tests 30, skips 0"
+162513528900,Network faults,"NF58,closed,3.013,4043464,6070272,16161032,55730176,12337152,4,6,0,0,0,3,3,8,1"
+162513528900,Network faults,"Sent 175332 bytes 706 pkt (dropped 6, overlimits 0 requeues 28)"
+162513528900,Network faults,NF61 train sent=512 missing=6 duplicates=26 backward=163
+162513528900,Network faults,"NF61,recovered,chain,673,true|NF61,recovered,vless/grpc,2228,true|NF61,recovered,tuic,2475,true|NF61,recovered,mieru,2392,true|NF61,recovered,udp-bind,96,true"
+162513528900,Network faults,"NF61,impaired,chain,57059,true|NF61,impaired,vless/grpc,90302,true|NF61,impaired,tuic,57923,true|NF61,impaired,mieru,50621,true|NF61,impaired,udp-bind,13628,true"
+162513528900,Network faults,"NF61,switched,chain,568,true|NF61,switched,vless/grpc,2131,true|NF61,switched,tuic,2412,true|NF61,switched,mieru,1847,true|NF61,switched,udp-bind,63,true"
+162513528900,Network faults,"NF61,outage,chain,415,false|NF61,outage,vless/grpc,2006,false|NF61,outage,tuic,2267,false|NF61,outage,mieru,2299,false|NF61,outage,udp-bind,17,false"
+162513528900,Network faults,"NF61,online,chain,836,true|NF61,online,vless/grpc,3922,true|NF61,online,tuic,3418,true|NF61,online,mieru,1972,true|NF61,online,udp-bind,88,true"
+162513528900,ICMP,6 unprivileged loopback cases
+162513528900,Network,"Packages passed 5, top-level tests 12, skips 0"
+162513528900,Core,"Packages passed 65, top-level tests 727, skips 7"
+162513528900,Core skipped,TestIntegrationConn_RealTLSHandshake TestIntegrationSpoofer TestIntegrationConn_InjectsThenForwardsRealCH TestIntegrationConn_IPv6_InjectsThenForwardsRealCH TestIntegrationConn_FakeAndRealHaveDistinctSNIs TestIntegrationConn_IPv6_FakeAndRealHaveDistinctSNIs TestNetworkUpdateMonitorReceiveOverrun
+162513529109,Race,"Packages passed 40, top-level tests 615, skips 1"
+162513529109,Race skipped,TestNetworkUpdateMonitorReceiveOverrun

@@ -5,6 +5,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"sync"
 	"time"
 
 	"github.com/sagernet/sing-box/adapter"
@@ -23,6 +24,7 @@ import (
 	"github.com/sagernet/sing-box/common/tls"
 	"github.com/sagernet/sing-box/common/trafficcontrol"
 	"github.com/sagernet/sing-box/common/urltest"
+	"github.com/sagernet/sing-box/common/wgbudget"
 	C "github.com/sagernet/sing-box/constant"
 	"github.com/sagernet/sing-box/dns"
 	"github.com/sagernet/sing-box/experimental"
@@ -44,6 +46,7 @@ import (
 var _ adapter.SimpleLifecycle = (*Box)(nil)
 
 type Box struct {
+	startup             sync.Mutex
 	createdAt           time.Time
 	debugOptions        option.DebugOptions
 	logFactory          log.Factory
@@ -118,7 +121,7 @@ func Context(
 	return ctx
 }
 
-func New(options Options) (*Box, error) {
+func New(options Options) (instance *Box, resultErr error) {
 	createdAt := time.Now()
 	ctx := options.Context
 	if ctx == nil {
@@ -168,6 +171,7 @@ func New(options Options) (*Box, error) {
 		experimentalOptions.CacheFile = &option.CacheFileOptions{Enabled:true, StoreDNS:true,
 			Path:filepath.Join(baseDir,"data","nf-windows-dns-cache-v1","cache.db"), CacheID:"desktop-v1"}
 	}
+	ctx = wgbudget.WithLimit(ctx, experimentalOptions.NFManagedWireGuardLimit)
 	debugOptions := common.PtrValueOrDefault(experimentalOptions.Debug)
 	err := checkDebugOptions(debugOptions)
 	if err != nil {
@@ -368,6 +372,16 @@ func New(options Options) (*Box, error) {
 		Tag:  "Compatible",
 		Type: C.TypeDirect,
 	})
+	// Services can own a database or workers as soon as Create returns.
+	scope := adapter.NewScope(ctx, logFactory.Logger())
+	defer func() {
+		if instance == nil {
+			if closeErr := scope.Close(); closeErr != nil {
+				resultErr = E.Errors(resultErr, closeErr)
+			}
+		}
+	}()
+	serviceCtx := boxService.WithConstructionScope(ctx, scope)
 	for i, serviceOptions := range options.Services {
 		var tag string
 		if serviceOptions.Tag != "" {
@@ -376,7 +390,7 @@ func New(options Options) (*Box, error) {
 			tag = F.ToString(i)
 		}
 		err = serviceManager.Create(
-			ctx,
+			serviceCtx,
 			logFactory.NewLogger(F.ToString("service/", serviceOptions.Type, "[", tag, "]")),
 			tag,
 			serviceOptions.Type,
@@ -568,12 +582,26 @@ func New(options Options) (*Box, error) {
 		logger:              logFactory.Logger(),
 		internalService:     internalServices,
 		ntpService:          ntpService,
-		scope:               adapter.NewScope(ctx, logFactory.Logger()),
+		scope:               scope,
 	}, nil
 }
 
+// Cancel before waiting for startup. A component may return from Start
+// with one last scope registration after observing cancellation.
+func (s *Box) runStartup(start func() error) error {
+	s.startup.Lock()
+	defer s.startup.Unlock()
+	if err := s.scope.Context().Err(); err != nil {
+		return err
+	}
+	if err := start(); err != nil {
+		return err
+	}
+	return s.scope.Context().Err()
+}
+
 func (s *Box) PreStart() error {
-	err := s.preStart()
+	err := s.runStartup(s.preStart)
 	if err != nil {
 		s.Close()
 		return err
@@ -583,7 +611,7 @@ func (s *Box) PreStart() error {
 }
 
 func (s *Box) Start() error {
-	err := s.start()
+	err := s.runStartup(s.start)
 	if err != nil {
 		s.Close()
 		return err
@@ -742,6 +770,16 @@ func (s *Box) start() error {
 }
 
 func (s *Box) Close() error {
+	// Cancel first, then drain synchronous network recovery while its
+	// transport instances are still alive. Scope.Close cleans up in reverse
+	// registration order, which is too late for the network scope to drain.
+	s.scope.Cancel()
+	// Wait for the last registration, without holding a lock over cleanup.
+	s.startup.Lock()
+	s.startup.Unlock()
+	if s.network != nil {
+		s.network.StopRecovery()
+	}
 	return s.scope.Close()
 }
 

@@ -1,0 +1,9 @@
+# S10B.5a — classify explicit Android DNS-only resets
+
+Baseline 59313a8ed1472e9098e39960cc404805770c690d; CI 50047270880 successful.
+
+Source verification: Android libcore/box.go refreshNetwork attaches AndroidNetworkRefresh only when supplied, then calls Network.ResetNetwork, explicitly clears DNS cache and calls endpoint RefreshAndroidNetwork. WireGuard RefreshAndroidNetwork rejects non-physical events; MASQUE InterfaceUpdated already rejects explicit DNS-only events. Previously NetworkManager still closed all connections and notified other transports/groups on DNS-only. The new branch uses Router.ResetNetwork only for explicit PhysicalChanged=false. That router method resets HTTP client manager, DNS transports and process caches, not just DNS; existing embedded bridge ClearCache remains unchanged. No change to persistent DNS scope policy, native ROOT monitor, manual unclassified events or physical hook order.
+
+Tests call actual NetworkManager.ResetNetwork with fake connection/endpoint/inbound/outbound/router, verifying explicit DNS-only skips transport and managed connection reset, physical and unclassified events preserve prior order, and cancellation/shutdown suppress DNS-only work. CI existing route regex includes tests. No local run or device verification claimed.
+
+Graph execution remains disabled. WireGuard InterfaceUpdated launches updateBind asynchronously; URLTest also launches work asynchronously, while AutoSelect refreshes an observer. Dispatch order alone does not establish local readiness, and a registered graph lease cannot pin async workers or private nested children. Next: dependency-first phase planner with explicit readiness ownership and observer admission; audit reentrancy/Busy retry before wiring graph lease. Remaining S10A.2 protocol and upstream audit, Android bridge integration and device tests are open. Android pin, app, WP Toolkit and main unchanged.

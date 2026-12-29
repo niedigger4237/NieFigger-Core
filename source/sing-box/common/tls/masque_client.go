@@ -41,9 +41,10 @@ func NewMASQUEClient(ctx context.Context, logger logger.ContextLogger, serverNam
 		tlsConfig.CurvePreferences = append(tlsConfig.CurvePreferences, tls.CurveID(curve))
 	}
 	if !options.Insecure {
+		if peerPublicKey == nil { return nil, E.New("MASQUE pinned peer public key required") }
 		tlsConfig.VerifyPeerCertificate = func(rawCerts [][]byte, verifiedChains [][]*x509.Certificate) error {
-			if len(rawCerts) == 0 {
-				return nil
+			if len(rawCerts) == 0 || peerPublicKey == nil {
+				return E.New("MASQUE peer certificate or pinned public key missing")
 			}
 			cert, err := x509.ParseCertificate(rawCerts[0])
 			if err != nil {

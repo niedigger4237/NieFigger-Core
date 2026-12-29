@@ -1,0 +1,10 @@
+mode,process,passed,failed,missing_trace,local_creation_not_observed
+h3,h3-1,500,0,0,0
+h3,h3-2,500,0,0,0
+h3,h3-4,500,0,0,0
+load,load-1,998,2,2,2
+load,load-2,995,5,5,5
+load,load-3,999,1,1,1
+fixed,fixed-1,1000,0,0,0
+fixed,fixed-2,1000,0,0,0
+fixed,fixed-3,1000,0,0,0

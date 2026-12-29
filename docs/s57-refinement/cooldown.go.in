@@ -1,0 +1,23 @@
+package include
+
+import (
+	"fmt"
+	"runtime"
+	"testing"
+	"time"
+)
+
+func TestNFS571Cooldown(t *testing.T) {
+	if !t.Run("echo", TestNFS571Transfer) {
+		t.FailNow()
+	}
+	time.Sleep(500 * time.Millisecond)
+	for i := 0; i < 3; i++ {
+		if i > 0 {
+			runtime.GC()
+		}
+		var mem runtime.MemStats
+		runtime.ReadMemStats(&mem)
+		fmt.Printf("NF571GC,%d,%d,%d,%d\n", i, mem.HeapAlloc, mem.HeapInuse, runtime.NumGoroutine())
+	}
+}

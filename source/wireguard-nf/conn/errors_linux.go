@@ -26,3 +26,7 @@ func errShouldDisableUDPGSO(err error) bool {
 	}
 	return false
 }
+
+func truncatedDatagram(flags int) bool {
+	return flags&(unix.MSG_TRUNC|unix.MSG_CTRUNC) != 0
+}

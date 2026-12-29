@@ -39,6 +39,8 @@ func NewPostgreSQLRepository(ctx context.Context, dsn string) (*PostgreSQLReposi
 	return &PostgreSQLRepository{db: pool, ctx: ctx}, nil
 }
 
+func (r *PostgreSQLRepository) Close() error { r.db.Close(); return nil }
+
 func notFoundErr(err error) error {
 	if errors.Is(err, pgx.ErrNoRows) {
 		return constant.ErrNotFound
