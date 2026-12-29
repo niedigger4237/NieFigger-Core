@@ -5,11 +5,15 @@ package include
 import (
 	"bytes"
 	"context"
+	"crypto/ed25519"
+	"crypto/rand"
 	"crypto/x509"
+
 	"encoding/json"
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"golang.org/x/crypto/ssh"
 	"io"
 	"net"
 	"net/http/httptest"
@@ -82,6 +86,24 @@ func nfProtocolPair(t *testing.T, name string) adapter.Outbound {
 		out["password"] = "local-test"
 		in["transport"] = "TCP"
 		out["transport"] = "TCP"
+	case "ssh":
+		pub, priv, err := ed25519.GenerateKey(rand.Reader)
+		if err != nil {
+			t.Fatal(err)
+		}
+		pk, err := ssh.NewPublicKey(pub)
+		if err != nil {
+			t.Fatal(err)
+		}
+		key, err := ssh.MarshalPrivateKey(priv, "loopback")
+		if err != nil {
+			t.Fatal(err)
+		}
+		in["host_key"] = string(pem.EncodeToMemory(key))
+		out["host_key"] = string(ssh.MarshalAuthorizedKey(pk))
+		in["users"] = []nfFields{{"name": "test", "password": "local-test"}}
+		out["user"] = "test"
+		out["password"] = "local-test"
 	case "socks", "http":
 		user["username"] = "test"
 		user["password"] = "local-test"
@@ -122,6 +144,11 @@ func nfProtocolPair(t *testing.T, name string) adapter.Outbound {
 		key := string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}))
 		in["tls"] = nfFields{"enabled": true, "certificate": cert, "key": key}
 		out["tls"] = nfFields{"enabled": true, "server_name": "example.com", "certificate": cert}
+	}
+	if transport == "reject" {
+		delete(in, "transport")
+		delete(out, "transport")
+		out["password"] = "incorrect"
 	}
 	config, err := json.Marshal(nfFields{"log": nfFields{"disabled": true}, "inbounds": []nfFields{in}, "outbounds": []nfFields{{"type": "direct", "tag": "local"}, out}})
 	if err != nil {
@@ -293,6 +320,41 @@ func TestNFS54Proxies(t *testing.T) {
 				}
 			}
 			nfDatagram(t, out)
+		})
+	}
+}
+
+func TestNFS55StandardProxies(t *testing.T) {
+	for _, name := range []string{"http", "socks", "ssh"} {
+		t.Run(name, func(t *testing.T) {
+			out := nfProtocolPair(t, name)
+			dst := nfEcho(t)
+			for i := range 3 {
+				if err := nfExchange(t.Context(), out, dst, bytes.Repeat([]byte{byte(i + 3)}, 2048)); err != nil {
+					t.Fatal(err)
+				}
+				if i == 1 {
+					if l, ok := out.(adapter.InterfaceUpdateListener); ok {
+						l.InterfaceUpdated(t.Context())
+					}
+				}
+			}
+			if name == "socks" {
+				nfDatagram(t, out)
+			}
+		})
+		t.Run(name+"-reject", func(t *testing.T) {
+			out := nfProtocolPair(t, name+"/reject")
+			ctx, cancel := context.WithTimeout(t.Context(), 4*time.Second)
+			defer cancel()
+			c, err := out.DialContext(ctx, "tcp", nfEcho(t))
+			if c != nil {
+				c.Close()
+			}
+			if err == nil || ctx.Err() != nil {
+				t.Fatalf("expected prompt authentication error, got %v, %v", err, ctx.Err())
+			}
+			t.Log("local authentication rejected", err)
 		})
 	}
 }
