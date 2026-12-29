@@ -31,11 +31,13 @@ var _ adapter.TCPInjectableInbound = (*Inbound)(nil)
 
 type Inbound struct {
 	inbound.Adapter
-	router        adapter.ConnectionRouterEx
-	logger        logger.ContextLogger
-	listener      *listener.Listener
-	authenticator *auth.Authenticator
-	udpTimeout    time.Duration
+	router         adapter.ConnectionRouterEx
+	logger         logger.ContextLogger
+	listener       *listener.Listener
+	authenticator  *auth.Authenticator
+	udpTimeout     time.Duration
+	handshakes     context.Context
+	stopHandshakes context.CancelFunc
 }
 
 func NewInbound(ctx context.Context, router adapter.Router, logger log.ContextLogger, tag string, options option.SocksInboundOptions) (adapter.Inbound, error) {
@@ -59,6 +61,7 @@ func NewInbound(ctx context.Context, router adapter.Router, logger log.ContextLo
 		authenticator: auth.NewAuthenticator(options.Users),
 		udpTimeout:    udpTimeout,
 	}
+	inbound.handshakes, inbound.stopHandshakes = context.WithCancel(context.Background())
 	inbound.listener = listener.New(listener.Options{
 		Context:           ctx,
 		Logger:            logger,
@@ -77,6 +80,7 @@ func (h *Inbound) Start(stage adapter.StartStage, scope *adapter.Scope) error {
 	if err != nil {
 		return err
 	}
+	scope.Add(func() error { h.stopHandshakes(); return nil })
 	scope.Add(h.listener.Close)
 	return nil
 }
@@ -86,7 +90,24 @@ func (h *Inbound) UpdateUsers(users []auth.User) {
 }
 
 func (h *Inbound) NewConnection(ctx context.Context, conn net.Conn, metadata adapter.InboundContext, onClose N.CloseHandlerFunc) {
-	err := socks.HandleConnectionEx(ctx, conn, std_bufio.NewReader(conn), h.authenticator, adapter.NewUpstreamHandler(metadata, h.newUserConnection, h.streamUserPacketConnection), h.listener, h.udpTimeout, metadata.Source, onClose)
+	// The listener owns only the accept socket. Until the handshake hands
+	// off to the router, no tracked outbound can wake a blocked read.
+	stop := context.AfterFunc(h.handshakes, func() { _ = conn.Close() })
+	defer stop()
+	handler := adapter.NewUpstreamHandler(metadata, func(ctx context.Context, c net.Conn, m adapter.InboundContext, done N.CloseHandlerFunc) {
+		if !stop() {
+			N.CloseOnHandshakeFailure(c, done, net.ErrClosed)
+			return
+		}
+		h.newUserConnection(ctx, c, m, done)
+	}, func(ctx context.Context, c N.PacketConn, m adapter.InboundContext, done N.CloseHandlerFunc) {
+		if !stop() {
+			N.CloseOnHandshakeFailure(c, done, net.ErrClosed)
+			return
+		}
+		h.streamUserPacketConnection(ctx, c, m, done)
+	})
+	err := socks.HandleConnectionEx(ctx, conn, std_bufio.NewReader(conn), h.authenticator, handler, h.listener, h.udpTimeout, metadata.Source, onClose)
 	N.CloseOnHandshakeFailure(conn, onClose, err)
 	if err != nil {
 		if E.IsClosedOrCanceled(err) {
