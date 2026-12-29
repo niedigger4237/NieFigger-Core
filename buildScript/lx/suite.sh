@@ -117,7 +117,7 @@ case "$1" in
       test "$passed" -ge 3
       totals+=" S$stage=$passed"
     done
-    for name in 631ConcurrentRelease 58LivePool 58LongSessions 58MieruIdleClose 58MieruDeadlines 59Transports 59CacheIsolation 59RequestOptions 59UDPSize 60OrderedRoutes 60NestedHTTP 60DomainEquivalence 61Recovery 62ConfigRoundTrip 63StreamReuse; do
+    for name in 631ConcurrentRelease 631StoppedTimer 58LivePool 58LongSessions 58MieruIdleClose 58MieruDeadlines 59Transports 59CacheIsolation 59RequestOptions 59UDPSize 60OrderedRoutes 60NestedHTTP 60DomainEquivalence 61Recovery 62ConfigRoundTrip 63StreamReuse; do
       test "$(grep -c "^--- PASS: TestNFS${name} " "$log")" -eq 3
     done
     for extension in 571 572; do
