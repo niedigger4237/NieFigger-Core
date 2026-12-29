@@ -36,7 +36,42 @@ type Outbound struct {
 	logger    log.ContextLogger
 	options   option.MieruOutboundOptions
 	clientMu  sync.RWMutex
-	client    mieruclient.Client
+	client    *scopedClient
+}
+
+// Mieru can attach a new underlay after a concurrent Mux.Close has
+// already drained its list. Allow concurrent dials, but finish setup
+// before calling Stop. Established streams hold no setup lock.
+type scopedClient struct {
+	mieruclient.Client
+	lifetime context.Context
+	setup    sync.RWMutex
+}
+
+func (c *scopedClient) DialContext(ctx context.Context, addr net.Addr) (net.Conn, error) {
+	c.setup.RLock()
+	defer c.setup.RUnlock()
+	if err := c.lifetime.Err(); err != nil {
+		return nil, err
+	}
+	dialCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	stop := context.AfterFunc(c.lifetime, cancel)
+	defer stop()
+	conn, err := c.Client.DialContext(dialCtx, addr)
+	if c.lifetime.Err() != nil {
+		err = c.lifetime.Err()
+	} else if ctx.Err() != nil {
+		err = ctx.Err()
+	}
+	if err != nil {
+		// The pinned client can return a session alongside a handshake error.
+		if conn != nil {
+			_ = conn.Close()
+		}
+		return nil, err
+	}
+	return conn, nil
 }
 
 func RegisterOutbound(registry *outbound.Registry) {
@@ -84,16 +119,36 @@ func (o *Outbound) Start(stage adapter.StartStage, scope *adapter.Scope) error {
 	if err := c.Start(); err != nil {
 		return fmt.Errorf("failed to start mieru client: %w", err)
 	}
-	o.logger.NoticeContext(o.ctx, "mieru client is started")
+	client := &scopedClient{Client: c, lifetime: scope.Context()}
 	o.clientMu.Lock()
-	o.client = c
-	o.clientMu.Unlock()
+	if o.client != nil {
+		o.clientMu.Unlock()
+		_ = c.Stop()
+		return E.New("Mieru client already started")
+	}
 	scope.Add(func() error {
 		o.clientMu.Lock()
+		if o.client != client {
+			o.clientMu.Unlock()
+			return nil
+		}
 		o.client = nil
 		o.clientMu.Unlock()
-		return common.Close(c)
+		// Scope.Close cancels the lifetime before invoking cleanups.
+		// Mieru's Stop also terminates the mux maintenance loop.
+		client.setup.Lock()
+		defer client.setup.Unlock()
+		return c.Stop()
 	})
+	// A Close racing with Add may already have collected its callbacks.
+	if err := client.lifetime.Err(); err != nil {
+		o.clientMu.Unlock()
+		_ = c.Stop()
+		return err
+	}
+	o.client = client
+	o.clientMu.Unlock()
+	o.logger.NoticeContext(o.ctx, "mieru client is started")
 	return nil
 }
 

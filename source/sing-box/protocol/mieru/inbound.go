@@ -84,7 +84,8 @@ func (h *Inbound) Start(stage adapter.StartStage, scope *adapter.Scope) error {
 	defer h.mu.Unlock()
 
 	if err := h.server.Start(); err != nil {
-		return fmt.Errorf("failed to start mieru server: %w", err)
+		// Start can allocate a mux before setting IsRunning.
+		return E.Errors(fmt.Errorf("failed to start mieru server: %w", err), h.server.Stop())
 	}
 	scope.Add(func() error {
 		h.mu.Lock()
