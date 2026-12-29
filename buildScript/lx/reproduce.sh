@@ -14,3 +14,18 @@ for file in "$out" "$out.repeat"; do
 done
 diff -u "$out.info" "$out.repeat.info"
 cmp "$out" "$out.repeat"
+# A stock upstream package example is present in the import. Never embed
+# its public credential in NF Core (including the decoded form).
+python3 - "$out" <<'PY'
+import base64
+import json
+import sys
+from pathlib import Path
+
+payload = Path(sys.argv[1]).read_bytes()
+for entry in json.loads(Path("release/config/config.json").read_text()).get("inbounds", []):
+    password = entry.get("password")
+    if entry.get("type") == "shadowsocks" and password:
+        if password.encode() in payload or base64.b64decode(password, validate=True) in payload:
+            raise SystemExit("stock template credential in CLI")
+PY
