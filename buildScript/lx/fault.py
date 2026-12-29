@@ -118,7 +118,7 @@ def run(child, binary, links_only):
                     ip("link", "set", "nf2", "mtu", "1500")
                 process.stdin.write(stage+"\n")
                 process.stdin.flush()
-            if process.wait() or results != 20:
+            if process.wait() or results != 25:
                 raise RuntimeError("incomplete NF61 matrix")
         finally:
             if process.poll() is None:

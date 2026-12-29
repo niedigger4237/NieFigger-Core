@@ -15,7 +15,10 @@ import (
 	"time"
 
 	"github.com/sagernet/sing-box/adapter"
+	"github.com/sagernet/sing-box/transport/wireguard"
 	M "github.com/sagernet/sing/common/metadata"
+	N "github.com/sagernet/sing/common/network"
+	"github.com/sagernet/wireguard-go/conn"
 )
 
 // A local SOCKS exit carried over a second SOCKS hop. Both inbound
@@ -116,6 +119,11 @@ func TestNFS61Link(t *testing.T) {
 	if os.Getenv("NF61_LINK") != "1" {
 		return
 	}
+	for _, name := range []string{"nf1", "nf2"} {
+		if _, err := net.InterfaceByName(name); err != nil {
+			t.Fatal("private veth namespace required", err)
+		}
+	}
 	start := time.Now()
 	nfRuntimeSample(t, start, "start")
 	if !t.Run("matrix", func(t *testing.T) {
@@ -126,6 +134,17 @@ func TestNFS61Link(t *testing.T) {
 		}
 		in := bufio.NewScanner(os.Stdin)
 		dst := M.ParseSocksaddr("198.18.0.1:32161")
+		dialer := new(nfLinkPackets)
+		bind := wireguard.NewClientBind(t.Context(), nil, dialer, dst)
+		defer bind.Close()
+		rx, _, err := bind.Open(0)
+		if err != nil || len(rx) != 1 {
+			t.Fatal(err)
+		}
+		ep, err := bind.ParseEndpoint(dst.String())
+		if err != nil {
+			t.Fatal(err)
+		}
 		for i, stage := range []string{"online", "outage", "switched", "impaired", "recovered"} {
 			fmt.Println("NF61 ready", stage)
 			if !in.Scan() || in.Text() != stage {
@@ -150,6 +169,7 @@ func TestNFS61Link(t *testing.T) {
 					t.Fatalf("%s/%s: %v", stage, kinds[j], err)
 				}
 			}
+			dialer.check(t, stage, bind, rx[0], ep)
 			nfRuntimeSample(t, start, stage)
 		}
 	}) {
@@ -157,4 +177,59 @@ func TestNFS61Link(t *testing.T) {
 	}
 	time.Sleep(time.Second)
 	nfRuntimeSample(t, start, "closed")
+}
+
+// Test the UDP bind below a WireGuard endpoint, without a peer or keys.
+// All calls are synchronous. A retired socket is replaced by ListenPacket.
+type nfLinkPackets struct {
+	N.Dialer
+	latest net.PacketConn
+	opens  int
+}
+
+func (d *nfLinkPackets) ListenPacket(ctx context.Context, _ M.Socksaddr) (net.PacketConn, error) {
+	pc, err := (&net.ListenConfig{}).ListenPacket(ctx, "udp4", "0.0.0.0:0")
+	if err == nil {
+		d.latest = pc
+		d.opens++
+	}
+	return pc, err
+}
+func (d *nfLinkPackets) check(t *testing.T, stage string, bind *wireguard.ClientBind, receive conn.ReceiveFunc, ep conn.Endpoint) {
+	t.Helper()
+	at := time.Now()
+	payload := bytes.Repeat([]byte("NF61/"+stage), 64)
+	batch := [][]byte{payload}
+	if stage == "impaired" {
+		// Independent datagrams in a lossy environment. No reliable UDP assumption.
+		batch = [][]byte{payload, payload, payload, payload}
+	}
+	err := bind.Send(batch, ep, 0)
+	received := false
+	if err == nil {
+		if err = d.latest.SetReadDeadline(time.Now().Add(time.Second)); err != nil {
+			t.Fatal(err)
+		}
+		buf := make([]byte, 2048)
+		sizes := make([]int, 1)
+		for range 32 {
+			n, err := receive([][]byte{buf}, sizes, make([]conn.Endpoint, 1))
+			if err != nil || n == 0 {
+				break
+			}
+			msg := buf[:sizes[0]]
+			if bytes.Equal(msg, payload) {
+				received = true
+				break
+			}
+			// A duplicate from the previous impaired batch may arrive late.
+			if stage != "recovered" || !bytes.Equal(msg, bytes.Repeat([]byte("NF61/impaired"), 64)) {
+				t.Fatal("unexpected bind payload")
+			}
+		}
+	}
+	fmt.Printf("NF61,%s,udp-bind,%d,%t\n", stage, time.Since(at).Microseconds(), received)
+	if received != (stage != "outage") || d.opens > 2 {
+		t.Fatalf("%s: reply=%t opens=%d send=%v", stage, received, d.opens, err)
+	}
 }
