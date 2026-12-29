@@ -258,20 +258,28 @@ func TestNFS501Release(t *testing.T) {
 			}
 			// The entire transport graph retains the TCP socket. A remaining
 			// 5s pool timer or 30s health timer would keep it reachable.
-			deadline := time.Now().Add(2 * time.Second)
-			for {
+			start := time.Now()
+			deadline := start.Add(2 * time.Second)
+			first, longest := 0, time.Duration(0)
+			for cycle := 1; ; cycle++ {
+				at := time.Now()
 				runtime.GC()
+				longest = max(longest, time.Since(at))
 				left := 0
 				for _, ptr := range d.sockets {
 					if ptr.Value() != nil {
 						left++
 					}
 				}
+				if cycle == 1 {
+					first = left
+				}
 				if left == 0 {
+					t.Logf("NF631,%s,%d,%d,%d,%d", mode, cycle, first, time.Since(start).Microseconds(), longest.Microseconds())
 					return
 				}
 				if time.Now().After(deadline) {
-					t.Fatalf("retained %d closed sockets", left)
+					t.Fatalf("retained %d closed sockets after %d GC calls (first=%d longest=%v elapsed=%v goroutines=%d)", left, cycle, first, longest, time.Since(start), runtime.NumGoroutine())
 				}
 				time.Sleep(10 * time.Millisecond)
 			}
