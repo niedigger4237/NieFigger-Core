@@ -1,0 +1,1106 @@
+{
+  "source": {
+    "osv_count": 330,
+    "findings": [],
+    "config": {
+      "protocol_version": "v1.0.0",
+      "scanner_name": "govulncheck",
+      "scanner_version": "v1.11.0",
+      "db": "golang/vulndb@f764e30d5e27e614a783fcc8692f29c18c7a55e5/data/osv",
+      "db_last_modified": "0001-01-01T00:00:00Z",
+      "go_version": "go1.26.12",
+      "scan_level": "symbol",
+      "scan_mode": "source"
+    },
+    "SBOM": {
+      "go_version": "go1.26.12",
+      "modules": [
+        {
+          "path": "github.com/sagernet/sing-box"
+        },
+        {
+          "path": "../sing-tun-nf"
+        },
+        {
+          "path": "../sing-tun-nf"
+        },
+        {
+          "path": "../utls-lx"
+        },
+        {
+          "path": "../utls-lx"
+        },
+        {
+          "path": "../wireguard-nf"
+        },
+        {
+          "path": "../wireguard-nf"
+        },
+        {
+          "path": "github.com/AdguardTeam/golibs",
+          "version": "v0.32.7"
+        },
+        {
+          "path": "github.com/AliRizaAynaci/gorl/v2",
+          "version": "v2.2.0"
+        },
+        {
+          "path": "github.com/OneOfOne/xxhash",
+          "version": "v1.2.8"
+        },
+        {
+          "path": "github.com/ajg/form",
+          "version": "v1.5.1"
+        },
+        {
+          "path": "github.com/ameshkov/dnsstamps",
+          "version": "v1.0.3"
+        },
+        {
+          "path": "github.com/andybalholm/brotli",
+          "version": "v1.2.7"
+        },
+        {
+          "path": "github.com/anytls/sing-anytls",
+          "version": "v0.0.11"
+        },
+        {
+          "path": "github.com/bahlo/generic-list-go",
+          "version": "v0.2.0"
+        },
+        {
+          "path": "github.com/caddyserver/certmagic",
+          "version": "v0.25.3-0.20260421143802-60d9d8b415d6"
+        },
+        {
+          "path": "github.com/caddyserver/zerossl",
+          "version": "v0.1.5"
+        },
+        {
+          "path": "github.com/cespare/xxhash/v2",
+          "version": "v2.3.0"
+        },
+        {
+          "path": "github.com/clipperhouse/uax29/v2",
+          "version": "v2.2.0"
+        },
+        {
+          "path": "github.com/cloudflare/circl",
+          "version": "v1.6.4"
+        },
+        {
+          "path": "github.com/coder/websocket",
+          "version": "v1.8.14"
+        },
+        {
+          "path": "github.com/cretz/bine",
+          "version": "v0.2.0"
+        },
+        {
+          "path": "github.com/database64128/netx-go",
+          "version": "v0.1.1"
+        },
+        {
+          "path": "github.com/database64128/tfo-go/v2",
+          "version": "v2.4.2"
+        },
+        {
+          "path": "github.com/dgryski/go-rendezvous",
+          "version": "v0.0.0-20200823014737-9f7001d12a5f"
+        },
+        {
+          "path": "github.com/dunglas/httpsfv",
+          "version": "v1.1.0"
+        },
+        {
+          "path": "github.com/dustin/go-humanize",
+          "version": "v1.0.1"
+        },
+        {
+          "path": "github.com/enfein/mieru/v3",
+          "version": "v3.33.0"
+        },
+        {
+          "path": "github.com/florianl/go-nfqueue/v2",
+          "version": "v2.1.0"
+        },
+        {
+          "path": "github.com/fsnotify/fsnotify",
+          "version": "v1.9.0"
+        },
+        {
+          "path": "github.com/gabriel-vasile/mimetype",
+          "version": "v1.4.12"
+        },
+        {
+          "path": "github.com/go-chi/chi/v5",
+          "version": "v5.5.0"
+        },
+        {
+          "path": "github.com/go-chi/render",
+          "version": "v1.0.3"
+        },
+        {
+          "path": "github.com/go-playground/locales",
+          "version": "v0.14.1"
+        },
+        {
+          "path": "github.com/go-playground/universal-translator",
+          "version": "v0.18.1"
+        },
+        {
+          "path": "github.com/go-playground/validator/v10",
+          "version": "v10.30.1"
+        },
+        {
+          "path": "github.com/gobwas/httphead",
+          "version": "v0.1.0"
+        },
+        {
+          "path": "github.com/gobwas/pool",
+          "version": "v0.2.1"
+        },
+        {
+          "path": "github.com/godbus/dbus/v5",
+          "version": "v5.2.2"
+        },
+        {
+          "path": "github.com/gofrs/uuid/v5",
+          "version": "v5.5.1"
+        },
+        {
+          "path": "github.com/golang-migrate/migrate/v4",
+          "version": "v4.19.1"
+        },
+        {
+          "path": "github.com/google/btree",
+          "version": "v1.1.3"
+        },
+        {
+          "path": "github.com/google/gopacket",
+          "version": "v1.1.19"
+        },
+        {
+          "path": "github.com/google/uuid",
+          "version": "v1.6.0"
+        },
+        {
+          "path": "github.com/hashicorp/yamux",
+          "version": "v0.1.2"
+        },
+        {
+          "path": "github.com/huandu/go-clone",
+          "version": "v1.7.3"
+        },
+        {
+          "path": "github.com/huandu/go-sqlbuilder",
+          "version": "v1.39.1"
+        },
+        {
+          "path": "github.com/huandu/xstrings",
+          "version": "v1.4.0"
+        },
+        {
+          "path": "github.com/huin/goupnp",
+          "version": "v1.3.0"
+        },
+        {
+          "path": "github.com/insomniacslk/dhcp",
+          "version": "v0.0.0-20260719225207-c76316d4aa82"
+        },
+        {
+          "path": "github.com/jackc/pgpassfile",
+          "version": "v1.0.0"
+        },
+        {
+          "path": "github.com/jackc/pgservicefile",
+          "version": "v0.0.0-20240606120523-5a60cdf6a761"
+        },
+        {
+          "path": "github.com/jackc/pgx/v5",
+          "version": "v5.9.2"
+        },
+        {
+          "path": "github.com/jackc/puddle/v2",
+          "version": "v2.2.2"
+        },
+        {
+          "path": "github.com/jackpal/go-nat-pmp",
+          "version": "v1.0.2"
+        },
+        {
+          "path": "github.com/jsimonetti/rtnetlink",
+          "version": "v1.4.1"
+        },
+        {
+          "path": "github.com/klauspost/compress",
+          "version": "v1.20.2"
+        },
+        {
+          "path": "github.com/klauspost/cpuid/v2",
+          "version": "v2.3.0"
+        },
+        {
+          "path": "github.com/koron/go-ssdp",
+          "version": "v0.0.4"
+        },
+        {
+          "path": "github.com/leodido/go-urn",
+          "version": "v1.4.0"
+        },
+        {
+          "path": "github.com/lib/pq",
+          "version": "v1.10.9"
+        },
+        {
+          "path": "github.com/libdns/libdns",
+          "version": "v1.1.1"
+        },
+        {
+          "path": "github.com/libp2p/go-nat",
+          "version": "v1.0.1-0.20250821073202-01afc089f138"
+        },
+        {
+          "path": "github.com/libp2p/go-netroute",
+          "version": "v0.2.1"
+        },
+        {
+          "path": "github.com/logrusorgru/aurora",
+          "version": "v2.0.3+incompatible"
+        },
+        {
+          "path": "github.com/mattn/go-runewidth",
+          "version": "v0.0.27"
+        },
+        {
+          "path": "github.com/mdlayher/netlink",
+          "version": "v1.11.2"
+        },
+        {
+          "path": "github.com/mdlayher/socket",
+          "version": "v0.6.0"
+        },
+        {
+          "path": "github.com/mholt/acmez/v3",
+          "version": "v3.1.6"
+        },
+        {
+          "path": "github.com/miekg/dns",
+          "version": "v1.1.72"
+        },
+        {
+          "path": "github.com/oschwald/maxminddb-golang",
+          "version": "v1.13.1"
+        },
+        {
+          "path": "github.com/panjf2000/ants/v2",
+          "version": "v2.12.0"
+        },
+        {
+          "path": "github.com/pierrec/lz4/v4",
+          "version": "v4.1.26"
+        },
+        {
+          "path": "github.com/pires/go-proxyproto",
+          "version": "v0.11.0"
+        },
+        {
+          "path": "github.com/quic-go/qpack",
+          "version": "v0.6.0"
+        },
+        {
+          "path": "github.com/quic-go/quic-go",
+          "version": "v0.60.0"
+        },
+        {
+          "path": "github.com/redis/go-redis/v9",
+          "version": "v9.8.0"
+        },
+        {
+          "path": "github.com/remyoudompheng/bigfft",
+          "version": "v0.0.0-20230129092748-24d4a6f8daec"
+        },
+        {
+          "path": "github.com/sagernet/bbolt",
+          "version": "v0.0.0-20261124060517-2ab7bd6d2bff"
+        },
+        {
+          "path": "github.com/sagernet/cors",
+          "version": "v1.2.1"
+        },
+        {
+          "path": "github.com/sagernet/fswatch",
+          "version": "v0.1.2"
+        },
+        {
+          "path": "github.com/sagernet/gvisor",
+          "version": "v0.0.0-20260727.0-sing-box-mod.1"
+        },
+        {
+          "path": "github.com/sagernet/netlink",
+          "version": "v0.0.0-20261125120807-b006b90aa077"
+        },
+        {
+          "path": "github.com/sagernet/nftables",
+          "version": "v0.3.0-mod.4.0.20261114074246-0b310c3e010b"
+        },
+        {
+          "path": "github.com/sagernet/quic-go",
+          "version": "v0.61.0-sing-box-mod.15"
+        },
+        {
+          "path": "github.com/sagernet/sing-quic",
+          "version": "v0.7.2-0.20261126024618-6fa4bb84d0bd"
+        },
+        {
+          "path": "github.com/sagernet/sing-shadowsocks",
+          "version": "v0.2.9-0.20260929204512-65740e0f0e3e"
+        },
+        {
+          "path": "github.com/sagernet/sing-shadowsocks2",
+          "version": "v0.2.2-0.20261110092058-52ade8ab7e95"
+        },
+        {
+          "path": "github.com/sagernet/sing-shadowtls",
+          "version": "v0.2.2-0.20261125124310-5028b2558ebf"
+        },
+        {
+          "path": "github.com/sagernet/sing-snell",
+          "version": "v0.0.0-20261125120456-6dfe590430a8"
+        },
+        {
+          "path": "github.com/sagernet/smux",
+          "version": "v1.5.50-sing-box-mod.1"
+        },
+        {
+          "path": "github.com/sagernet/ws",
+          "version": "v0.0.0-20231204124109-acfe8907c854"
+        },
+        {
+          "path": "github.com/shtorm-7/connect-ip-go",
+          "version": "v1.0.0-extended-1.1.1"
+        },
+        {
+          "path": "github.com/shtorm-7/connect-ip-go",
+          "version": "v1.0.0-extended-1.1.1"
+        },
+        {
+          "path": "github.com/shtorm-7/dnscrypt/v2",
+          "version": "v2.4.0-extended-1.0.0"
+        },
+        {
+          "path": "github.com/shtorm-7/dnscrypt/v2",
+          "version": "v2.4.0-extended-1.0.0"
+        },
+        {
+          "path": "github.com/shtorm-7/go-cache/v2",
+          "version": "v2.1.0-extended-1.2.0"
+        },
+        {
+          "path": "github.com/shtorm-7/mtg-multi",
+          "version": "v1.12.0-extended-1.0.0"
+        },
+        {
+          "path": "github.com/shtorm-7/mtg-multi",
+          "version": "v1.12.0-extended-1.0.0"
+        },
+        {
+          "path": "github.com/shtorm-7/rmux",
+          "version": "v1.0.1"
+        },
+        {
+          "path": "github.com/shtorm-7/sing",
+          "version": "v0.9.7-extended-1.2.2"
+        },
+        {
+          "path": "github.com/shtorm-7/sing",
+          "version": "v0.9.7-extended-1.2.2"
+        },
+        {
+          "path": "github.com/shtorm-7/sing-mux",
+          "version": "v0.3.10-extended-1.1.1"
+        },
+        {
+          "path": "github.com/shtorm-7/sing-mux",
+          "version": "v0.3.10-extended-1.1.1"
+        },
+        {
+          "path": "github.com/shtorm-7/sing-vmess",
+          "version": "v0.2.9-extended-1.0.2"
+        },
+        {
+          "path": "github.com/shtorm-7/sing-vmess",
+          "version": "v0.2.9-extended-1.0.2"
+        },
+        {
+          "path": "github.com/shtorm-7/workerpool",
+          "version": "v0.5.0"
+        },
+        {
+          "path": "github.com/spf13/cobra",
+          "version": "v1.10.2"
+        },
+        {
+          "path": "github.com/spf13/pflag",
+          "version": "v1.0.10"
+        },
+        {
+          "path": "github.com/tylertreat/BoomFilters",
+          "version": "v0.0.0-20251117164519-53813c36cc1b"
+        },
+        {
+          "path": "github.com/u-root/uio",
+          "version": "v0.0.0-20240224005618-d2acac8f3701"
+        },
+        {
+          "path": "github.com/vishvananda/netns",
+          "version": "v0.0.5"
+        },
+        {
+          "path": "github.com/yosida95/uritemplate/v3",
+          "version": "v3.0.2"
+        },
+        {
+          "path": "github.com/zeebo/blake3",
+          "version": "v0.2.4"
+        },
+        {
+          "path": "go.uber.org/multierr",
+          "version": "v1.11.0"
+        },
+        {
+          "path": "go.uber.org/zap",
+          "version": "v1.28.0"
+        },
+        {
+          "path": "go.uber.org/zap/exp",
+          "version": "v0.3.0"
+        },
+        {
+          "path": "go4.org/netipx",
+          "version": "v0.0.0-20231129151722-fdeea329fbba"
+        },
+        {
+          "path": "golang.org/x/crypto",
+          "version": "v0.60.0"
+        },
+        {
+          "path": "golang.org/x/exp",
+          "version": "v0.0.0-20260410095643-746e56fc9e2f"
+        },
+        {
+          "path": "golang.org/x/mod",
+          "version": "v0.42.0"
+        },
+        {
+          "path": "golang.org/x/net",
+          "version": "v0.64.0"
+        },
+        {
+          "path": "golang.org/x/sync",
+          "version": "v0.25.0"
+        },
+        {
+          "path": "golang.org/x/sys",
+          "version": "v0.50.0"
+        },
+        {
+          "path": "golang.org/x/term",
+          "version": "v0.48.0"
+        },
+        {
+          "path": "golang.org/x/text",
+          "version": "v0.44.0"
+        },
+        {
+          "path": "golang.org/x/time",
+          "version": "v0.15.0"
+        },
+        {
+          "path": "golang.zx2c4.com/wireguard/wgctrl",
+          "version": "v0.0.0-20241231184526-a9ab2273dd10"
+        },
+        {
+          "path": "google.golang.org/genproto/googleapis/rpc",
+          "version": "v0.0.0-20260526163538-3dc84a4a5aaa"
+        },
+        {
+          "path": "google.golang.org/grpc",
+          "version": "v1.83.2"
+        },
+        {
+          "path": "google.golang.org/protobuf",
+          "version": "v1.36.11"
+        },
+        {
+          "path": "gopkg.in/yaml.v3",
+          "version": "v3.0.1"
+        },
+        {
+          "path": "lukechampine.com/blake3",
+          "version": "v1.3.0"
+        },
+        {
+          "path": "modernc.org/libc",
+          "version": "v1.72.0"
+        },
+        {
+          "path": "modernc.org/mathutil",
+          "version": "v1.7.1"
+        },
+        {
+          "path": "modernc.org/memory",
+          "version": "v1.11.0"
+        },
+        {
+          "path": "modernc.org/sqlite",
+          "version": "v1.50.0"
+        },
+        {
+          "path": "stdlib",
+          "version": "v1.26.12"
+        }
+      ],
+      "roots": [
+        "github.com/sagernet/sing-box/cmd/sing-box"
+      ]
+    }
+  },
+  "binary": {
+    "osv_count": 330,
+    "findings": [],
+    "config": {
+      "protocol_version": "v1.0.0",
+      "scanner_name": "govulncheck",
+      "scanner_version": "v1.11.0",
+      "db": "golang/vulndb@f764e30d5e27e614a783fcc8692f29c18c7a55e5/data/osv",
+      "db_last_modified": "0001-01-01T00:00:00Z",
+      "scan_level": "symbol",
+      "scan_mode": "binary"
+    },
+    "SBOM": {
+      "go_version": "go1.26.12",
+      "modules": [
+        {
+          "path": "github.com/sagernet/sing-box",
+          "version": "(devel)"
+        },
+        {
+          "path": "github.com/AdguardTeam/golibs",
+          "version": "v0.32.7"
+        },
+        {
+          "path": "github.com/AliRizaAynaci/gorl/v2",
+          "version": "v2.2.0"
+        },
+        {
+          "path": "github.com/shtorm-7/connect-ip-go",
+          "version": "v1.0.0-extended-1.1.1"
+        },
+        {
+          "path": "github.com/OneOfOne/xxhash",
+          "version": "v1.2.8"
+        },
+        {
+          "path": "github.com/ajg/form",
+          "version": "v1.5.1"
+        },
+        {
+          "path": "github.com/shtorm-7/dnscrypt/v2",
+          "version": "v2.4.0-extended-1.0.0"
+        },
+        {
+          "path": "github.com/ameshkov/dnsstamps",
+          "version": "v1.0.3"
+        },
+        {
+          "path": "github.com/andybalholm/brotli",
+          "version": "v1.2.7"
+        },
+        {
+          "path": "github.com/anytls/sing-anytls",
+          "version": "v0.0.11"
+        },
+        {
+          "path": "github.com/bahlo/generic-list-go",
+          "version": "v0.2.0"
+        },
+        {
+          "path": "github.com/caddyserver/certmagic",
+          "version": "v0.25.3-0.20260421143802-60d9d8b415d6"
+        },
+        {
+          "path": "github.com/caddyserver/zerossl",
+          "version": "v0.1.5"
+        },
+        {
+          "path": "github.com/cespare/xxhash/v2",
+          "version": "v2.3.0"
+        },
+        {
+          "path": "github.com/clipperhouse/uax29/v2",
+          "version": "v2.2.0"
+        },
+        {
+          "path": "github.com/cloudflare/circl",
+          "version": "v1.6.4"
+        },
+        {
+          "path": "github.com/coder/websocket",
+          "version": "v1.8.14"
+        },
+        {
+          "path": "github.com/cretz/bine",
+          "version": "v0.2.0"
+        },
+        {
+          "path": "github.com/database64128/netx-go",
+          "version": "v0.1.1"
+        },
+        {
+          "path": "github.com/database64128/tfo-go/v2",
+          "version": "v2.4.2"
+        },
+        {
+          "path": "github.com/dgryski/go-rendezvous",
+          "version": "v0.0.0-20200823014737-9f7001d12a5f"
+        },
+        {
+          "path": "github.com/shtorm-7/mtg-multi",
+          "version": "v1.12.0-extended-1.0.0"
+        },
+        {
+          "path": "github.com/dunglas/httpsfv",
+          "version": "v1.1.0"
+        },
+        {
+          "path": "github.com/dustin/go-humanize",
+          "version": "v1.0.1"
+        },
+        {
+          "path": "github.com/enfein/mieru/v3",
+          "version": "v3.33.0"
+        },
+        {
+          "path": "github.com/florianl/go-nfqueue/v2",
+          "version": "v2.1.0"
+        },
+        {
+          "path": "github.com/fsnotify/fsnotify",
+          "version": "v1.9.0"
+        },
+        {
+          "path": "github.com/gabriel-vasile/mimetype",
+          "version": "v1.4.12"
+        },
+        {
+          "path": "github.com/go-chi/chi/v5",
+          "version": "v5.5.0"
+        },
+        {
+          "path": "github.com/go-chi/render",
+          "version": "v1.0.3"
+        },
+        {
+          "path": "github.com/go-playground/locales",
+          "version": "v0.14.1"
+        },
+        {
+          "path": "github.com/go-playground/universal-translator",
+          "version": "v0.18.1"
+        },
+        {
+          "path": "github.com/go-playground/validator/v10",
+          "version": "v10.30.1"
+        },
+        {
+          "path": "github.com/gobwas/httphead",
+          "version": "v0.1.0"
+        },
+        {
+          "path": "github.com/gobwas/pool",
+          "version": "v0.2.1"
+        },
+        {
+          "path": "github.com/godbus/dbus/v5",
+          "version": "v5.2.2"
+        },
+        {
+          "path": "github.com/gofrs/uuid/v5",
+          "version": "v5.5.1"
+        },
+        {
+          "path": "github.com/golang-migrate/migrate/v4",
+          "version": "v4.19.1"
+        },
+        {
+          "path": "github.com/google/btree",
+          "version": "v1.1.3"
+        },
+        {
+          "path": "github.com/google/gopacket",
+          "version": "v1.1.19"
+        },
+        {
+          "path": "github.com/google/uuid",
+          "version": "v1.6.0"
+        },
+        {
+          "path": "github.com/hashicorp/yamux",
+          "version": "v0.1.2"
+        },
+        {
+          "path": "github.com/huandu/go-clone",
+          "version": "v1.7.3"
+        },
+        {
+          "path": "github.com/huandu/go-sqlbuilder",
+          "version": "v1.39.1"
+        },
+        {
+          "path": "github.com/huandu/xstrings",
+          "version": "v1.4.0"
+        },
+        {
+          "path": "github.com/huin/goupnp",
+          "version": "v1.3.0"
+        },
+        {
+          "path": "github.com/insomniacslk/dhcp",
+          "version": "v0.0.0-20260719225207-c76316d4aa82"
+        },
+        {
+          "path": "github.com/jackc/pgpassfile",
+          "version": "v1.0.0"
+        },
+        {
+          "path": "github.com/jackc/pgservicefile",
+          "version": "v0.0.0-20240606120523-5a60cdf6a761"
+        },
+        {
+          "path": "github.com/jackc/pgx/v5",
+          "version": "v5.9.2"
+        },
+        {
+          "path": "github.com/jackc/puddle/v2",
+          "version": "v2.2.2"
+        },
+        {
+          "path": "github.com/jackpal/go-nat-pmp",
+          "version": "v1.0.2"
+        },
+        {
+          "path": "github.com/jsimonetti/rtnetlink",
+          "version": "v1.4.1"
+        },
+        {
+          "path": "github.com/klauspost/compress",
+          "version": "v1.20.2"
+        },
+        {
+          "path": "github.com/klauspost/cpuid/v2",
+          "version": "v2.3.0"
+        },
+        {
+          "path": "github.com/koron/go-ssdp",
+          "version": "v0.0.4"
+        },
+        {
+          "path": "github.com/leodido/go-urn",
+          "version": "v1.4.0"
+        },
+        {
+          "path": "github.com/lib/pq",
+          "version": "v1.10.9"
+        },
+        {
+          "path": "github.com/libdns/libdns",
+          "version": "v1.1.1"
+        },
+        {
+          "path": "github.com/libp2p/go-nat",
+          "version": "v1.0.1-0.20250821073202-01afc089f138"
+        },
+        {
+          "path": "github.com/libp2p/go-netroute",
+          "version": "v0.2.1"
+        },
+        {
+          "path": "github.com/logrusorgru/aurora",
+          "version": "v2.0.3+incompatible"
+        },
+        {
+          "path": "github.com/mattn/go-runewidth",
+          "version": "v0.0.27"
+        },
+        {
+          "path": "github.com/mdlayher/netlink",
+          "version": "v1.11.2"
+        },
+        {
+          "path": "github.com/mdlayher/socket",
+          "version": "v0.6.0"
+        },
+        {
+          "path": "../utls-lx",
+          "version": "(devel)"
+        },
+        {
+          "path": "github.com/mholt/acmez/v3",
+          "version": "v3.1.6"
+        },
+        {
+          "path": "github.com/miekg/dns",
+          "version": "v1.1.72"
+        },
+        {
+          "path": "github.com/oschwald/maxminddb-golang",
+          "version": "v1.13.1"
+        },
+        {
+          "path": "github.com/panjf2000/ants/v2",
+          "version": "v2.12.0"
+        },
+        {
+          "path": "github.com/pierrec/lz4/v4",
+          "version": "v4.1.26"
+        },
+        {
+          "path": "github.com/pires/go-proxyproto",
+          "version": "v0.11.0"
+        },
+        {
+          "path": "github.com/quic-go/qpack",
+          "version": "v0.6.0"
+        },
+        {
+          "path": "github.com/quic-go/quic-go",
+          "version": "v0.60.0"
+        },
+        {
+          "path": "github.com/redis/go-redis/v9",
+          "version": "v9.8.0"
+        },
+        {
+          "path": "github.com/remyoudompheng/bigfft",
+          "version": "v0.0.0-20230129092748-24d4a6f8daec"
+        },
+        {
+          "path": "github.com/sagernet/bbolt",
+          "version": "v0.0.0-20261124060517-2ab7bd6d2bff"
+        },
+        {
+          "path": "github.com/sagernet/cors",
+          "version": "v1.2.1"
+        },
+        {
+          "path": "github.com/sagernet/fswatch",
+          "version": "v0.1.2"
+        },
+        {
+          "path": "github.com/sagernet/gvisor",
+          "version": "v0.0.0-20260727.0-sing-box-mod.1"
+        },
+        {
+          "path": "github.com/sagernet/netlink",
+          "version": "v0.0.0-20261125120807-b006b90aa077"
+        },
+        {
+          "path": "github.com/sagernet/nftables",
+          "version": "v0.3.0-mod.4.0.20261114074246-0b310c3e010b"
+        },
+        {
+          "path": "github.com/sagernet/quic-go",
+          "version": "v0.61.0-sing-box-mod.15"
+        },
+        {
+          "path": "github.com/shtorm-7/sing",
+          "version": "v0.9.7-extended-1.2.2"
+        },
+        {
+          "path": "github.com/shtorm-7/sing-mux",
+          "version": "v0.3.10-extended-1.1.1"
+        },
+        {
+          "path": "github.com/sagernet/sing-quic",
+          "version": "v0.7.2-0.20261126024618-6fa4bb84d0bd"
+        },
+        {
+          "path": "github.com/sagernet/sing-shadowsocks",
+          "version": "v0.2.9-0.20260929204512-65740e0f0e3e"
+        },
+        {
+          "path": "github.com/sagernet/sing-shadowsocks2",
+          "version": "v0.2.2-0.20261110092058-52ade8ab7e95"
+        },
+        {
+          "path": "github.com/sagernet/sing-shadowtls",
+          "version": "v0.2.2-0.20261125124310-5028b2558ebf"
+        },
+        {
+          "path": "github.com/sagernet/sing-snell",
+          "version": "v0.0.0-20261125120456-6dfe590430a8"
+        },
+        {
+          "path": "../sing-tun-nf",
+          "version": "(devel)"
+        },
+        {
+          "path": "github.com/shtorm-7/sing-vmess",
+          "version": "v0.2.9-extended-1.0.2"
+        },
+        {
+          "path": "github.com/sagernet/smux",
+          "version": "v1.5.50-sing-box-mod.1"
+        },
+        {
+          "path": "../wireguard-nf",
+          "version": "(devel)"
+        },
+        {
+          "path": "github.com/sagernet/ws",
+          "version": "v0.0.0-20231204124109-acfe8907c854"
+        },
+        {
+          "path": "github.com/shtorm-7/go-cache/v2",
+          "version": "v2.1.0-extended-1.2.0"
+        },
+        {
+          "path": "github.com/shtorm-7/rmux",
+          "version": "v1.0.1"
+        },
+        {
+          "path": "github.com/shtorm-7/workerpool",
+          "version": "v0.5.0"
+        },
+        {
+          "path": "github.com/spf13/cobra",
+          "version": "v1.10.2"
+        },
+        {
+          "path": "github.com/spf13/pflag",
+          "version": "v1.0.10"
+        },
+        {
+          "path": "github.com/tylertreat/BoomFilters",
+          "version": "v0.0.0-20251117164519-53813c36cc1b"
+        },
+        {
+          "path": "github.com/u-root/uio",
+          "version": "v0.0.0-20240224005618-d2acac8f3701"
+        },
+        {
+          "path": "github.com/vishvananda/netns",
+          "version": "v0.0.5"
+        },
+        {
+          "path": "github.com/yosida95/uritemplate/v3",
+          "version": "v3.0.2"
+        },
+        {
+          "path": "github.com/zeebo/blake3",
+          "version": "v0.2.4"
+        },
+        {
+          "path": "go.uber.org/multierr",
+          "version": "v1.11.0"
+        },
+        {
+          "path": "go.uber.org/zap",
+          "version": "v1.28.0"
+        },
+        {
+          "path": "go.uber.org/zap/exp",
+          "version": "v0.3.0"
+        },
+        {
+          "path": "go4.org/netipx",
+          "version": "v0.0.0-20231129151722-fdeea329fbba"
+        },
+        {
+          "path": "golang.org/x/crypto",
+          "version": "v0.60.0"
+        },
+        {
+          "path": "golang.org/x/exp",
+          "version": "v0.0.0-20260410095643-746e56fc9e2f"
+        },
+        {
+          "path": "golang.org/x/mod",
+          "version": "v0.42.0"
+        },
+        {
+          "path": "golang.org/x/net",
+          "version": "v0.64.0"
+        },
+        {
+          "path": "golang.org/x/sync",
+          "version": "v0.25.0"
+        },
+        {
+          "path": "golang.org/x/sys",
+          "version": "v0.50.0"
+        },
+        {
+          "path": "golang.org/x/term",
+          "version": "v0.48.0"
+        },
+        {
+          "path": "golang.org/x/text",
+          "version": "v0.44.0"
+        },
+        {
+          "path": "golang.org/x/time",
+          "version": "v0.15.0"
+        },
+        {
+          "path": "golang.zx2c4.com/wireguard/wgctrl",
+          "version": "v0.0.0-20241231184526-a9ab2273dd10"
+        },
+        {
+          "path": "google.golang.org/genproto/googleapis/rpc",
+          "version": "v0.0.0-20260526163538-3dc84a4a5aaa"
+        },
+        {
+          "path": "google.golang.org/grpc",
+          "version": "v1.83.2"
+        },
+        {
+          "path": "google.golang.org/protobuf",
+          "version": "v1.36.11"
+        },
+        {
+          "path": "gopkg.in/yaml.v3",
+          "version": "v3.0.1"
+        },
+        {
+          "path": "lukechampine.com/blake3",
+          "version": "v1.3.0"
+        },
+        {
+          "path": "modernc.org/libc",
+          "version": "v1.72.0"
+        },
+        {
+          "path": "modernc.org/mathutil",
+          "version": "v1.7.1"
+        },
+        {
+          "path": "modernc.org/memory",
+          "version": "v1.11.0"
+        },
+        {
+          "path": "modernc.org/sqlite",
+          "version": "v1.50.0"
+        },
+        {
+          "path": "stdlib",
+          "version": "go1.26.12"
+        }
+      ],
+      "roots": [
+        "github.com/sagernet/sing-box"
+      ]
+    }
+  }
+}

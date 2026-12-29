@@ -1,0 +1,104 @@
+commit,subject,files,source_files,source_tests,source_other_paths
+fb8ba43f3283f8e8eb08910fbe2ec59f3fefab81,S38: bound idle TCP half-closes and coordinate relay and tracked socket cleanup,3,3,1,source/sing-box/route/conn.go source/sing-box/route/nf_tcp_relay.go
+f1c810156452a87e8c48becb648f2fedf8822b25,S38: cancel gVisor TCP waiters and deadlines exactly once on close,2,2,1,source/sing-tun-nf/stack_gvisor_tcp_conn.go
+55a1278578b03719faf5cf153d292e654b5e504c,"S38: compact forward, reverse and TCP NAT maps after bursts",5,5,1,source/sing-tun-nf/flow_dispatch.go source/sing-tun-nf/flow_nat.go source/sing-tun-nf/nf_compact.go source/sing-tun-nf/stack_system_nat.go
+60904a963bf384cd02c507555daf62b06519fc5a,S38: run LX branch race regressions in a loopback-only namespace,2,0,0,
+3ead07cc28b92882faa43bc54f5dfeb5562800d8,S38: document TCP lifecycle evidence and upstream compatibility in Russian,2,0,0,
+bcc1483a5871d1812a139315b856d3229d63481b,S39: opt in to deferred WireGuard client startup without idle eviction,8,7,1,source/sing-box/option/wireguard.go source/sing-box/protocol/wireguard/endpoint.go source/sing-box/transport/wireguard/endpoint.go source/sing-box/transport/wireguard/endpoint_options.go source/sing-box/transport/wireguard/nf_lazy.go source/sing-box/transport/wireguard/port.go
+434a3523b8ca7a5a50f121ced3be43e05a7ecba9,"S39: record measurements, scope and verification in Russian",1,0,0,
+59692ebd8f55ade17fe188857faa7eb9dddf355c,S40: reuse bounded WireGuard L3 packet metadata without retaining payloads,4,3,1,source/sing-box/transport/wireguard/nf_packet_batch.go source/sing-box/transport/wireguard/port.go
+5e00fe058865cf5d73c40efa44c0dba90502dfa2,"S40: record measurements, scope and verification in Russian",1,0,0,
+9f2a5479c39fb19c9bfdbae0de554015a13ad492,S41: isolate WireGuard ClientBind generations and discard canceled socket opens,3,2,1,source/sing-box/transport/wireguard/client_bind.go
+c8f23e8960a7a0285f61c0e0322efc0c8081833f,"S41: record measurements, scope and verification in Russian",1,0,0,
+8dde40f2dc823cf16c264d6e71f2439d5376d6b8,S42: opt in to per-connection URLTest round robin and sticky pools,10,9,2,source/sing-box/daemon/started_service.go source/sing-box/option/group.go source/sing-box/protocol/group/nf_url_balance.go source/sing-box/protocol/group/urltest.go source/sing-box/protocol/wireguard/nf_lazy.go source/sing-box/route/route.go source/sing-box/transport/wireguard/nf_lazy.go
+f4b11112d39296efd1c0e6d3a804547b92b02261,"S42: record measurements, scope and verification in Russian",1,0,0,
+7f3d91a8100fc8071e9ae72977469d766505dda1,S43: release HTTP/2 CONNECT streams on rejection and outer shutdown,4,3,1,source/sing-box/transport/masque/client_h2.go source/sing-box/transport/masque/nf_h2_close.go
+6fe0ea229bb0f98d1660d9d16fbe8cf022d4ac3e,"S43: record measurements, scope and verification in Russian",1,0,0,
+2baa9ccf6853fa5e97162214c07d54ad9a254454,"S44: account for pending dials, client sockets and WireGuard lower hops",11,11,2,source/sing-box/option/wireguard.go source/sing-box/protocol/wireguard/endpoint.go source/sing-box/protocol/wireguard/nf_owners.go source/sing-box/transport/wireguard/device_stack_gonet.go source/sing-box/transport/wireguard/endpoint.go source/sing-box/transport/wireguard/endpoint_options.go source/sing-box/transport/wireguard/nf_lazy.go source/sing-box/transport/wireguard/nf_sessions.go source/sing-box/transport/wireguard/port.go
+553fe8092b4839d73116a7aff009fddec3378d7a,S45: suspend idle client devices and resume synchronously on demand,10,10,1,source/sing-box/option/wireguard.go source/sing-box/protocol/wireguard/endpoint.go source/sing-box/transport/wireguard/device_stack.go source/sing-box/transport/wireguard/endpoint.go source/sing-box/transport/wireguard/endpoint_options.go source/sing-box/transport/wireguard/nf_idle.go source/sing-box/transport/wireguard/nf_lazy.go source/sing-box/transport/wireguard/nf_sessions.go source/sing-box/transport/wireguard/port.go
+adfc7ef9444c8286857022640ed2779887025924,"S46: tear down idle userspace stacks, drain queues and rebuild on first traffic",11,11,2,source/sing-box/option/wireguard.go source/sing-box/protocol/wireguard/endpoint.go source/sing-box/transport/wireguard/device_stack.go source/sing-box/transport/wireguard/endpoint.go source/sing-box/transport/wireguard/endpoint_options.go source/sing-box/transport/wireguard/nf_idle.go source/sing-box/transport/wireguard/nf_sessions.go source/sing-box/transport/wireguard/nf_teardown.go source/sing-box/transport/wireguard/port.go
+d7e7ebcf7800b6777feff974082b12af8f0b2b39,S47: enforce per-box managed WireGuard limits and reclaim only suspended clients,7,7,1,source/sing-box/box.go source/sing-box/common/wgbudget/pool.go source/sing-box/option/experimental.go source/sing-box/transport/wireguard/nf_idle.go source/sing-box/transport/wireguard/nf_sessions.go source/sing-box/transport/wireguard/nf_teardown.go
+c92cbf2f75c2bf9f617402140cef314792cb37c6,"CI: verify S38-S47 together, check client admission and cross-build NF Core",2,0,0,
+0609964622b08a488d9a388ced006e82147b8c7c,"S44-S47: document ownership, lifecycle limits, measurements and CI in Russian",1,0,0,
+d58ee8f8c860aeb5d2b5d8884f61585b909f9e2d,S48: retry only unsent GSO datagrams and reuse the touched UDP batch prefix,6,6,2,source/wireguard-nf/conn/bind_std.go source/wireguard-nf/conn/errors_default.go source/wireguard-nf/conn/errors_linux.go source/wireguard-nf/conn/nf_datagrams.go
+85011cb27910e27dea428ca28720a9835f3da60a,S48: join WireGuard stack delivery before detaching the NIC,2,2,1,source/sing-box/transport/wireguard/device_stack.go
+d217f42d37a6a5e5ab9dba1d9f7ebc8670adf783,"S49: manage direct MASQUE CONNECT-IP ownership, suspend, teardown and restart",11,11,2,source/sing-box/adapter/outbound/nf_owners.go source/sing-box/option/masque.go source/sing-box/protocol/masque/nf_lifecycle.go source/sing-box/protocol/masque/outbound.go source/sing-box/protocol/wireguard/nf_owners.go source/sing-box/transport/masque/device_stack.go source/sing-box/transport/masque/nf_managed.go source/sing-box/transport/masque/nf_retire.go source/sing-box/transport/masque/tunnel.go
+290a85e03ae91d7956e33ee82aca564f9b541d89,S50: isolate gofmt of legacy stack and tunnel files from lifecycle changes,2,2,0,source/sing-box/transport/masque/tunnel.go source/sing-box/transport/wireguard/device_stack.go
+4edeaa5c89ddbdca42b270844be35a25f500a025,"S50: exercise repeated tunnel lifetimes, descriptor cleanup and CLI compatibility",3,2,2,
+0ea07f8e3f870e0c8d3fb9207b4f32957cc76d25,"S50: consolidate offline Go CI, race, optional protocols and cross-builds",4,0,0,
+d3c4ac2cc36f71616e82d60ef1ba4475d2db1b47,S50: give Auto Select an isolated loopback route and TLS tests a verified local peer,3,1,1,
+d6961d729f4b6c9b51c83345f051c15cd74e19f3,S50: cover root-only loopback and file ownership tests in isolated CI,3,0,0,
+b9b0a01fc112f4e933c4da79efd8486de6716cee,S50: enable datagram ICMP only in the ping fixture namespace and verify all subtests,2,0,0,
+919512ac5b9cfbd21c5654b5a4628916c68c668b,"S48-S50: document UDP, MASQUE, resource measurements and the LX compatibility matrix in Russian",1,0,0,
+beb309276cf62cf6992cc264731a56bd812e0689,S50.1: isolate timer and weak-reference probes from the plain MASQUE memory workload,5,0,0,
+e35619a63241d44ba012b2c688ae1f0178bf0775,S50.1: own HTTP/2 liveness until MASQUE close and account for the sole CONNECT,3,3,1,source/sing-box/transport/masque/client_h2.go source/sing-box/transport/masque/nf_h2_health.go
+ff20dad9a234e212e6df4b26e56e051862c1c674,S50.1: require all three liveness and retention regressions in each race pass,1,0,0,
+cef3900670fa61084cdd1f2cd1089f9cf3517c77,"S50.1: publish the Russian analysis, controlled profiles, raw samples and memory chart",12,0,0,
+5ecfe93175820acb87fd8fd28fb60da66db85527,S51: reproduce canceled DNS checkout and duplicate close after reset,1,1,1,
+98082393f24332dfc63d511804a55612787e5a8f,S51: reject canceled DNS borrowers and close each pool entry once,1,1,0,source/sing-box/dns/transport/conn_pool.go
+b1bd8c3f22f0690b9d4cdf2c8edb402a2e44c939,S52: reproduce truncated gRPC frames and retained XHTTP uploads,2,2,2,
+ffb62a499255de438f17bd678b9bf29538a0dbbe,S52: account for partial gRPC Lite frames and recycle the send buffer,1,1,0,source/sing-box/transport/v2raygrpclite/conn.go
+bbb7df9a4c967da321f4f957b1d637f315a854cf,S52: release XHTTP reassembly data and join outstanding upload senders on close,1,1,0,source/sing-box/transport/v2rayxhttp/upload_queue.go
+0caecddc1e2465028ec9c08c4d583aaf5da4b4cb,"S53: exercise authenticated local QUIC streams, datagrams, cancellation and reset",1,1,1,
+77971f6e30d2d393bd0f9eeab69134a626ba2c10,S53: reject pre-canceled TCP and UDP requests before QUIC session reuse,3,3,0,source/sing-box/protocol/hysteria/outbound.go source/sing-box/protocol/hysteria2/outbound.go source/sing-box/protocol/tuic/outbound.go
+c26bde6625562db81e5dccb818202cf96cbe0f9b,"S53: reproduce blocked V2Ray QUIC setup, reset and canceled waiter",1,1,1,
+2d52134934ac3a4e7e6246bae7cb1c12510272b6,S53: cancel stalled V2Ray QUIC setup and release the UDP socket once,1,1,0,source/sing-box/transport/v2rayquic/client.go
+a7fefc63dc405cdd62a6efe99d5606dca4c67035,"S52 S54: verify V2Ray transports, lightweight proxies, datagrams and canceled reuse",1,1,1,
+f062c6056a4507cbe2bd033a61deb6aa8e5b34b5,S54: respect canceled requests before borrowing an idle AnyTLS session,1,1,0,source/sing-box/protocol/anytls/outbound.go
+a1444437c523b6411b526f6b76c3b8e13fbd95aa,S55: reproduce stale SSH clients and test local proxy authentication,2,2,2,
+9eb208e39fd1f2305f01c7c3832466de6c02b197,"S55: serialize SSH publication, cancel resets and detach stale clients",1,1,0,source/sing-box/protocol/ssh/outbound.go
+f896c1a987c1ba8aa2fa5265d7d21d41cf2a72e7,"S56: demonstrate incomplete Bond setup, leaked Failover requests, replay drift and blocked shutdown",2,2,2,
+e2d5ce78c3877fc576cd453f63c5922d1954ea13,S56: check Failover recovery after a truncated frame,1,1,1,
+96958e1a9ebf21e698644d853b0aa9de45cd0305,"S56: validate Bond membership, prevent ratio overflow and abort incomplete setup",3,3,0,source/sing-box/protocol/bond/inbound.go source/sing-box/protocol/bond/outbound.go source/sing-box/protocol/bond/protocol.go
+5afa5a15c2314c50e92d7331555e1f9a20add81e,S56: bound Failover shutdown and replay complete frames across reconnects,5,5,0,source/sing-box/protocol/failover/conn.go source/sing-box/protocol/failover/inbound.go source/sing-box/protocol/failover/outbound.go source/sing-box/protocol/failover/protocol.go source/sing-box/protocol/failover/strategy.go
+6640e4d4ede60bca2b823e3c2400d5208a0478d6,S57: measure local relay workloads and separate idle pools from box shutdown,1,1,1,
+132984c95454afb1db166311698308900c17ce47,"S57: require S51–S57 under race, exercise extra build tags and report native stream counters",1,0,0,
+8629c9c4b3a47fa74c57072ce0c5958e99d00845,S52: reproduce hanging full gRPC setup on Auto Select cancellation and reset,1,1,1,
+52587519f00751c0e28a13a18c184cf70a501094,S52: propagate probe cancellation and reset through blocking full gRPC setup,1,1,0,source/sing-box/transport/v2raygrpc/client.go
+3f36222815b1fb352cc55b01aca576290be4506e,S57: exercise full gRPC cancellation in repeated race tests,1,0,0,
+0bfaf083c28d566bf6cbed8c06e0ec6e091559fe,S54 S57: cover all three ShadowTLS versions with a verified loopback TLS server,2,2,2,
+fdbc09f9381e51d2bf3f69a3bf9dc0d9f48eed00,"S57: document protocol coverage, resource profiles and reproducible comparisons in Russian",6,0,0,
+ba794829e2a7974ab2f2734ade66cfbbe3e9958c,"S57.2: observe real Mieru replay generations, metric histories and post-close resources",4,0,0,
+dec19b8d047d33a3ee9dd2e9f0a2dfa29b5f4487,"S57.2: expose live clients after close, stalled setup and missing Mieru startup rollback",1,1,1,
+bea1f6dd7b39d68ee265a4654e5d0fc4e59758a7,S57.2: count surviving Mieru mux workers after ten complete box restarts,1,1,1,
+3f716a8bd8e7d5c0cbc88f2cf51738ded092e620,"S57.2: stop the owned Mieru mux, cancel pending dials and roll back partial server startup",2,2,0,source/sing-box/protocol/mieru/inbound.go source/sing-box/protocol/mieru/outbound.go
+8171729d90ba54a154587cdc96a772bdc229a530,S57.2: check handshake error cleanup and profile sustained traffic across replay rotations,3,1,1,
+36dfa89d7cbe13adf5725d9eedf70d4eb5326c1a,S57.1: verify sustained concurrent gRPC Lite streams and benchmark shared allocation,3,3,3,
+d1e33dbee35f2d5e9eb7455cf95ad9ea1f05f668,S57.1: isolate partial write accounting and pool recycling with balanced paired runs,2,0,0,
+caa1feed0b93227a38097cdbae599d69e23f3cc1,CI: require S57.1 and S57.2 regressions and include Mieru in both race suites,1,0,0,
+fb154c1a72255360b3f5cc53b27343e63502106a,S57.1: separate profile logs from throughput trials and report cumulative stack samples,2,0,0,
+c248d8477d1b0aa3cad27263450184127fd214f1,"S57.1 S57.2: document paired gRPC profiles, Mieru replay rotations and shutdown measurements",12,0,0,
+58dae143d22884b9bd0f43b2ede7d9b0131e7070,S58: observe live Mieru pools through idle expiry and hold active and quiet TCP and UDP sessions,2,2,2,
+93d08b42769d6061253c6af4dc458de952413e3a,S59: reproduce DNS response policy collisions and verify bounded negative caching,1,1,1,
+8c6762677e0e2529aa092d265a5728ca0fad3e99,S59: isolate transformed DNS answers in RAM and bypass incompatible cache policies,1,1,0,source/sing-box/dns/client.go
+102d3316b409cafb85345f608ae02045a9477abd,"S59: exercise six local DNS transports, network reset, cancellation, FakeIP and legacy store boundaries",2,2,2,
+1baf889a5234bd2a59ae6730754e2d95e9d86c04,S60: measure ordered routing with large domain and CIDR tables and compare to pinned matcher,2,2,2,
+1d41c2920b8a683975b8fd310814cf52f5002f49,S60: require unchanged descriptions for singleton matchers,1,1,1,
+9ece5bd726d553b6fdb43381f254dcfdee0ab415,S60: compare a single literal domain directly while retaining trie semantics for sets and suffixes,1,1,0,source/sing-box/route/rule/rule_item_domain.go
+2c851ce1d55cf6226f498d884fc373e9c2aa28c6,"S61: switch isolated veth routes and exercise transport resets, outages and netem with real echo traffic",2,1,1,
+10988b27ca88afdb8a7af61b3029515ce37ad2c8,S62: verify registered protocol configuration round trips and known JSON limits,1,1,1,
+740451288c9e5b04383a31f6e69cfc7ceaee7aef,S63: exercise simultaneous stream lifetimes and sample idle HTTP/2 buffers across GC boundaries,2,2,2,
+ded01b376f837ccad22bdf7d9419347271d4df52,CI: require S58 through S63 under race and run isolated veth and netem recovery matrix,2,0,0,
+eea2e05c2604380b01922ee71f9d78ec60962071,S58: reproduce a late Mieru segment read superseding the TCP underlay close deadline,1,1,1,
+b26aff883cd241c9a7392caef6d0b6d44a5acbfd,S58: fence segment read timeouts after Mieru interrupts a closing TCP underlay,1,1,0,source/sing-box/protocol/mieru/outbound.go
+299f10e81d2bf6904917946e7a95c61a578b56c1,S58: verify normal and reset deadlines and packet dialer isolation,1,1,1,
+283ece2726ded83e237a0b21b70d9e22a9dc192f,S60: measure HTTP sniffing with ordered nested AND and OR groups,1,1,1,
+80f9bc4ce73bbbd83a669278c17df854c050c416,S61: exercise the WireGuard client UDP bind across isolated interface failover and loss,2,1,1,
+088173b5e970e830efd6caf63222c0995911f472,CI: require Mieru shutdown and nested HTTP checks and report per-stage recovery results,1,0,0,
+7e6acf9e6958cc34533ce78f28b6a29be7d3bf04,"S59: reproduce cached DNS answers crossing recursion, AD and EDNS size boundaries",1,1,1,
+4a1b0a7e24c964eaed0f87f06ce7372449644eba,"S59: partition RAM lookups and waiters by RD, AD and UDP size without changing disk keys",1,1,0,source/sing-box/dns/client.go
+1486c02d4a0f082514884694cd34f9aa685030e0,S59: check EDNS sizing across repeated lookups and incompatible disk stores,1,1,1,
+a8e1f204204e3459d3140ee27ff7cb8d5c036839,CI: require DNS flag regressions and retain all phases and release failures in annotations,1,0,0,
+bd55dde6a8daed1d056f7358a4274c4d1cdf8862,"S58–S63: archive raw measurements, pprof snapshots and reproducible test overlays",123,0,0,
+039c0d9baaa152e9d2d36b60a9c8d64b7ca6a111,"S58–S63: document verified fixes, measurement limits and remaining acceptance work in Russian",1,0,0,
+1f7dae0068712a05744ac6d643a91dc8be047009,S63.1: measure MASQUE release latency and verify the concurrent HTTP/2 close graph,2,2,2,
+4018aa0db525e6eeb4c2c3c08ff00cd23ee06cd8,S64: reproduce credential exposure using rejected synthetic keys and local-only peers,4,4,4,
+82866f0747a001db5502c97a1eb38b7e685e579f,"S64: keep API credentials, proxy passwords and VK authorization payloads out of diagnostics",6,6,0,source/sing-box/protocol/tor/outbound.go source/sing-box/service/ccm/service.go source/sing-box/service/ocm/service.go source/sing-box/transport/call/vk/api.go source/sing-box/transport/call/vk/creator.go source/sing-box/transport/call/vk/joiner.go
+f27336d66ca5115c5857a51d1f44bf0a8616b530,S64: reconcile offline Go and GHSA ranges with the declared modules and linked CLI,1,0,0,
+c05ecce0da8cb2e10d5d643c396a7145a49023a0,S65: compare opt-in PGO with fresh mixed protocol workloads and local CLI lifetimes,9,6,5,source/sing-box/internal/nfbench/lab_linux.go
+2eb7efc89b2a82715233002d1d352a6360e28775,"CI: require concurrent H2 release, credential regressions and all nine opt-in workload checks",1,0,0,
+0e00568dacb94342a343e969cf9801386d3f209d,S63.1: reproduce a stopped health timer retaining the closed TLS owner,1,1,1,
+960314e66cd809604bfd21f85e73dae1a8f226a7,S63.1: detach the HTTP/2 session when stopping the MASQUE health timer,2,2,1,source/sing-box/transport/masque/nf_h2_health.go
+47ae18fe264a7a986b25960232d78d7fd4a673e5,CI: require three successful stopped timer ownership regressions,1,0,0,
+d113920f201f7e711258280231cd73645d7aa2c9,"S63.1–S65: archive release diagnostics, advisory evidence and paired Linux profiles",90,0,0,
+6beebd718b9ea81abbaa695e550d4c579413768c,"S63.1–S65: document MASQUE ownership, component exposure, PGO results and acceptance limits",1,0,0,
