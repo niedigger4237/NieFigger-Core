@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"github.com/sagernet/sing-box/adapter"
-	"github.com/sagernet/sing-box/adapter/outbound"
+	outboundpkg "github.com/sagernet/sing-box/adapter/outbound"
 	"github.com/sagernet/sing-box/common/cloudflare"
 	"github.com/sagernet/sing-box/common/congestion"
 	"github.com/sagernet/sing-box/common/dialer"
@@ -30,8 +30,8 @@ import (
 	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
 )
 
-func RegisterOutbound(registry *outbound.Registry) {
-	outbound.Register[option.MASQUEOutboundOptions](registry, C.TypeMASQUE, NewOutbound)
+func RegisterOutbound(registry *outboundpkg.Registry) {
+	outboundpkg.Register[option.MASQUEOutboundOptions](registry, C.TypeMASQUE, NewOutbound)
 }
 
 type tunnelClient interface {
@@ -40,7 +40,7 @@ type tunnelClient interface {
 }
 
 type Outbound struct {
-	outbound.Adapter
+	outboundpkg.Adapter
 	ctx          context.Context
 	dnsRouter    adapter.DNSRouter
 	logger       logger.ContextLogger
@@ -48,7 +48,7 @@ type Outbound struct {
 	static       *Config
 	client       tunnelClient
 	startHandler func(context.Context)
-	startOnce sync.Once
+	startOnce    sync.Once
 
 	await chan struct{}
 }
@@ -71,6 +71,9 @@ func masqueServerName(options option.MASQUEOutboundOptions) string {
 }
 
 func NewOutbound(ctx context.Context, router adapter.Router, logger log.ContextLogger, tag string, options option.MASQUEOutboundOptions) (adapter.Outbound, error) {
+	if err := validateLifecycle(options); err != nil {
+		return nil, err
+	}
 	if err := validateAutoHTTP2(options); err != nil {
 		return nil, err
 	}
@@ -83,7 +86,7 @@ func NewOutbound(ctx context.Context, router adapter.Router, logger log.ContextL
 		networks = []string{N.NetworkTCP}
 	}
 	outbound := &Outbound{
-		Adapter:   outbound.NewAdapterWithDialerOptions(C.TypeMASQUE, tag, networks, options.DialerOptions),
+		Adapter:   outboundpkg.NewAdapterWithDialerOptions(C.TypeMASQUE, tag, networks, options.DialerOptions),
 		ctx:       ctx,
 		dnsRouter: service.FromContext[adapter.DNSRouter](ctx),
 		logger:    logger,
@@ -199,44 +202,41 @@ func NewOutbound(ctx context.Context, router adapter.Router, logger log.ContextL
 			logger.ErrorContext(ctx, err)
 			return
 		}
-		tunnel, err := masque.NewTunnel(
-			ctx,
-			logger,
-			masque.TunnelOptions{
-				System: options.System,
-				Name:   options.Name,
-				CreateDialer: func(interfaceName string) N.Dialer {
-					return common.Must1(dialer.NewDefault(ctx, option.DialerOptions{
-						AbstractDialerOptions: option.AbstractDialerOptions{
-							BindInterface: interfaceName,
-						},
-					}))
-				},
-				Dialer: outboundDialer,
-				Address:               addresses,
-				AllowedAddress:       options.AllowedIPs,
-				Endpoint:             endpoint,
-				TLSConfig:            tlsConfig,
-				UseHTTP2:             options.UseHTTP2,
-				HTTP2Fallback:        autoHTTP2Endpoint(options),
-				UDPTimeout:           udpTimeout,
-				UDPKeepalivePeriod:   udpKeepalivePeriod,
-				UDPInitialPacketSize: options.UDPInitialPacketSize,
-				ReconnectDelay:       options.ReconnectDelay.Build(),
-				HandshakeTimeout:     time.Duration(options.HandshakeTimeout),
-				CongestionControl:    congestionControl,
+		tunnelOptions := masque.TunnelOptions{
+			System: options.System,
+			Name:   options.Name,
+			CreateDialer: func(interfaceName string) N.Dialer {
+				return common.Must1(dialer.NewDefault(ctx, option.DialerOptions{
+					AbstractDialerOptions: option.AbstractDialerOptions{
+						BindInterface: interfaceName,
+					},
+				}))
 			},
-		)
+			Dialer:               outboundDialer,
+			Address:              addresses,
+			AllowedAddress:       options.AllowedIPs,
+			Endpoint:             endpoint,
+			TLSConfig:            tlsConfig,
+			UseHTTP2:             options.UseHTTP2,
+			HTTP2Fallback:        autoHTTP2Endpoint(options),
+			UDPTimeout:           udpTimeout,
+			UDPKeepalivePeriod:   udpKeepalivePeriod,
+			UDPInitialPacketSize: options.UDPInitialPacketSize,
+			ReconnectDelay:       options.ReconnectDelay.Build(),
+			HandshakeTimeout:     time.Duration(options.HandshakeTimeout),
+			CongestionControl:    congestionControl,
+		}
+		if options.NFManagedClient {
+			outbound.client, err = masque.NewManagedClient(ctx, logger, tunnelOptions,
+				time.Duration(options.NFIdleSuspend), time.Duration(options.NFIdleTeardown),
+				outboundpkg.ChainOwnersFromContext(ctx, tag))
+		} else {
+			outbound.client, err = masque.OpenTunnel(ctx, logger, tunnelOptions)
+		}
 		if err != nil {
+			outbound.client = nil
 			logger.ErrorContext(ctx, err)
-			return
 		}
-		if err = tunnel.Start(true); err != nil {
-			_ = tunnel.Close()
-			logger.ErrorContext(ctx, err)
-			return
-		}
-		outbound.client = tunnel
 	}
 	return outbound, nil
 }
@@ -336,6 +336,14 @@ func (w *Outbound) DialContext(ctx context.Context, network string, destination 
 		w.logger.InfoContext(ctx, "outbound packet connection to ", destination)
 	}
 	if destination.IsDomain() {
+		if client, ok := w.client.(*masque.ManagedClient); ok {
+			reserved, finish, err := client.BeginLookup(ctx)
+			if err != nil {
+				return nil, err
+			}
+			defer finish()
+			ctx = reserved
+		}
 		destinationAddresses, err := w.dnsRouter.Lookup(ctx, destination.Fqdn, adapter.DNSQueryOptions{})
 		if err != nil {
 			return nil, err
@@ -353,6 +361,14 @@ func (w *Outbound) ListenPacketWithDestination(ctx context.Context, destination 
 	}
 	w.logger.InfoContext(ctx, "outbound packet connection to ", destination)
 	if destination.IsDomain() {
+		if client, ok := w.client.(*masque.ManagedClient); ok {
+			reserved, finish, err := client.BeginLookup(ctx)
+			if err != nil {
+				return nil, netip.Addr{}, err
+			}
+			defer finish()
+			ctx = reserved
+		}
 		destinationAddresses, err := w.dnsRouter.Lookup(ctx, destination.Fqdn, adapter.DNSQueryOptions{})
 		if err != nil {
 			return nil, netip.Addr{}, err
@@ -424,8 +440,8 @@ func (w *Outbound) loadConfig(ctx context.Context) (*Config, error) {
 		}
 		cacheFile.SaveMASQUEConfig(w.Tag(), &adapter.SavedBinary{
 			LastUpdated: time.Now(),
-			Content: content,
-			LastEtag: "",
+			Content:     content,
+			LastEtag:    "",
 		})
 	}
 	return config, nil

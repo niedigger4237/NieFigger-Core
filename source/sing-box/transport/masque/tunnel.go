@@ -51,6 +51,8 @@ type Tunnel struct {
 	workers sync.WaitGroup
 
 	connectMu sync.Mutex
+	retireMu sync.Mutex // serialize detach through outer close, never held over CONNECT
+	paused chan struct{} // stateMu, closed on resume
 	stateMu sync.Mutex
 	session *tunnelSession
 	nextAttempt time.Time
@@ -152,12 +154,7 @@ func (e *Tunnel) Close() error {
 		e.lifecycle.Lock()
 		e.closed=true
 		e.lifecycle.Unlock()
-		e.stateMu.Lock()
-		session:=e.session
-		e.session=nil
-		e.stateMu.Unlock()
-		var sessionErr error
-		if session!=nil{sessionErr=session.close()}
+		sessionErr := e.retire(false)
 		deviceErr:=e.device.Close()
 		e.workers.Wait()
 		e.closeErr=errors.Join(sessionErr,deviceErr)
@@ -168,23 +165,8 @@ func (e *Tunnel) Close() error {
 // ResetNetwork retires only the outer CONNECT session, preserving the inner
 // virtual device. Cancel pending setup and backoff from the old underlay.
 func (e *Tunnel) ResetNetwork() {
-	e.stateMu.Lock()
-	if e.ctx.Err() != nil {
-		e.stateMu.Unlock()
-		return
-	}
-	if e.networkCancel != nil {
-		e.networkCancel()
-	}
-	e.networkCtx, e.networkCancel = nil, nil
-	session := e.session
-	e.session = nil
-	e.setupFailures = 0
-	e.nextAttempt = time.Time{}
-	e.stateMu.Unlock()
-	if session != nil {
-		_ = session.close()
-	}
+	if e.ctx.Err() != nil { return }
+	_ = e.retire(false)
 	e.logger.DebugContext(e.ctx, "MASQUE outer session reset for network change")
 }
 
@@ -248,7 +230,7 @@ func (e *Tunnel) sendPackets(){
 			e.invalidate(session,err)
 			continue
 		}
-		if len(icmp)>0&&e.ctx.Err()==nil{
+		if len(icmp)>0 && e.isCurrent(session) {
 			if _,err=e.device.Write([][]byte{icmp},0);err!=nil&&e.ctx.Err()==nil{
 				e.logger.ErrorContext(e.ctx,"MASQUE device write ICMP: ",err)
 			}
@@ -267,6 +249,7 @@ func (e *Tunnel) receivePackets(){
 			continue
 		}
 		if e.ctx.Err()!=nil{return}
+		if !e.isCurrent(session) { continue }
 		if validateIPPacket(packet)!=nil{continue}
 		if _,err=e.device.Write([][]byte{packet},0);err!=nil{
 			if e.ctx.Err()!=nil||errors.Is(err,net.ErrClosed)||errors.Is(err,os.ErrClosed){return}
@@ -282,13 +265,27 @@ func (e *Tunnel) getSession() (*tunnelSession,error){
 	defer e.connectMu.Unlock()
 	for {
 		if err:=e.ctx.Err();err!=nil{return nil,err}
+		// Never start another CONNECT until the retired socket is closed.
+		e.retireMu.Lock()
 		e.stateMu.Lock()
+		if paused := e.paused; paused != nil {
+			e.stateMu.Unlock()
+			e.retireMu.Unlock()
+			e.connectMu.Unlock()
+			select {
+			case <-paused:
+			case <-e.ctx.Done():
+			}
+			e.connectMu.Lock()
+			continue
+		}
 		if e.networkCtx == nil {
 			e.networkCtx, e.networkCancel = context.WithCancel(e.ctx)
 		}
 		networkCtx := e.networkCtx
 		current,when:=e.session,e.nextAttempt
 		e.stateMu.Unlock()
+		e.retireMu.Unlock()
 		if current!=nil{return current,nil}
 		if delay := time.Until(when); delay > 0 {
 			timer := time.NewTimer(delay)
@@ -349,6 +346,8 @@ func (e *Tunnel) getSession() (*tunnelSession,error){
 }
 
 func (e *Tunnel) invalidate(session *tunnelSession, cause error){
+	e.retireMu.Lock()
+	defer e.retireMu.Unlock()
 	e.stateMu.Lock()
 	if e.session!=session{e.stateMu.Unlock();return}
 	e.session=nil

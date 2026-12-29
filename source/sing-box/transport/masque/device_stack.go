@@ -36,6 +36,8 @@ type stackDevice struct {
 	packetOutbound chan *buf.Buffer
 	done           chan struct{}
 	closeOnce      sync.Once
+	inputAccess    sync.RWMutex
+	outputAccess   sync.RWMutex
 	dispatcher     stack.NetworkDispatcher
 	inet4Address   netip.Addr
 	inet6Address   netip.Addr
@@ -78,6 +80,8 @@ func newStackDevice(options DeviceOptions) (*stackDevice, error) {
 		}
 		gErr := ipStack.AddProtocolAddress(tun.DefaultNIC, protoAddr, stack.AddressProperties{})
 		if gErr != nil {
+			ipStack.Close()
+			ipStack.Wait()
 			return nil, E.New("parse local address ", protoAddr.AddressWithPrefix, ": ", gErr.String())
 		}
 	}
@@ -186,6 +190,12 @@ func (w *stackDevice) Read(bufs [][]byte, sizes []int, offset int) (count int, e
 }
 
 func (w *stackDevice) Write(bufs [][]byte, offset int) (count int, err error) {
+	// A final packet may arrive after Close starts detaching the NIC.
+	w.inputAccess.RLock()
+	defer w.inputAccess.RUnlock()
+	if w.dispatcher == nil {
+		return 0, os.ErrClosed
+	}
 	for _, b := range bufs {
 		b = b[offset:]
 		if len(b) == 0 {
@@ -227,12 +237,28 @@ func (w *stackDevice) Events() <-chan wgTun.Event {
 func (w *stackDevice) Close() error {
 	w.closeOnce.Do(func() {
 		close(w.done)
+		// Release blocked producers before joining in-flight deliveries.
+		(*wireEndpoint)(w).Attach(nil)
 		close(w.events)
 		w.stack.Close()
 		for _, endpoint := range w.stack.CleanupEndpoints() {
 			endpoint.Abort()
 		}
 		w.stack.Wait()
+		// Join producers that were already inside WritePackets when
+		// done closed. Consumers and this drain share queue ownership.
+		w.outputAccess.Lock()
+		defer w.outputAccess.Unlock()
+		for {
+			select {
+			case packet := <-w.outbound:
+				packet.DecRef()
+			case packet := <-w.packetOutbound:
+				packet.Release()
+			default:
+				return
+			}
+		}
 	})
 	return nil
 }
@@ -268,10 +294,14 @@ func (ep *wireEndpoint) Capabilities() stack.LinkEndpointCapabilities {
 }
 
 func (ep *wireEndpoint) Attach(dispatcher stack.NetworkDispatcher) {
+	ep.inputAccess.Lock()
 	ep.dispatcher = dispatcher
+	ep.inputAccess.Unlock()
 }
 
 func (ep *wireEndpoint) IsAttached() bool {
+	ep.inputAccess.RLock()
+	defer ep.inputAccess.RUnlock()
 	return ep.dispatcher != nil
 }
 
@@ -290,11 +320,19 @@ func (ep *wireEndpoint) ParseHeader(ptr *stack.PacketBuffer) bool {
 }
 
 func (ep *wireEndpoint) WritePackets(list stack.PacketBufferList) (int, tcpip.Error) {
-	for _, packetBuffer := range list.AsSlice() {
+	ep.outputAccess.RLock()
+	defer ep.outputAccess.RUnlock()
+	select {
+	case <-ep.done:
+		return 0, &tcpip.ErrClosedForSend{}
+	default:
+	}
+	for i, packetBuffer := range list.AsSlice() {
 		packetBuffer.IncRef()
 		select {
 		case <-ep.done:
-			return 0, &tcpip.ErrClosedForSend{}
+			packetBuffer.DecRef()
+			return i, &tcpip.ErrClosedForSend{}
 		case ep.outbound <- packetBuffer:
 		}
 	}
@@ -305,4 +343,11 @@ func (ep *wireEndpoint) Close() {
 }
 
 func (ep *wireEndpoint) SetOnCloseAction(f func()) {
+}
+
+// An application Close can leave FIN retransmits or queued payloads behind.
+// Reconsider at the next idle deadline instead of cutting them short.
+func (w *stackDevice) idleSafe() bool {
+	return len(w.stack.RegisteredEndpoints()) == 0 && len(w.stack.CleanupEndpoints()) == 0 &&
+		len(w.outbound) == 0 && len(w.packetOutbound) == 0
 }

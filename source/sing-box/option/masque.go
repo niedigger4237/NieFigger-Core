@@ -8,6 +8,9 @@ import (
 
 type MASQUEOutboundOptions struct {
 	DialerOptions
+	NFManagedClient      bool                             `json:"nf_managed_client,omitempty"`
+	NFIdleSuspend        badoption.Duration               `json:"nf_idle_suspend,omitempty"`
+	NFIdleTeardown       badoption.Duration               `json:"nf_idle_teardown,omitempty"`
 	System               bool                             `json:"system,omitempty"`
 	Name                 string                           `json:"name,omitempty"`
 	AllowedIPs           badoption.Listable[netip.Prefix] `json:"allowed_ips,omitempty"`
@@ -18,7 +21,7 @@ type MASQUEOutboundOptions struct {
 	UseL4Proxy           bool                             `json:"use_l4_proxy,omitempty"`
 	UseIPv6              bool                             `json:"use_ipv6,omitempty"`
 	Profile              CloudflareProfile                `json:"profile,omitempty"`
-	Credentials          *MASQUEStaticCredentials          `json:"credentials,omitempty"`
+	Credentials          *MASQUEStaticCredentials         `json:"credentials,omitempty"`
 	Address              string                           `json:"address,omitempty"`
 	Port                 uint16                           `json:"port,omitempty"`
 	UDPTimeout           badoption.Duration               `json:"udp_timeout,omitempty"`
