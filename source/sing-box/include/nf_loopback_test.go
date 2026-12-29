@@ -1,0 +1,250 @@
+//go:build with_quic
+
+package include
+
+import (
+	"bytes"
+	"context"
+	"crypto/x509"
+	"encoding/json"
+	"encoding/pem"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/sagernet/sing-box/adapter"
+	M "github.com/sagernet/sing/common/metadata"
+)
+
+const nfUserID = "bbffeecc-1500-4500-8600-010203040506"
+
+type nfFields map[string]any
+
+func nfProtocolPair(t *testing.T, name string) adapter.Outbound {
+	t.Helper()
+	kind, transport, _ := strings.Cut(name, "/")
+	var port int
+	switch kind {
+	case "hysteria", "hysteria2", "tuic":
+		pc, err := net.ListenPacket("udp4", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		port = pc.LocalAddr().(*net.UDPAddr).Port
+		pc.Close()
+	default:
+		ln, err := net.Listen("tcp4", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		port = ln.Addr().(*net.TCPAddr).Port
+		ln.Close()
+	}
+	in := nfFields{"type": kind, "tag": "in", "listen": "127.0.0.1", "listen_port": port}
+	out := nfFields{"type": kind, "tag": "under-test", "server": "127.0.0.1", "server_port": port}
+	user := nfFields{}
+	secure := false
+	switch kind {
+	case "vless", "vmess":
+		user["uuid"] = nfUserID
+	case "tuic":
+		user["uuid"] = nfUserID
+		user["password"] = "local-test"
+		secure = true
+	case "hysteria":
+		user["auth_str"] = "local-test"
+		secure = true
+		for _, m := range []nfFields{in, out} {
+			m["up_mbps"] = 50
+			m["down_mbps"] = 50
+		}
+	case "hysteria2", "anytls", "trojan":
+		user["password"] = "local-test"
+		secure = true
+	case "shadowsocks":
+		for _, m := range []nfFields{in, out} {
+			m["method"] = "aes-128-gcm"
+			m["password"] = "local-test"
+		}
+	case "snell":
+		for _, m := range []nfFields{in, out} {
+			m["version"] = 6
+			m["psk"] = "local-test"
+		}
+	case "mieru":
+		in["users"] = []nfFields{{"name": "loop", "password": "local-test"}}
+		out["username"] = "loop"
+		out["password"] = "local-test"
+		in["transport"] = "tcp"
+		out["transport"] = "tcp"
+	case "socks", "http":
+		user["username"] = "test"
+		user["password"] = "local-test"
+	default:
+		t.Fatal("unsupported fixture", kind)
+	}
+	if len(user) > 0 {
+		in["users"] = []nfFields{user}
+		for k, v := range user {
+			out[k] = v
+		}
+	}
+	if transport != "" {
+		tr := nfFields{"type": transport}
+		if transport == "grpc" {
+			tr["service_name"] = "loop"
+			secure = true
+		}
+		in["transport"] = tr
+		out["transport"] = tr
+	}
+	if secure {
+		srv := httptest.NewTLSServer(nil)
+		pair := srv.TLS.Certificates[0]
+		srv.Close()
+		der, err := x509.MarshalPKCS8PrivateKey(pair.PrivateKey)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cert := string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: pair.Certificate[0]}))
+		key := string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}))
+		in["tls"] = nfFields{"enabled": true, "certificate": cert, "key": key}
+		out["tls"] = nfFields{"enabled": true, "server_name": "example.com", "certificate": cert}
+	}
+	config, err := json.Marshal(nfFields{"log": nfFields{"disabled": true}, "inbounds": []nfFields{in}, "outbounds": []nfFields{{"type": "direct", "tag": "local"}, out}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	instance, err := testAutoBox(t, Context(t.Context()), string(config))
+	if err != nil {
+		t.Fatal(err)
+	}
+	proxy, ok := instance.Outbound().Outbound("under-test")
+	if !ok {
+		t.Fatal("outbound missing")
+	}
+	return proxy
+}
+
+func nfEcho(t *testing.T) M.Socksaddr {
+	t.Helper()
+	ln, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ln.Close() })
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func() { defer c.Close(); _ = c.SetDeadline(time.Now().Add(12 * time.Second)); _, _ = io.Copy(c, c) }()
+		}
+	}()
+	return M.SocksaddrFromNet(ln.Addr()).Unwrap()
+}
+
+func nfExchange(ctx context.Context, out adapter.Outbound, dst M.Socksaddr, payload []byte) error {
+	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
+	defer cancel()
+	c, err := out.DialContext(ctx, "tcp", dst)
+	if err != nil {
+		return err
+	}
+	defer c.Close()
+	stop := context.AfterFunc(ctx, func() { c.Close() })
+	defer stop()
+	got := make([]byte, len(payload))
+	if n, err := c.Write(payload); err != nil || n != len(payload) {
+		return fmt.Errorf("write %d: %w", n, err)
+	}
+	if _, err = io.ReadFull(c, got); err != nil {
+		return fmt.Errorf("echo: %w", err)
+	}
+	if !bytes.Equal(got, payload) {
+		return errors.New("echo mismatch")
+	}
+	return nil
+}
+
+func TestNFS53QUICReuse(t *testing.T) {
+	for _, name := range []string{"hysteria", "hysteria2", "tuic"} {
+		t.Run(name, func(t *testing.T) {
+			out := nfProtocolPair(t, name)
+			out.(adapter.IdleConnectionKeeper).SetKeepIdleConnections(true)
+			dst := nfEcho(t)
+			for i := range 2 {
+				if err := nfExchange(t.Context(), out, dst, bytes.Repeat([]byte{byte(i + 1)}, 4096)); err != nil {
+					t.Fatal(err)
+				}
+				nfDatagram(t, out)
+				ctx, cancel := context.WithCancel(t.Context())
+				cancel()
+				c, err := out.DialContext(ctx, "tcp", dst)
+				if c != nil {
+					c.Close()
+				}
+				if !errors.Is(err, context.Canceled) || c != nil {
+					t.Errorf("canceled TCP request acquired a stream: %v", err)
+				}
+				pc, err := out.ListenPacket(ctx, dst)
+				if pc != nil {
+					pc.Close()
+				}
+				if !errors.Is(err, context.Canceled) || pc != nil {
+					t.Errorf("canceled UDP request acquired a session: %v", err)
+				}
+				out.(adapter.InterfaceUpdateListener).InterfaceUpdated(t.Context())
+			}
+		})
+	}
+}
+
+func nfDatagram(t *testing.T, out adapter.Outbound) {
+	t.Helper()
+	server, err := net.ListenPacket("udp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer server.Close()
+	_ = server.SetDeadline(time.Now().Add(6 * time.Second))
+	go func() {
+		var b [4096]byte
+		for {
+			n, addr, err := server.ReadFrom(b[:])
+			if err != nil {
+				return
+			}
+			if _, err = server.WriteTo(b[:n], addr); err != nil {
+				return
+			}
+		}
+	}()
+	ctx, cancel := context.WithTimeout(t.Context(), 6*time.Second)
+	defer cancel()
+	pc, err := out.ListenPacket(ctx, M.SocksaddrFromNet(server.LocalAddr()).Unwrap())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pc.Close()
+	stop := context.AfterFunc(ctx, func() { pc.Close() })
+	defer stop()
+	_ = pc.SetReadDeadline(time.Now().Add(5 * time.Second))
+	for _, size := range []int{64, 1200} {
+		data := bytes.Repeat([]byte{0x5c}, size)
+		if _, err = pc.WriteTo(data, server.LocalAddr()); err != nil {
+			t.Fatal(err)
+		}
+		var got [2048]byte
+		n, _, err := pc.ReadFrom(got[:])
+		if err != nil || !bytes.Equal(got[:n], data) {
+			t.Fatalf("datagram %d got %d, %v", size, n, err)
+		}
+	}
+}
