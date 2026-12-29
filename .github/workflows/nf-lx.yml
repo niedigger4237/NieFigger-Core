@@ -40,8 +40,8 @@ jobs:
           set -euo pipefail
           go test -mod=readonly -race -count=3 -timeout=3m -v -tags "$NF_TAGS" -ldflags "$(cat release/LDFLAGS)" \
             -exec "bash $GITHUB_WORKSPACE/buildScript/lx/isolated.sh" \
-            -run '^Test(NFS38|NFPatch0015|NFS39|NFPatch0025|NFAWGOwnerClientBindSocketLifecycle)' ./route github.com/sagernet/sing-tun ./protocol/wireguard ./transport/wireguard | tee "$RUNNER_TEMP/lx.log"
-          for stage in 38 39; do
+            -run '^Test(NFS40|NFS38|NFPatch0015|NFS39|NFPatch0025|NFAWGOwnerClientBindSocketLifecycle)' ./route github.com/sagernet/sing-tun ./protocol/wireguard ./transport/wireguard | tee "$RUNNER_TEMP/lx.log"
+          for stage in 38 39 40; do
             passed=$(grep -c "^--- PASS: TestNFS$stage" "$RUNNER_TEMP/lx.log")
             test "$passed" -gt 0
             echo "::notice title=S$stage::Passed top-level race test executions including repeats: $passed"
