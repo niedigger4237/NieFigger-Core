@@ -60,6 +60,9 @@ func (e *Endpoint) ensureTransportLocked(ctx context.Context) error {
 	if err := e.options.Context.Err(); err != nil {
 		return err
 	}
+	if e.managed != nil {
+		return e.wakeClientLocked(ctx)
+	}
 	if !e.TransportReady() && e.buildErr == nil {
 		e.buildErr = e.startForStage(false, e.startTransport)
 	}

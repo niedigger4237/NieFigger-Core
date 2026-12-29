@@ -263,9 +263,12 @@ func (e *Endpoint) startTransport() error {
 	if isProtonStreamTransport(e.options.Transport) {
 		e.options.Logger.Info("WireGuard transport: ", e.options.Transport)
 	}
-	err = e.tunDevice.Start()
-	if err != nil {
-		return err
+	// A managed userspace client has no inbound forwarders. It calls Up
+	// synchronously after IPC instead of queuing a late TUN EventUp.
+	if e.managed == nil {
+		if err = e.tunDevice.Start(); err != nil {
+			return err
+		}
 	}
 	logger := newNFDeviceLogger(e.options.Logger, e.options.Amnezia != nil)
 	wgDevice := device.NewDevice(e.nfRecoveryContext(isUDPListener), e.returnDevice, bind, logger, e.options.Workers, e.options.PreallocatedBuffersPerPool, e.options.DisablePauses)
@@ -464,6 +467,7 @@ func (e *Endpoint) Close() error {
 			e.closed = true
 			e.lazyAllowed.Store(false)
 			e.transportReady.Store(false)
+			m.stopTimer()
 			m.cancel()
 			e.stateAccess.Unlock()
 			// No new admissions. Let pending dials discard late results
@@ -527,7 +531,7 @@ func (e *Endpoint) Lookup(address netip.Addr) *device.Peer {
 func (e *Endpoint) BindUpdate() error {
 	e.stateAccess.Lock()
 	defer e.stateAccess.Unlock()
-	if e.device == nil {
+	if e.device == nil || e.clientDormantLocked() {
 		return nil
 	}
 	return e.device.BindUpdate()
@@ -543,6 +547,9 @@ func (e *Endpoint) BindUpdateFromRecoveryOwner(ctx context.Context) error {
 	}
 	if e.device == nil {
 		return net.ErrClosed
+	}
+	if e.clientDormantLocked() {
+		return nil
 	}
 	return e.device.BindUpdateFromRecoveryOwner(ctx)
 }
@@ -562,11 +569,17 @@ func (e *Endpoint) RestartAndroidAfterInterfaceChange() error {
 func (e *Endpoint) restartAfterInterfaceChange(rotatePort bool) error {
 	e.stateAccess.Lock()
 	defer e.stateAccess.Unlock()
+	if e.clientDormantLocked() {
+		return nil
+	}
 	if e.device == nil {
 		return net.ErrClosed
 	}
 	if e.pause != nil && e.pause.IsNetworkPaused() {
 		return tun.ErrNoRoute
+	}
+	if e.managed != nil {
+		e.transportReady.Store(false)
 	}
 	if err := e.device.Down(); err != nil {
 		// Down has transitioned the device even on a close error. Attempt Up below.
@@ -586,6 +599,9 @@ func (e *Endpoint) restartAfterInterfaceChange(rotatePort bool) error {
 	}
 	if err := e.device.Up(); err != nil {
 		return err
+	}
+	if e.managed != nil {
+		e.transportReady.Store(true)
 	}
 	// Request a fresh handshake even with persistent_keepalive disabled.
 	for _, configured := range e.peers {
@@ -609,13 +625,19 @@ func (e *Endpoint) onPauseUpdated(event int) {
 func (e *Endpoint) updateNetworkPause() {
 	e.stateAccess.Lock()
 	defer e.stateAccess.Unlock()
-	if e.device == nil || e.options.Context.Err()!=nil {
+	if e.device == nil || e.options.Context.Err() != nil || e.clientDormantLocked() {
 		return
 	}
 	if e.pause.IsNetworkPaused() {
 		e.device.Down()
+		if e.managed != nil {
+			e.transportReady.Store(false)
+		}
 	} else {
-		e.device.Up()
+		err := e.device.Up()
+		if e.managed != nil {
+			e.transportReady.Store(err == nil)
+		}
 	}
 }
 

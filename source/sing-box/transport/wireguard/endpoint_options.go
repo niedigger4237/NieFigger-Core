@@ -15,6 +15,7 @@ import (
 )
 
 type EndpointOptions struct {
+	NFIdleSuspend time.Duration
 	NFManagedClient bool
 	NFLazyBuild bool
 	Transport string

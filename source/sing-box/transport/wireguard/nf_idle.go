@@ -1,0 +1,98 @@
+package wireguard
+
+import (
+	"context"
+	"time"
+
+	"github.com/sagernet/sing-tun"
+	"github.com/sagernet/sing/service"
+	"github.com/sagernet/sing/service/pause"
+)
+
+// stateAccess serializes the timer with admission, publication, network
+// updates and final Close. A stopped timer may already be waiting for it.
+type idleState struct {
+	timer     *time.Timer
+	epoch     uint64
+	suspended bool
+}
+
+func (s *idleState) stopTimer() {
+	if s.timer != nil {
+		s.timer.Stop()
+		s.timer = nil
+		s.epoch++
+	}
+}
+
+func (e *Endpoint) clientDormantLocked() bool {
+	return e.managed != nil && (e.closed || e.managed.suspended || e.device == nil)
+}
+
+func (e *Endpoint) idleCandidateLocked() bool {
+	m := e.managed
+	return !e.closed && e.device != nil && m.ctx.Err() == nil && m.opening == 0 &&
+		len(m.live) == 0 && m.chainOwners == 0 && !m.forwarding
+}
+
+func (e *Endpoint) scheduleIdleLocked() {
+	m := e.managed
+	m.stopTimer()
+	delay := e.options.NFIdleSuspend
+	if delay == 0 || m.suspended || !e.idleCandidateLocked() {
+		return
+	}
+	token := m.epoch
+	m.timer = time.AfterFunc(delay, func() { e.expireIdle(token) })
+}
+
+func (e *Endpoint) expireIdle(token uint64) {
+	e.stateAccess.Lock()
+	defer e.stateAccess.Unlock()
+	m := e.managed
+	if m.timer == nil || token != m.epoch {
+		return
+	}
+	m.stopTimer()
+	if !e.idleCandidateLocked() {
+		return
+	}
+	stack, ok := e.tunDevice.(interface{ idleSafe() bool })
+	if !ok || !stack.idleSafe() || (e.options.NFRootHandoverPending != nil && e.options.NFRootHandoverPending()) {
+		e.scheduleIdleLocked()
+		return
+	}
+	m.suspended = true
+	e.transportReady.Store(false)
+	if err := e.device.Down(); err != nil {
+		e.options.Logger.Warn("WireGuard idle down: ", err)
+	}
+}
+
+// IPC is performed once per generation. A transient Up failure keeps the
+// endpoint cold so that the next user can retry, including after network wake.
+func (e *Endpoint) wakeClientLocked(ctx context.Context) error {
+	m := e.managed
+	if e.buildErr != nil {
+		return e.buildErr
+	}
+	if p := service.FromContext[pause.Manager](e.options.Context); p != nil && p.IsNetworkPaused() {
+		return tun.ErrNoRoute
+	}
+	if e.device == nil {
+		if err := e.startTransport(); err != nil {
+			e.buildErr = err
+			return err
+		}
+	}
+	if !e.TransportReady() {
+		if err := e.device.Up(); err != nil {
+			m.suspended = e.idleCandidateLocked()
+			return err
+		}
+		m.suspended = false
+		e.transportReady.Store(true)
+		e.scheduleIdleLocked()
+	}
+	return ctx.Err()
+}

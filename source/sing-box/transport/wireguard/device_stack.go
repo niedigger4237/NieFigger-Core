@@ -374,3 +374,10 @@ func (ep *wireEndpoint) Close() {
 
 func (ep *wireEndpoint) SetOnCloseAction(f func()) {
 }
+
+// An application Close can leave FIN retransmits or queued payloads behind.
+// Reconsider at the next idle deadline instead of cutting them short.
+func (w *stackDevice) idleSafe() bool {
+	return len(w.stack.RegisteredEndpoints()) == 0 && len(w.stack.CleanupEndpoints()) == 0 &&
+		len(w.outbound) == 0 && len(w.packetOutbound) == 0
+}

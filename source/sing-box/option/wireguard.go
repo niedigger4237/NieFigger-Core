@@ -7,6 +7,7 @@ import (
 )
 
 type WireGuardEndpointOptions struct {
+	NFIdleSuspend badoption.Duration `json:"nf_idle_suspend,omitempty"`
 	NFManagedClient bool `json:"nf_managed_client,omitempty"`
 	NFLazyBuild bool `json:"nf_lazy_build,omitempty"`
 	Transport string `json:"transport,omitempty"`

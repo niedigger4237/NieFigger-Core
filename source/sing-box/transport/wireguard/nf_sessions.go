@@ -6,6 +6,7 @@ import (
 	"io"
 	"net"
 	"sync"
+	"time"
 
 	M "github.com/sagernet/sing/common/metadata"
 	N "github.com/sagernet/sing/common/network"
@@ -14,6 +15,7 @@ import (
 // All mutable fields except WaitGroup and Once are protected by stateAccess.
 // A live socket, including silent UDP, owns its generation until Close returns.
 type clientLifecycle struct {
+	idleState
 	ctx         context.Context
 	cancel      context.CancelFunc
 	pending     sync.WaitGroup
@@ -26,6 +28,9 @@ type clientLifecycle struct {
 }
 
 func validateClient(o EndpointOptions) error {
+	if o.NFIdleSuspend != 0 && (!o.NFManagedClient || o.NFIdleSuspend < time.Second) {
+		return errors.New("nf_idle_suspend requires nf_managed_client and a duration of at least 1s")
+	}
 	if !o.NFManagedClient {
 		return nil
 	}
@@ -51,6 +56,7 @@ func (e *Endpoint) PinChain(owners int) {
 	defer e.stateAccess.Unlock()
 	if m := e.managed; m != nil {
 		m.chainOwners = max(m.chainOwners, owners)
+		e.scheduleIdleLocked()
 	}
 }
 
@@ -69,6 +75,7 @@ func (e *Endpoint) pinPackets() (func(), error) {
 		return nil, err
 	}
 	e.managed.forwarding = true
+	e.managed.stopTimer()
 	e.managed.pending.Add(1)
 	return e.managed.pending.Done, nil
 }
@@ -91,6 +98,7 @@ func (e *Endpoint) BeginDial(ctx context.Context) (context.Context, func(), erro
 	if err := e.ensureTransportLocked(ctx); err != nil {
 		return nil, nil, err
 	}
+	m.stopTimer()
 	m.opening++
 	m.pending.Add(1)
 	ctx, cancel := context.WithCancel(ctx)
@@ -100,6 +108,7 @@ func (e *Endpoint) BeginDial(ctx context.Context) (context.Context, func(), erro
 		cancel()
 		e.stateAccess.Lock()
 		m.opening--
+		e.scheduleIdleLocked()
 		e.stateAccess.Unlock()
 		m.pending.Done()
 	}), nil
@@ -134,6 +143,7 @@ func (e *Endpoint) publish(ctx context.Context, conn io.Closer, tcp bool) (*clie
 	s.release = sync.OnceFunc(func() {
 		e.stateAccess.Lock()
 		delete(m.live, s)
+		e.scheduleIdleLocked()
 		e.stateAccess.Unlock()
 	})
 	m.live[s] = tcp

@@ -78,6 +78,7 @@ func (e *Endpoint) AttachReturn(returnPath tun.Return) error {
 			return net.ErrClosed
 		}
 		e.managed.forwarding = true
+		e.managed.stopTimer()
 	}
 	newState := &returnPathState{
 		returnPath: returnPath,
