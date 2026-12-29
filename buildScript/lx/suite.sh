@@ -59,7 +59,7 @@ case "$1" in
       python3 "$scripts/fault.py" "$RUNNER_TEMP/nf61.test" | tee "$log"
     grep -q '^qdisc netem ' "$log"
     grep -q '^--- PASS: TestNFS61Link ' "$log"
-    grep -E '^NF61 train|^NF58,closed|^ Sent ' "$log" |
+    grep -E '^NF61,|^NF61 train|^NF58,closed|^ Sent ' "$log" |
       while read -r line; do echo "::notice title=Network faults::$line"; done
     ;;
   race)
@@ -102,7 +102,7 @@ case "$1" in
       test "$passed" -ge 3
       totals+=" S$stage=$passed"
     done
-    for name in 58LivePool 58LongSessions 59Transports 59CacheIsolation 60OrderedRoutes 60DomainEquivalence 61Recovery 62ConfigRoundTrip 63StreamReuse; do
+    for name in 58LivePool 58LongSessions 58MieruIdleClose 58MieruDeadlines 59Transports 59CacheIsolation 60OrderedRoutes 60NestedHTTP 60DomainEquivalence 61Recovery 62ConfigRoundTrip 63StreamReuse; do
       test "$(grep -c "^--- PASS: TestNFS${name} " "$log")" -eq 3
     done
     for extension in 571 572; do
