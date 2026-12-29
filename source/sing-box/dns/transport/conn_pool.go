@@ -105,17 +105,17 @@ func (p *ConnPool[T]) AcquireShared(ctx context.Context, dial func(context.Conte
 	return p.acquireShared(ctx, dial)
 }
 
+// Reset, Close or the first remover owns the close callback. A late
+// release or invalidation only has a borrowed handle to that generation.
 func (p *ConnPool[T]) Release(conn T, reuse bool) {
 	p.access.Lock()
 	if p.closed {
 		p.access.Unlock()
-		p.options.Close(conn, net.ErrClosed)
 		return
 	}
 	state := p.state
 	if _, tracked := state.all[conn]; !tracked {
 		p.access.Unlock()
-		p.options.Close(conn, net.ErrClosed)
 		return
 	}
 	if !reuse || !p.options.IsAlive(conn) {
@@ -139,7 +139,6 @@ func (p *ConnPool[T]) Invalidate(conn T, cause error) {
 	p.access.Lock()
 	if p.closed {
 		p.access.Unlock()
-		p.options.Close(conn, cause)
 		return
 	}
 	state := p.state
@@ -255,6 +254,10 @@ func (p *ConnPool[T]) acquireOrdered(ctx context.Context, dial func(context.Cont
 			p.access.Unlock()
 			return zero, false, net.ErrClosed
 		}
+		if err := ctx.Err(); err != nil {
+			p.access.Unlock()
+			return zero, false, err
+		}
 		current := p.state
 		if element := current.idle.Front(); element != nil {
 			idleConn := current.idle.Remove(element)
@@ -326,6 +329,10 @@ func (p *ConnPool[T]) acquireShared(ctx context.Context, dial func(context.Conte
 			p.access.Unlock()
 			return zero, nil, false, net.ErrClosed
 		}
+		if err := ctx.Err(); err != nil {
+			p.access.Unlock()
+			return zero, nil, false, err
+		}
 		current := p.state
 		if current.hasShared {
 			conn := current.shared
@@ -357,7 +364,7 @@ func (p *ConnPool[T]) acquireShared(ctx context.Context, dial func(context.Conte
 
 		select {
 		case <-state.done:
-			conn, connCtx, created, retry, err := p.collectShared(current, state, startDial)
+			conn, connCtx, created, retry, err := p.collectShared(ctx, current, state, startDial)
 			if retry {
 				continue
 			}
@@ -425,11 +432,15 @@ func (p *ConnPool[T]) connectSingle(current *connPoolState[T], state *connPoolCo
 	close(state.done)
 }
 
-func (p *ConnPool[T]) collectShared(current *connPoolState[T], state *connPoolConnect[T], startDial bool) (T, context.Context, bool, bool, error) {
+func (p *ConnPool[T]) collectShared(ctx context.Context, current *connPoolState[T], state *connPoolConnect[T], startDial bool) (T, context.Context, bool, bool, error) {
 	var zero T
 
 	p.access.Lock()
 	current.sharedWaiters--
+	if err := ctx.Err(); err != nil {
+		p.access.Unlock()
+		return zero, nil, false, false, err
+	}
 	if state.err != nil {
 		err := state.err
 		p.access.Unlock()
