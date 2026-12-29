@@ -27,7 +27,8 @@ type uploadQueue struct {
 	closed        bool
 	maxPackets    int
 
-	mtx sync.Mutex
+	mtx     sync.Mutex
+	senders sync.WaitGroup
 }
 
 func NewUploadQueue(maxPackets int) *uploadQueue {
@@ -54,7 +55,9 @@ func (h *uploadQueue) Push(p Packet) error {
 	if p.Reader != nil {
 		h.nomore = true
 	}
+	h.senders.Add(1)
 	h.mtx.Unlock()
+	defer h.senders.Done()
 	select {
 	case h.pushedPackets <- p:
 		return nil
@@ -71,7 +74,14 @@ func (h *uploadQueue) Close() error {
 	}
 	h.closed = true
 	close(h.done)
+	reader := h.reader
+	h.reader = nil
+	h.heap = nil
 	h.mtx.Unlock()
+
+	// A sender admitted before Close may still win its send against done.
+	// Wait until the last such send has resolved before draining the channel.
+	h.senders.Wait()
 
 	for {
 		select {
@@ -80,8 +90,8 @@ func (h *uploadQueue) Close() error {
 				p.Reader.Close()
 			}
 		default:
-			if h.reader != nil {
-				return h.reader.Close()
+			if reader != nil {
+				return reader.Close()
 			}
 			return nil
 		}
@@ -89,76 +99,64 @@ func (h *uploadQueue) Close() error {
 }
 
 func (h *uploadQueue) Read(b []byte) (int, error) {
+	if len(b) == 0 {
+		return 0, nil
+	}
 	h.mtx.Lock()
-	if h.closed {
+	for !h.closed {
+		if reader := h.reader; reader != nil {
+			h.mtx.Unlock()
+			return reader.Read(b)
+		}
+		if len(h.heap) > 0 && h.heap[0].Seq <= h.nextSeq {
+			packet := heap.Pop(&h.heap).(Packet)
+			if packet.Seq < h.nextSeq {
+				continue
+			}
+			n := copy(b, packet.Payload)
+			if n < len(packet.Payload) {
+				packet.Payload = packet.Payload[n:]
+				heap.Push(&h.heap, packet)
+			} else {
+				h.nextSeq++
+			}
+			if n == 0 {
+				continue
+			}
+			h.mtx.Unlock()
+			return n, nil
+		}
+		if len(h.heap) > h.maxPackets {
+			h.mtx.Unlock()
+			return 0, E.New("packet queue is too large")
+		}
 		h.mtx.Unlock()
-		return 0, io.EOF
-	}
-	h.mtx.Unlock()
-	if h.reader != nil {
-		return h.reader.Read(b)
-	}
-	if len(h.heap) == 0 {
 		select {
-		case packet, more := <-h.pushedPackets:
-			if !more {
+		case packet := <-h.pushedPackets:
+			h.mtx.Lock()
+			if h.closed {
+				h.mtx.Unlock()
+				if packet.Reader != nil {
+					packet.Reader.Close()
+				}
 				return 0, io.EOF
 			}
 			if packet.Reader != nil {
-				h.mtx.Lock()
-				if h.closed {
-					packet.Reader.Close()
+				if len(h.heap) != 0 {
 					h.mtx.Unlock()
-					return 0, io.EOF
+					packet.Reader.Close()
+					return 0, E.New("stream upload during packet reassembly")
 				}
 				h.reader = packet.Reader
-				h.mtx.Unlock()
-				return h.reader.Read(b)
+			} else {
+				heap.Push(&h.heap, packet)
 			}
-			heap.Push(&h.heap, packet)
 		case <-h.done:
 			return 0, io.EOF
 		}
 	}
-	for len(h.heap) > 0 {
-		packet := heap.Pop(&h.heap).(Packet)
-		n := 0
-
-		if packet.Seq == h.nextSeq {
-			copy(b, packet.Payload)
-			n = min(len(b), len(packet.Payload))
-
-			if n < len(packet.Payload) {
-				// partial read
-				packet.Payload = packet.Payload[n:]
-				heap.Push(&h.heap, packet)
-			} else {
-				h.nextSeq = packet.Seq + 1
-			}
-
-			return n, nil
-		}
-		// misordered packet
-		if packet.Seq > h.nextSeq {
-			if len(h.heap) > h.maxPackets {
-				// the "reassembly buffer" is too large, and we want to
-				// constrain memory usage somehow. let's tear down the
-				// connection, and hope the application retries.
-				return 0, E.New("packet queue is too large")
-			}
-			heap.Push(&h.heap, packet)
-			select {
-			case packet2, more := <-h.pushedPackets:
-				if !more {
-					return 0, io.EOF
-				}
-				heap.Push(&h.heap, packet2)
-			case <-h.done:
-				return 0, io.EOF
-			}
-		}
-	}
-	return 0, nil
+	h.mtx.Unlock()
+	return 0, io.EOF
 }
 
 // heap code directly taken from https://pkg.go.dev/container/heap
@@ -178,6 +176,7 @@ func (h *uploadHeap) Pop() any {
 	old := *h
 	n := len(old)
 	x := old[n-1]
+	old[n-1] = Packet{}
 	*h = old[0 : n-1]
 	return x
 }
