@@ -23,7 +23,7 @@ check() {
 }
 isolated=(go test -count=1 -v -timeout=5m -exec "$scripts/isolated.sh")
 reliability=(./dns/transport ./protocol/ssh ./protocol/bond ./protocol/failover
-  ./transport/v2raygrpclite ./transport/v2rayxhttp ./transport/v2rayquic)
+  ./transport/v2raygrpc ./transport/v2raygrpclite ./transport/v2rayxhttp ./transport/v2rayquic)
 case "$1" in
   core)
     go list -mod=readonly -tags "$NF_TAGS" ./... "${deps[@]}" > "$RUNNER_TEMP/packages"
