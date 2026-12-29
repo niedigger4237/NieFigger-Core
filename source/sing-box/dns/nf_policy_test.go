@@ -207,3 +207,35 @@ func TestNFS59RequestOptions(t *testing.T) {
 		})
 	}
 }
+
+func TestNFS59UDPSize(t *testing.T) {
+	for _, disk := range []bool{false, true} {
+		opts := ClientOptions{Context: t.Context(), Logger: log.NewNOPFactory().Logger()}
+		store := new(nfScopedDiskStore)
+		if disk {
+			opts.DNSCache = func() adapter.DNSCacheStore { return store }
+		}
+		c := NewClient(opts)
+		c.Start()
+		f := &fakeDNSTransport{tag: "sizing"}
+		for _, size := range []uint16{1232, 4096, 1232} {
+			q := new(D.Msg).SetQuestion("sizing.test.", D.TypeA)
+			q.SetEdns0(size, false)
+			f.address = netip.AddrFrom4([4]byte{192, 0, 2, byte(size >> 8)})
+			a, err := c.Exchange(t.Context(), f, q, adapter.DNSQueryOptions{}, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := responseAddress(t, a); got != f.address {
+				t.Fatalf("size %d: got %v, want %v", size, got, f.address)
+			}
+		}
+		if disk {
+			if store.reads != 0 || store.writes != 0 || f.queryCount.Load() != 3 {
+				t.Fatal("encoded EDNS size in incompatible store")
+			}
+		} else if n := f.queryCount.Load(); n != 2 {
+			t.Fatalf("exchanges=%d, want 2", n)
+		}
+	}
+}
