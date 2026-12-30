@@ -1,6 +1,7 @@
 package masque
 
 import (
+	"github.com/sagernet/sing-box/common/hdvpn"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -175,6 +176,9 @@ func NewOutbound(ctx context.Context, router adapter.Router, logger log.ContextL
 		if err != nil {
 			logger.ErrorContext(ctx, err)
 			return
+		}
+		if sockets := hdvpn.Get(ctx,tag); sockets!=nil {
+			outboundDialer = sockets
 		}
 		congestionControl, err := congestion.NewCongestionControl(
 			options.CongestionController,

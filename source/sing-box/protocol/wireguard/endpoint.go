@@ -1,6 +1,7 @@
 package wireguard
 
 import (
+	"github.com/sagernet/sing-box/common/hdvpn"
 	"context"
 	"net"
 	"net/netip"
@@ -138,6 +139,14 @@ func NewEndpoint(ctx context.Context, router adapter.Router, logger log.ContextL
 		networkManager.AutoDetectInterface() && networkManager.DefaultOptions().BindInterface == "" &&
 		options.Detour == "" && options.BindInterface == "" && options.NetNs == "" &&
 		options.Inet4BindAddress == nil && options.Inet6BindAddress == nil
+	if hd != nil && C.IsAndroid {
+		sockets := hdvpn.Get(ctx,ep.hdHelper)
+		if !hdvpn.Enabled || sockets==nil || platform==nil {
+			return nil,E.New("HD3 requires a protected Android VPN, ROOT is unsupported")
+		}
+		outboundDialer=sockets
+		ep.nfVPNRestart=false // Physical refresh invalidates the whole operation.
+	}
 	var androidSocketControl func(int) error
 	if ep.nfVPNRestart {
 		if binder, ok := platform.(interface{ BindAndroidWireGuardSocket(int) error }); ok {

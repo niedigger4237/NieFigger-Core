@@ -1,7 +1,10 @@
 package box
 
 import (
+	"context"
 	"errors"
+	"github.com/sagernet/sing-box/common/hdvpn"
+	"net/netip"
 
 	C "github.com/sagernet/sing-box/constant"
 	"github.com/sagernet/sing-box/option"
@@ -44,4 +47,35 @@ func validateHandshakePolicy(o option.Options) error {
 		}
 	}
 	return nil
+}
+
+// Android uses a separate capability present only in an embedded HD3 build.
+// It is unavailable in the ROOT CLI and cannot be selected by a JSON flag.
+func androidHandshakeContext(ctx context.Context, o option.Options, platform any) (context.Context, error) {
+	for _, ep := range o.Endpoints {
+		w, ok := ep.Options.(*option.WireGuardEndpointOptions)
+		if !ok || w == nil || w.NFHandshakeDetour == nil {
+			continue
+		}
+		p, ok := platform.(hdvpn.Platform)
+		if !hdvpn.Enabled || !ok || len(w.Peers) != 1 || len(o.Endpoints) != 1 || len(o.Outbounds) != 1 {
+			return ctx, errors.New("HD3: one embedded VPN endpoint and one static MASQUE helper required")
+		}
+		helper, ok := o.Outbounds[0].Options.(*option.MASQUEOutboundOptions)
+		if !ok || helper == nil || !helper.NFHandshakeCompatible() {
+			return ctx, errors.New("HD3: invalid helper")
+		}
+		for _, d := range []option.DialerOptions{w.DialerOptions, helper.DialerOptions} {
+			if d.BindInterface != "" || d.RoutingMark != 0 || d.NetNs != "" || d.ProtectPath != "" || d.Inet4BindAddress != nil || d.Inet6BindAddress != nil {
+				return ctx, errors.New("HD3: incompatible socket binding overrides")
+			}
+		}
+		peer, e1 := netip.ParseAddr(w.Peers[0].Address)
+		outer, e2 := netip.ParseAddr(helper.Address)
+		if e1 != nil || e2 != nil || !peer.Is4() || !outer.Is4() || !peer.IsGlobalUnicast() || !outer.IsGlobalUnicast() || helper.Port == 0 || w.Peers[0].Port == 0 {
+			return ctx, errors.New("HD3: numeric IPv4 peer and helper with port required")
+		}
+		return hdvpn.With(ctx, p, w.NFHandshakeDetour.Helper, netip.AddrPortFrom(outer, helper.Port), netip.AddrPortFrom(peer, w.Peers[0].Port), helper.UseHTTP2), nil
+	}
+	return ctx, nil
 }

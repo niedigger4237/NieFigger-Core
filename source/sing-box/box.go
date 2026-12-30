@@ -202,6 +202,12 @@ func New(options Options) (instance *Box, resultErr error) {
 		ctx = service.ContextWithPtr(ctx, urltest.NewHistoryStorage())
 	}
 	platformInterface := service.FromContext[adapter.PlatformInterface](ctx)
+	if C.IsAndroid {
+		ctx, err = androidHandshakeContext(ctx, options.Options, platformInterface)
+		if err != nil {
+			return nil, err
+		}
+	}
 	var defaultLogWriter io.Writer
 	if platformInterface != nil {
 		defaultLogWriter = io.Discard

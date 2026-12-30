@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"github.com/sagernet/sing-box/common/hdvpn"
 	"net"
 	"net/netip"
 	"runtime"
@@ -38,9 +39,10 @@ func validateDetour(o EndpointOptions) error {
 	if h == nil {
 		return nil
 	}
+	vpn, protected := o.Dialer.(*hdvpn.Sockets)
 	switch {
-	case runtime.GOOS != "linux" || !tun.WithGVisor:
-		return errors.New("nf_handshake_detour requires Linux userspace with_gvisor")
+	case (runtime.GOOS != "linux" && !(hdvpn.Enabled && protected && vpn != nil)) || !tun.WithGVisor:
+		return errors.New("nf_handshake_detour requires Linux or a protected HD3 Android VpnService and with_gvisor")
 	case h.Helper == nil || o.Dialer == nil || o.Context == nil || h.Timeout < time.Second || h.Timeout > 30*time.Second:
 		return errors.New("nf_handshake_detour requires a helper, direct dialer and 1s..30s timeout")
 	case o.System || o.ListenPort != 0 || len(o.Peers) != 1 || (o.Transport != "" && o.Transport != TransportUDP) || o.Amnezia != nil || o.NFAWGAdaptiveRecovery:
