@@ -25,7 +25,7 @@ jobs:
         run: |
           tags=with_gvisor,with_wireguard,with_quic,with_masque,badlinkname,tfogo_checklinkname0
           go test -race -count=1 -timeout=4m -mod=readonly -tags "$tags" -run '^TestHD(2|3|43)' ./transport/wireguard
-          go test -count=1 -mod=readonly -tags "$tags" -run '^TestHD42' ./transport/masque
+          go test -count=1 -mod=readonly -tags "$tags" -run '^TestHD(42|43)' ./transport/masque
   vpn:
     runs-on: ubuntu-24.04
     timeout-minutes: 22

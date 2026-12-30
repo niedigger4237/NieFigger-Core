@@ -46,7 +46,10 @@ func connectTunnelH2(ctx context.Context, dialer N.Dialer, tlsConfig aTLS.Config
 	tlsConfig.SetNextProtos([]string{"h2"})
 
 	measure.mark("tcp")
-	conn, err := dialer.DialContext(ctx, N.NetworkTCP, M.SocksaddrFromNetIP(endpoint.AddrPort()))
+	// Match the QUIC path. net.ParseIP may encode IPv4 as IPv4-mapped
+	// IPv6. A WireGuard stack dialer chooses the local family before connect.
+	destination := M.SocksaddrFromNetIP(endpoint.AddrPort()).Unwrap()
+	conn, err := dialer.DialContext(ctx, N.NetworkTCP, destination)
 	if err != nil {
 		return nil, nil, nil, fmt.Errorf("MASQUE H2 TCP dial: %w", err)
 	}
