@@ -58,15 +58,24 @@ public final class Hd extends VpnService {
         int background=0;
         while (SystemClock.elapsedRealtime()<end && readable(tun,expectMarker?3000:500)) {
             int n=Os.read(tun.getFileDescriptor(),b,0,b.length);
-            if (n<20 || (b[0]>>4)!=4) throw new IOException("frame");
+            // A new TUN can receive IPv6 router/neighbor discovery even
+            // without IPv6 application routes. Only allow multicast ICMPv6.
+            if (n>=48 && b[0]>>4==6 && b[6]==58 && b[24]==(byte)255 &&
+                    (b[40]&255)>=130 && (b[40]&255)<=143 && ++background<=128) continue;
+            if (n<20 || (b[0]>>4)!=4) {
+                Log.e("HD3","unexpected_frame n="+n+" version="+(b[0]>>4)+" proto="+b[6]);
+                throw new IOException("frame");
+            }
             boolean gateway=b[16]==10 && b[17]==0 && b[18]==2 && b[19]==2;
             if (expectMarker && gateway && n==29 && b[9]==17 &&
                 (((b[22]&255)<<8)|(b[23]&255))==29998 && b[28]==42) {
                 Log.i("HD3","trap_verified background="+background);
                 return;
             }
-            if (gateway || b[16]==10 || (b[16]&255)==192 || n>=1000 || ++background>128)
+            if (gateway || b[16]==10 || (b[16]&255)==192 || n>=1000 || ++background>128) {
+                Log.e("HD3","unexpected_ipv4 n="+n+" proto="+b[9]+" gateway="+gateway);
                 throw new IOException("fixture entered TUN");
+            }
         }
         if (expectMarker) throw new IOException("control");
         Log.i("HD3","trap_clean background="+background);

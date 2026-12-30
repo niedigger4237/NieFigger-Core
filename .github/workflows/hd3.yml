@@ -20,6 +20,10 @@ jobs:
         with:
           go-version: '1.26.12'
           cache-dependency-path: source/sing-box/go.sum
+      - uses: actions/cache@v5
+        with:
+          path: ~/.cache/go-build
+          key: hd3-android-35-ndk27-1.26.12-v1
       - name: Socket control and network generation under race detector
         run: cd source/sing-box && go test -race -mod=readonly ./common/hdvpn
       - uses: android-actions/setup-android@v4
@@ -31,6 +35,6 @@ jobs:
         run: |
           set -o pipefail
           bash buildScript/hd3/run.sh 2>&1 | tee "$RUNNER_TEMP/hd3.log" || {
-            grep -E 'error:|\.go:[0-9]+:|Error |^# github|Exception|No space left' "$RUNNER_TEMP/hd3.log" | grep -vE 'https?://|Signature=' |head -8|cut -c1-220|while read -r line;do echo "::error title=Build::$line";done || true
+            grep -E 'error:|\.go:[0-9]+:|Error |^# github|Exception|No space left' "$RUNNER_TEMP/hd3.log" | grep -vE 'https?://|Signature=|::notice' |head -8|cut -c1-220|while read -r line;do echo "::error title=Build::$line";done || true
             exit 1
           }
