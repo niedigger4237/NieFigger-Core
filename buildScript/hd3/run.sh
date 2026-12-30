@@ -55,12 +55,30 @@ keytool -genkeypair -keystore lab.jks -alias lab -keyalg RSA -validity 1 -dname 
 adb install lab.apk
 phase=vpn
 adb shell settings put global captive_portal_mode 0
-adb shell appops set org.nf ACTIVATE_VPN allow
+adb shell appops set --user 0 org.nf ACTIVATE_VPN allow
+adb shell appops get --user 0 org.nf ACTIVATE_VPN
+sleep 2
 adb logcat -c
 adb shell am start -W -n 'org.nf/.Hd\$Start'
 for i in {1..100}; do
   adb logcat -d -s HD3:I >events
   if grep -qE 'PASS|FAIL' events; then break; fi
+  if grep -q AVD_consent events && [[ ! -f consent.done ]]; then
+    # Only interact with the standard Android VPN consent in this disposable
+    # AVD. No user data, no connection outside the runner.
+    adb shell uiautomator dump /data/local/tmp/consent.xml >/dev/null
+    if adb exec-out cat /data/local/tmp/consent.xml | python3 -c '
+import re, subprocess, sys
+import xml.etree.ElementTree as et
+root=et.fromstring(sys.stdin.buffer.read())
+for n in root.iter("node"):
+    if n.get("package")=="com.android.vpndialogs" and n.get("resource-id")=="android:id/button1" and n.get("enabled")=="true":
+        l,t,r,b=map(int,re.findall("[0-9]+",n.get("bounds")))
+        subprocess.run(["adb","shell","input","tap",str((l+r)//2),str((t+b)//2)],check=True)
+        sys.exit(0)
+sys.exit(1)
+'; then touch consent.done; fi
+  fi
   sleep 1
 done
 grep 'HD3' events | cut -c1-140 | paste -sd '|' | while read -r line; do echo "::notice title=AVD::$line";done || true

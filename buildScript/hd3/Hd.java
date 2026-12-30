@@ -15,8 +15,18 @@ public final class Hd extends VpnService {
     public static final class Start extends Activity {
         public void onCreate(Bundle state) {
             super.onCreate(state);
-            if (VpnService.prepare(this) != null) {Log.e("HD3","FAIL consent");return;}
-            startService(new Intent(this,Hd.class));
+            Intent consent=VpnService.prepare(this);
+            if (consent==null) startService(new Intent(this,Hd.class));
+            else {
+                Log.i("HD3","AVD_consent");
+                startActivityForResult(consent, 1);
+            }
+        }
+        @Override protected void onActivityResult(int code, int result, Intent data) {
+            super.onActivityResult(code, result, data);
+            if (code==1 && result==RESULT_OK && VpnService.prepare(this)==null)
+                startService(new Intent(this,Hd.class));
+            else Log.e("HD3","FAIL consent");
         }
     }
     private native boolean runLab(String data);
