@@ -208,6 +208,19 @@ var hdOther = M.ParseSocksaddr("192.0.2.7:17777")
 
 func hdMasque(t *testing.T, h2 bool, o wg.EndpointOptions) (*masque.ManagedClient, *hdRelay) {
 	t.Helper()
+	opts, r := hdMasqueServer(t, h2, o)
+	m, err := masque.NewManagedClient(t.Context(), o.Logger, opts, time.Hour, time.Hour, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { m.Close() })
+	return m, r
+}
+
+// The AVD supplies its own client. A second, eager test client on the host
+// would own an unrelated CONNECT-IP stream throughout the measurement.
+func hdMasqueServer(t *testing.T, h2 bool, o wg.EndpointOptions) (masque.TunnelOptions, *hdRelay) {
+	t.Helper()
 	cert := func() tls.Certificate {
 		key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 		if err != nil {
@@ -258,12 +271,7 @@ func hdMasque(t *testing.T, h2 bool, o wg.EndpointOptions) (*masque.ManagedClien
 	if err != nil {
 		t.Fatal(err)
 	}
-	m, err := masque.NewManagedClient(t.Context(), o.Logger, opts, time.Hour, time.Hour, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { m.Close() })
-	return m, r
+	return opts, r
 }
 
 func TestHD2ConnectIP(t *testing.T) {

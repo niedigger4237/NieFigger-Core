@@ -30,7 +30,7 @@ func TestHD3Host(t *testing.T) {
 	var verify []func()
 	for index, h2 := range []bool{true, false, true} {
 		o, stack, server := wg.HDFixture(t)
-		_, r := hdMasque(t, h2, o)
+		_, r := hdMasqueServer(t, h2, o)
 		drop := index == 2
 		port := r.target.Port()
 		if drop {
@@ -51,8 +51,8 @@ func TestHD3Host(t *testing.T) {
 				for err == nil && n == 32 && b[0] == 4 {
 					n, _, err = sink.ReadFrom(b[:])
 				}
-				if err != nil || n <= 32 || b[0] != 4 || r.initiations.Load() != 1 || r.data.Load() == 0 || r.active.Load() != 0 {
-					t.Errorf("HD3_CHECK drop seen=%t init=%d data=%d active=%d", err == nil && n > 32 && b[0] == 4, r.initiations.Load(), r.data.Load(), r.active.Load())
+				if err != nil || n <= 32 || b[0] != 4 || r.initiations.Load() != 1 || r.data.Load() == 0 || r.connects.Load() != 1 || r.active.Load() != 0 {
+					t.Errorf("HD3_CHECK drop seen=%t init=%d data=%d connects=%d active=%d", err == nil && n > 32 && b[0] == 4, r.initiations.Load(), r.data.Load(), r.connects.Load(), r.active.Load())
 					return
 				}
 				t.Log("direct_drop_seen helper_active=0")
@@ -92,12 +92,12 @@ func TestHD3Host(t *testing.T) {
 				t.Fatal("HD3_CHECK missing exchange")
 			}
 			peer := server.AllowedIPs().LookupFromPacket(netip.Addr{}, o.Address[0].Addr(), nil)
-			if peer == nil || peer.NFSessionGeneration() != 1 || r.initiations.Load() != 1 || r.data.Load() < 1 || r.active.Load() != 0 {
+			if peer == nil || peer.NFSessionGeneration() != 1 || r.initiations.Load() != 1 || r.data.Load() < 1 || r.connects.Load() != 1 || r.active.Load() != 0 {
 				var generation uint64
 				if peer != nil {
 					generation = peer.NFSessionGeneration()
 				}
-				t.Errorf("HD3_CHECK h2=%v generation=%d init=%d data=%d active=%d", h2, generation, r.initiations.Load(), r.data.Load(), r.active.Load())
+				t.Errorf("HD3_CHECK h2=%v generation=%d init=%d data=%d connects=%d active=%d", h2, generation, r.initiations.Load(), r.data.Load(), r.connects.Load(), r.active.Load())
 				return
 			}
 			t.Logf("H2=%v peer_generation=1 initiations=1 tcp=1024 helper_active=0", h2)
