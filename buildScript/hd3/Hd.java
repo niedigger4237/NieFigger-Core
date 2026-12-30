@@ -50,6 +50,27 @@ public final class Hd extends VpnService {
         poll.events=(short)OsConstants.POLLIN;
         return Os.poll(new StructPollfd[]{poll},ms)>0;
     }
+    // Android may validate a new VPN (e.g. DNS connectivity probes) before
+    // the marker arrives. Never allow a fixture packet to hit this interface.
+    private static void trap(ParcelFileDescriptor tun, boolean expectMarker) throws Exception {
+        byte[] b=new byte[65535];
+        long end=SystemClock.elapsedRealtime()+(expectMarker?4000:800);
+        int background=0;
+        while (SystemClock.elapsedRealtime()<end && readable(tun,expectMarker?3000:500)) {
+            int n=Os.read(tun.getFileDescriptor(),b,0,b.length);
+            if (n<20 || (b[0]>>4)!=4) throw new IOException("frame");
+            boolean gateway=b[16]==10 && b[17]==0 && b[18]==2 && b[19]==2;
+            if (expectMarker && gateway && n==29 && b[9]==17 &&
+                (((b[22]&255)<<8)|(b[23]&255))==29998 && b[28]==42) {
+                Log.i("HD3","trap_verified background="+background);
+                return;
+            }
+            if (gateway || b[16]==10 || (b[16]&255)==192 || n>=1000 || ++background>128)
+                throw new IOException("fixture entered TUN");
+        }
+        if (expectMarker) throw new IOException("control");
+        Log.i("HD3","trap_clean background="+background);
+    }
     private void exercise() {
         try {
             System.loadLibrary("hd3");
@@ -59,7 +80,7 @@ public final class Hd extends VpnService {
             try (InputStream raw=getAssets().open("fixture");
                  ParcelFileDescriptor tun=new Builder().setSession("HD3")
                   .addAllowedApplication(getPackageName()).addAddress("10.90.0.1",32)
-                  .addRoute("0.0.0.0",0).addDnsServer("10.80.0.2")
+                  .addRoute("0.0.0.0",0).addDnsServer("203.0.113.53")
                   .setUnderlyingNetworks(new Network[]{physical}).establish()) {
                 if (tun==null) throw new IOException("establish");
                 Thread.sleep(1500);
@@ -67,15 +88,14 @@ public final class Hd extends VpnService {
                 try (DatagramSocket control=new DatagramSocket()) {
                     control.send(new DatagramPacket(new byte[]{42},1,InetAddress.getByName("10.0.2.2"),29998));
                 }
-                if (!readable(tun,3000)) throw new IOException("control");
+                trap(tun,true);
                 byte[] buf=new byte[2048];
-                int n=Os.read(tun.getFileDescriptor(),buf,0,buf.length);
-                if (n!=29 || buf[9]!=17 || buf[28]!=42) throw new IOException("marker");
-                Log.i("HD3","trap_verified");
+                int n;
                 ByteArrayOutputStream b=new ByteArrayOutputStream();
                 while ((n=raw.read(buf))>0) b.write(buf,0,n);
                 if (!runLab(b.toString("UTF-8"))) throw new IOException("trial");
-                if (bound.get()<4 || readable(tun,500)) throw new IOException("unexpected TUN data");
+                trap(tun,false);
+                if (bound.get()<4) throw new IOException("unexpected TUN data");
             }
             Log.i("HD3","PASS detached");
         } catch(Throwable failure) {

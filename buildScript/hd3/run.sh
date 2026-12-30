@@ -54,6 +54,7 @@ keytool -genkeypair -keystore lab.jks -alias lab -keyalg RSA -validity 1 -dname 
 "$bt/apksigner" sign --ks lab.jks --ks-pass pass:android lab.apk
 adb install lab.apk
 phase=vpn
+adb shell settings put global captive_portal_mode 0
 adb shell appops set org.nf ACTIVATE_VPN allow
 adb logcat -c
 adb shell am start -W -n 'org.nf/.Hd\$Start'
