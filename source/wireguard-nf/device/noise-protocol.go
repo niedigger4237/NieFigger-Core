@@ -691,6 +691,7 @@ func (peer *Peer) BeginSymmetricSession() error {
 
 	keypairs := &peer.keypairs
 	keypairs.Lock()
+	keypairs.nfGeneration++
 	defer keypairs.Unlock()
 
 	previous := keypairs.previous

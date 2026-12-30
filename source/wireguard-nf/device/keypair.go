@@ -34,6 +34,7 @@ type Keypair struct {
 
 type Keypairs struct {
 	sync.RWMutex
+	nfGeneration uint64 // monotonic for this peer, including pending responder sessions
 	current  *Keypair
 	previous *Keypair
 	next     atomic.Pointer[Keypair]
