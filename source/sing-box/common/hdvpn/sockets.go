@@ -61,7 +61,11 @@ func (s *Sockets) DialContext(ctx context.Context, network string, dst M.Socksad
 	if s.h2 {
 		want = "tcp"
 	}
-	if !dst.IsIPv4() || dst.AddrPort() != s.outer || network != want {
+	// H2 passes net.ParseIP(...).AddrPort(), which encodes numeric
+	// IPv4 as ::ffff:a.b.c.d. Compare canonical addresses and always dial
+	// the configured IPv4 tuple. Never resolve names or enable IPv6 here.
+	if dst.Fqdn != "" || !s.outer.Addr().Is4() || dst.Addr.Unmap() != s.outer.Addr() ||
+		dst.Port != s.outer.Port() || network != want {
 		return nil, errors.New("HD3 unexpected MASQUE transport or address")
 	}
 	return (&net.Dialer{Control: s.control}).DialContext(ctx, want+"4", s.outer.String())

@@ -99,7 +99,8 @@ func trial(in inputs, p hdvpn.Platform, event func(string)) bool {
 	}
 	var dst net.Addr = net.UDPAddrFromAddrPort(outer)
 	if in.H2 {
-		dst = net.TCPAddrFromAddrPort(outer)
+		// Use the same IPv4-mapped representation as the MASQUE outbound.
+		dst = &net.TCPAddr{IP: net.ParseIP(gw.String()), Port: int(in.Port)}
 	}
 	logger := stages{log.NewNOPFactory().Logger(), event}
 	event("helper")

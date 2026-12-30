@@ -3,6 +3,7 @@ package hdvpn
 import (
 	"context"
 	"errors"
+	"net"
 	"net/netip"
 	"sync"
 	"sync/atomic"
@@ -73,5 +74,43 @@ func TestHD3SocketGeneration(t *testing.T) {
 	cancel()
 	if _, err := s.DialContext(cancelled, "udp", dst); err == nil {
 		t.Fatal("cancelled connect")
+	}
+}
+
+func TestHD3HTTP2OutboundAddress(t *testing.T) {
+	l, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	addr := l.Addr().(*net.TCPAddr).AddrPort()
+	count := 0
+	p := binder(func(int, int64) (int64, error) { count++; return 4, nil })
+	s := Get(With(t.Context(), p, "outer", addr, addr, true), "outer")
+	// Match protocol/masque.NewOutbound and transport/masque/client_h2.go.
+	dst := func(ip string) M.Socksaddr {
+		a := &net.TCPAddr{IP: net.ParseIP(ip), Port: int(addr.Port())}
+		return M.SocksaddrFromNetIP(a.AddrPort())
+	}
+	for _, bad := range []M.Socksaddr{dst("127.0.0.2"), dst("::1"), M.ParseSocksaddr("localhost:443")} {
+		if c, err := s.DialContext(t.Context(), "tcp", bad); err == nil {
+			c.Close()
+			t.Fatal("unexpected address allowed")
+		}
+	}
+	if count != 0 {
+		t.Fatal("unexpected socket")
+	}
+	mapped := dst("127.0.0.1")
+	if !mapped.Addr.Is4In6() {
+		t.Fatal("fixture did not reproduce H2 address representation")
+	}
+	c, err := s.DialContext(t.Context(), "tcp", mapped)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.Close()
+	if count != 1 {
+		t.Fatal("missing socket protection")
 	}
 }
