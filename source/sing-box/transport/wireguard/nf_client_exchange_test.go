@@ -28,6 +28,12 @@ import (
 // with fresh keys. Only the local responder's loopback address is dialed.
 func clientPair(t *testing.T) (*Endpoint, *stackDevice) {
 	t.Helper()
+	o, stack, _ := localPairOptions(t)
+	return startClient(t, o), stack
+}
+
+func localPairOptions(t *testing.T) (EndpointOptions, *stackDevice, *device.Device) {
+	t.Helper()
 	o := teardownOptions(t)
 	key := func() *ecdh.PrivateKey {
 		k, err := ecdh.X25519().GenerateKey(rand.Reader)
@@ -68,7 +74,7 @@ func clientPair(t *testing.T) (*Endpoint, *stackDevice) {
 	o.PrivateKey = base64.StdEncoding.EncodeToString(a.Bytes())
 	o.Peers[0].Endpoint = M.ParseSocksaddrHostPort("127.0.0.1", uint16(port))
 	o.Peers[0].PublicKey = base64.StdEncoding.EncodeToString(b.PublicKey().Bytes())
-	return startClient(t, o), stack
+	return o, stack, server
 }
 
 func TestNFS46EncryptedRebuild(t *testing.T) {

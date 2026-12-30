@@ -108,3 +108,41 @@ for index, (options, error) in enumerate(masque_cases):
     if (result.returncode == 0) != (error is None) or (error and error not in result.stdout + result.stderr):
         raise SystemExit(f"MASQUE case {index} failed, expected {error!r}")
 print(f"Passed {len(masque_cases)} MASQUE configuration checks")
+
+# HD2 checks the reference and the complete exit/DNS policy before startup.
+hd = {"helper": "temp", "timeout": "10s", "on_failure": "stop", "probe_dns": "10.80.0.2"}
+dns = {"type": "udp", "tag": "inner", "server": hd["probe_dns"], "detour": "fixture"}
+hd_cases = [
+    ({}, {}, {}, {}, None),
+    ({}, {}, {"use_http2": True}, {}, None),
+    ({}, {}, idle, {}, None),
+    ({"timeout": "31s"}, {}, {}, {}, "timeout"),
+    ({"helper": "missing"}, {}, {}, {}, "helper"),
+    ({"on_failure": "direct"}, {}, {}, {}, "on_failure"),
+    ({}, {"detour": "temp"}, {}, {}, "detour"),
+    ({}, lazy, {}, {}, "lazy"),
+    ({}, {"system": True}, {}, {}, "userspace"),
+    ({}, {"transport": "proton_tcp"}, {}, {}, "WireGuard"),
+    ({}, {"peers": endpoint["peers"] * 2}, {}, {}, "one plain"),
+    ({}, {"peers": [endpoint["peers"][0] | {"address": "peer.invalid"}]}, {}, {}, "IPv4"),
+    ({}, {"peers": [endpoint["peers"][0] | {"reserved": [1, 2, 3]}]}, {}, {}, "reserved"),
+    ({}, {}, {"auto_http2": True}, {}, "helper"),
+    ({}, {}, {"detour": "fixture"}, {}, "helper"),
+    ({}, {}, {}, {"dns": {}}, "DNS"),
+    ({}, {}, {}, {"dns": {"servers": [dns | {"detour": "temp"}]}}, "DNS"),
+    ({}, {}, {}, {"route": {"final": "temp"}}, "route.final"),
+    ({}, {}, {}, {"route": {"final": "fixture", "rules": [{"network": "udp", "outbound": "temp"}]}}, "route rules"),
+    ({}, {}, {}, {"experimental": {"nf_managed_wireguard_limit": 1}}, "budget"),
+]
+for index, (settings, wg, helper, extra, error) in enumerate(hd_cases):
+    profile = {
+        "endpoints": [endpoint | wg | {"nf_handshake_detour": hd | settings}],
+        "outbounds": [masque | helper | {"tag": "temp"}],
+        "route": {"final": "fixture"},
+        "dns": {"servers": [dns]},
+    } | extra
+    result = subprocess.run([sys.argv[1], "check", "-c", "stdin"], input=json.dumps(profile),
+                            text=True, capture_output=True, timeout=15)
+    if (result.returncode == 0) != (error is None) or (error and error not in result.stdout + result.stderr):
+        raise SystemExit(f"HD2 case {index} failed, expected {error!r}")
+print(f"Passed {len(hd_cases)} HD2 configuration checks")
