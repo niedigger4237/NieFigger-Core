@@ -56,7 +56,7 @@ adb install lab.apk
 phase=vpn
 adb shell appops set org.nf ACTIVATE_VPN allow
 adb logcat -c
-adb shell am start -W -n 'org.nf/.Hd$Start'
+adb shell am start -W -n 'org.nf/.Hd\$Start'
 for i in {1..100}; do
   adb logcat -d -s HD3:I >events
   if grep -qE 'PASS|FAIL' events; then break; fi
