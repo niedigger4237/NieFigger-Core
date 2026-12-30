@@ -261,6 +261,9 @@ func (peer *Peer) timersHandshakeComplete() {
 	peer.timers.maxHandshakeAttempts.Store(peer.device.maxHandshakeAttemps())
 	peer.timers.sentLastMinuteHandshake.Store(false)
 	peer.lastHandshakeNano.Store(time.Now().UnixNano())
+	if notify := peer.device.nfHandshakeComplete.Load(); notify != nil {
+		(*notify)()
+	}
 }
 
 /* Should be called after an ephemeral key is created, which is before sending a handshake response or after receiving a handshake response. */

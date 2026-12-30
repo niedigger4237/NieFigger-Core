@@ -29,6 +29,7 @@ func OpenTunnel(ctx context.Context, log logger.ContextLogger, options TunnelOpt
 // ManagedClient is limited to direct, fixed-transport user-space CONNECT-IP.
 // A generation owns its stack and both pumps. No dial can cross its teardown.
 type ManagedClient struct {
+	hd3                         bool
 	requested                   string
 	released                    atomic.Bool
 	ctx                         context.Context
@@ -82,6 +83,14 @@ func newManagedClient(parent context.Context, suspend, teardown time.Duration, o
 	return m, nil
 }
 
+// EnableHandshakeDiagnostics only affects the temporary VPN helper.
+// A socket lease ending and a tunnel actually being freed are separate events.
+func (m *ManagedClient) EnableHandshakeDiagnostics() {
+	m.mu.Lock()
+	m.hd3 = true
+	m.mu.Unlock()
+}
+
 func (m *ManagedClient) stopLocked() {
 	m.epoch++
 	if m.timer != nil {
@@ -121,8 +130,12 @@ func (m *ManagedClient) expire(token uint64) {
 		return
 	}
 	if m.suspended {
+		start := time.Now()
 		if err := t.Close(); err != nil {
 			t.logger.ErrorContext(m.ctx, "MASQUE idle teardown: ", err)
+		}
+		if m.hd3 {
+			t.logger.Info("HD3 stage=MASQUE_TEARDOWN stage_ms=", time.Since(start).Milliseconds())
 		}
 		m.tunnel = nil
 		m.suspended = false

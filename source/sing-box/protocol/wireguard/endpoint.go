@@ -1,7 +1,6 @@
 package wireguard
 
 import (
-	"github.com/sagernet/sing-box/common/hdvpn"
 	"context"
 	"net"
 	"net/netip"
@@ -13,6 +12,7 @@ import (
 	"github.com/sagernet/sing-box/adapter/endpoint"
 	"github.com/sagernet/sing-box/common/chainstats"
 	"github.com/sagernet/sing-box/common/dialer"
+	"github.com/sagernet/sing-box/common/hdvpn"
 	"github.com/sagernet/sing-box/common/iponly"
 	C "github.com/sagernet/sing-box/constant"
 	"github.com/sagernet/sing-box/log"
@@ -299,7 +299,7 @@ func (w *Endpoint) InterfaceUpdated(ctx context.Context) {
 	}
 	if w.hdHelper != "" {
 		// Cancel synchronously: no delayed update may cross publication.
-		_ = w.endpoint.Close()
+		_ = w.endpoint.BindUpdate()
 		return
 	}
 	go w.updateBind(ctx, false)

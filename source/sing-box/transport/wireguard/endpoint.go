@@ -448,6 +448,13 @@ func (e *Endpoint) startTransport() error {
 	}
 	e.device = wgDevice
 	if e.hd != nil {
+		wgDevice.SetNFHandshakeComplete(func() {
+			if e.TransportReady() {
+				e.detourEvent("REKEY")
+			} else {
+				e.detourEvent("WG_AUTHENTICATED")
+			}
+		})
 		e.allowedIPs = wgDevice.AllowedIPs()
 		return wgDevice.Up()
 	}
@@ -495,6 +502,7 @@ func (e *Endpoint) Close() error {
 	if e.hd != nil {
 		e.hd.cancel()
 		e.hd.once.Do(func() {}) // join startup before disposing the Device
+		defer e.detourEvent("CLOSED")
 		if e.hd.bind != nil {
 			e.hd.bind.shutdown()
 		}

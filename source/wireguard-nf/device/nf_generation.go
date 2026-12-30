@@ -14,3 +14,9 @@ func (peer *Peer) NFSessionGeneration() uint64 {
 	}
 	return kp.nfGeneration
 }
+
+// SetNFHandshakeComplete observes normal handshake completion for a single-peer
+// Device without exposing the peer's identity or changing any timer settings.
+func (d *Device) SetNFHandshakeComplete(f func()) {
+	d.nfHandshakeComplete.Store(&f)
+}

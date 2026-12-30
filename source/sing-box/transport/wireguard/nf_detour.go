@@ -6,7 +6,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"github.com/sagernet/sing-box/common/hdvpn"
 	"net"
 	"net/netip"
 	"runtime"
@@ -14,6 +13,7 @@ import (
 	"time"
 
 	"github.com/miekg/dns"
+	"github.com/sagernet/sing-box/common/hdvpn"
 	"github.com/sagernet/sing-box/common/wgbudget"
 	"github.com/sagernet/sing-tun"
 	M "github.com/sagernet/sing/common/metadata"
@@ -27,11 +27,14 @@ type HandshakeDetour struct {
 }
 
 type detourLifecycle struct {
-	ctx    context.Context
-	cancel context.CancelFunc
-	once   sync.Once
-	err    error
-	bind   *detourBind
+	events        sync.Mutex
+	started, last time.Time
+	terminated    bool
+	ctx           context.Context
+	cancel        context.CancelFunc
+	once          sync.Once
+	err           error
+	bind          *detourBind
 }
 
 func validateDetour(o EndpointOptions) error {
@@ -79,7 +82,28 @@ func newDetour(o EndpointOptions) *detourLifecycle {
 	return &detourLifecycle{ctx: ctx, cancel: cancel, err: net.ErrClosed}
 }
 
+// Only constant event names enter the log. Never forward errors or endpoints.
+func (e *Endpoint) detourEvent(stage string) {
+	h := e.hd
+	h.events.Lock()
+	defer h.events.Unlock()
+	if h.terminated {
+		return
+	}
+	now := time.Now()
+	if h.started.IsZero() {
+		h.started = now
+		h.last = now
+	}
+	if stage == "CLOSED" {
+		h.terminated = true
+	}
+	e.options.Logger.Info("HD3 stage=", stage, " stage_ms=", now.Sub(h.last).Milliseconds(), " total_ms=", now.Sub(h.started).Milliseconds())
+	h.last = now
+}
+
 func (e *Endpoint) stopDetour() error {
+	e.detourEvent("NETWORK_CHANGED")
 	_ = e.Close()
 	return errors.New("handshake detour: network changed, restart required")
 }
@@ -100,7 +124,20 @@ func (e *Endpoint) StartDetour(parent context.Context) error {
 			h.err = err
 			return
 		}
+		e.detourEvent("WARP_CONNECT")
 		h.err = e.transition(ctx)
+		if h.err != nil {
+			switch {
+			case errors.Is(ctx.Err(), context.DeadlineExceeded):
+				e.detourEvent("TIMEOUT")
+			case parent.Err() != nil:
+				e.detourEvent("CANCELLED")
+			default:
+				e.detourEvent("FAILED")
+			}
+		} else {
+			e.detourEvent("DIRECT_ACTIVE")
+		}
 	})
 	if h.err != nil {
 		_ = e.Close()
@@ -130,6 +167,7 @@ func (e *Endpoint) transition(ctx context.Context) error {
 			b.shutdown()
 		}
 	}()
+	e.detourEvent("WG_HANDSHAKE")
 	if err = e.startTransport(); err != nil {
 		return err
 	}
@@ -140,6 +178,7 @@ func (e *Endpoint) transition(ctx context.Context) error {
 	if peer == nil || peer.NFSessionGeneration() != 1 {
 		return errors.New("handshake detour: unstable initial session")
 	}
+	e.detourEvent("DIRECT_PROBE")
 	direct, err := e.options.Dialer.ListenPacket(ctx, dest)
 	if err != nil {
 		return fmt.Errorf("handshake detour: direct socket: %w", err)
@@ -163,9 +202,11 @@ func (e *Endpoint) transition(ctx context.Context) error {
 			return errors.New("handshake detour: rekey before confirmation")
 		}
 	}
+	e.detourEvent("SESSION_CONFIRMED")
 	if err = b.releaseHelper(); err != nil {
 		return fmt.Errorf("handshake detour: release helper: %w", err)
 	}
+	e.detourEvent("HELPER_SOCKET_RELEASED")
 	if !stop() {
 		<-aborted
 		return ctx.Err()

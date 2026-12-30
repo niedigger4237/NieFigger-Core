@@ -1,7 +1,6 @@
 package masque
 
 import (
-	"github.com/sagernet/sing-box/common/hdvpn"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -15,6 +14,7 @@ import (
 	"github.com/sagernet/sing-box/common/cloudflare"
 	"github.com/sagernet/sing-box/common/congestion"
 	"github.com/sagernet/sing-box/common/dialer"
+	"github.com/sagernet/sing-box/common/hdvpn"
 	"github.com/sagernet/sing-box/common/tls"
 	C "github.com/sagernet/sing-box/constant"
 	"github.com/sagernet/sing-box/log"
@@ -234,6 +234,9 @@ func NewOutbound(ctx context.Context, router adapter.Router, logger log.ContextL
 			outbound.client, err = masque.NewManagedClient(ctx, logger, tunnelOptions,
 				time.Duration(options.NFIdleSuspend), time.Duration(options.NFIdleTeardown),
 				outboundpkg.ChainOwnersFromContext(ctx, tag))
+			if err == nil && hdvpn.Get(ctx, tag) != nil {
+				outbound.client.(*masque.ManagedClient).EnableHandshakeDiagnostics()
+			}
 		} else {
 			outbound.client, err = masque.OpenTunnel(ctx, logger, tunnelOptions)
 		}
