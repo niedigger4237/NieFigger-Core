@@ -122,6 +122,9 @@ func Context(
 }
 
 func New(options Options) (instance *Box, resultErr error) {
+	if err := validateHandshakePolicy(options.Options); err != nil {
+		return nil, err
+	}
 	createdAt := time.Now()
 	ctx := options.Context
 	if ctx == nil {

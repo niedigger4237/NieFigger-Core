@@ -30,6 +30,7 @@ import (
 )
 
 type Endpoint struct {
+	hd *detourLifecycle
 	managed *clientLifecycle
 	lazyAllowed atomic.Bool
 	packetDevice atomic.Pointer[device.Device]
@@ -56,10 +57,13 @@ type Endpoint struct {
 }
 
 func NewEndpoint(options EndpointOptions) (*Endpoint, error) {
+	if err := validateDetour(options); err != nil {
+		return nil, err
+	}
 	if err := validateClient(options); err != nil {
 		return nil, err
 	}
-	if options.NFManagedClient {
+	if options.NFManagedClient || options.NFHandshakeDetour != nil {
 		// Explicit client-only mode. No unsolicited inbound forwarders
 		// whose lifetime could extend beyond the last outbound socket.
 		options.Handler = nil
@@ -187,6 +191,7 @@ func NewEndpoint(options EndpointOptions) (*Endpoint, error) {
 		}
 	}
 	return &Endpoint{
+		hd: newDetour(options),
 		managed: managed,
 		nfAWGInitialGenerator: initialGenerator,
 		nfAWGTrialGenerator: trialGenerator,
@@ -203,6 +208,9 @@ func NewEndpoint(options EndpointOptions) (*Endpoint, error) {
 // selectBind keeps native UDP recovery scoped to the native UDP bind.
 // TCP uses the regular outbound dialer and its own reconnect lifecycle.
 func (e *Endpoint) selectBind() (conn.Bind, bool, error) {
+	if e.hd != nil {
+		return e.hd.bind, false, nil
+	}
 	if isProtonStreamTransport(e.options.Transport) {
 		bind, err := newProtonTCPBind(e.options.Context, e.options.Dialer, e.peers[0].endpoint, e.options.ChainCounter)
 		if err == nil {
@@ -232,10 +240,14 @@ func (e *Endpoint) selectBind() (conn.Bind, bool, error) {
 // TransportReady describes the local data plane, not an authenticated remote
 // session. Numeric peers start during Start; domain peers defer to PostStart.
 func (e *Endpoint) TransportReady() bool {
-	return e.transportReady.Load()
+	return e.transportReady.Load() && (e.hd == nil || e.hd.ctx.Err() == nil)
 }
 
 func (e *Endpoint) Start(postStart bool) error {
+	if e.hd != nil {
+		// The helper starts at PostStart. The adapter runs StartDetour at Started.
+		return nil
+	}
 	if e.options.NFLazyBuild {
 		e.stateAccess.Lock()
 		defer e.stateAccess.Unlock()
@@ -274,7 +286,7 @@ func (e *Endpoint) startTransport() error {
 	}
 	// A managed userspace client has no inbound forwarders. It calls Up
 	// synchronously after IPC instead of queuing a late TUN EventUp.
-	if e.managed == nil {
+	if e.managed == nil && e.hd == nil {
 		if err = e.tunDevice.Start(); err != nil {
 			return err
 		}
@@ -435,6 +447,10 @@ func (e *Endpoint) startTransport() error {
 		return E.New("setup wireguard failed") // IPC contains private keys and peer credentials.
 	}
 	e.device = wgDevice
+	if e.hd != nil {
+		e.allowedIPs = wgDevice.AllowedIPs()
+		return wgDevice.Up()
+	}
 	e.packetDevice.Store(wgDevice)
 	// Enable destructive recovery only after successful IPC setup.
 	wgDevice.EnableNieFiggerHandshakeRecovery(recoveryEnabled)
@@ -450,6 +466,9 @@ func (e *Endpoint) startTransport() error {
 }
 
 func (e *Endpoint) DialContext(ctx context.Context, network string, destination M.Socksaddr) (net.Conn, error) {
+	if e.hd != nil && !e.TransportReady() {
+		return nil, net.ErrClosed
+	}
 	if !destination.Addr.IsValid() {
 		return nil, E.Cause(os.ErrInvalid, "invalid non-IP destination")
 	}
@@ -460,6 +479,9 @@ func (e *Endpoint) DialContext(ctx context.Context, network string, destination 
 }
 
 func (e *Endpoint) ListenPacket(ctx context.Context, destination M.Socksaddr) (net.PacketConn, error) {
+	if e.hd != nil && !e.TransportReady() {
+		return nil, net.ErrClosed
+	}
 	if !destination.Addr.IsValid() {
 		return nil, E.Cause(os.ErrInvalid, "invalid non-IP destination")
 	}
@@ -470,6 +492,13 @@ func (e *Endpoint) ListenPacket(ctx context.Context, destination M.Socksaddr) (n
 }
 
 func (e *Endpoint) Close() error {
+	if e.hd != nil {
+		e.hd.cancel()
+		e.hd.once.Do(func() {}) // join startup before disposing the Device
+		if e.hd.bind != nil {
+			e.hd.bind.shutdown()
+		}
+	}
 	if m := e.managed; m != nil {
 		m.close.Do(func() {
 			e.stateAccess.Lock()
@@ -527,6 +556,9 @@ func (e *Endpoint) closeTransportLocked() error {
 }
 
 func (e *Endpoint) Lookup(address netip.Addr) *device.Peer {
+	if e.hd != nil && !e.TransportReady() {
+		return nil
+	}
 	if e.managed != nil {
 		e.stateAccess.Lock()
 		defer e.stateAccess.Unlock()
@@ -538,6 +570,9 @@ func (e *Endpoint) Lookup(address netip.Addr) *device.Peer {
 }
 
 func (e *Endpoint) BindUpdate() error {
+	if e.hd != nil {
+		return e.stopDetour()
+	}
 	e.stateAccess.Lock()
 	defer e.stateAccess.Unlock()
 	if e.device == nil || e.clientDormantLocked() {
@@ -549,6 +584,9 @@ func (e *Endpoint) BindUpdate() error {
 // BindUpdateFromRecoveryOwner is called only by S10, after its dependency
 // ordering has admitted this endpoint. It uses the existing lifecycle lock.
 func (e *Endpoint) BindUpdateFromRecoveryOwner(ctx context.Context) error {
+	if e.hd != nil {
+		return e.stopDetour()
+	}
 	e.stateAccess.Lock()
 	defer e.stateAccess.Unlock()
 	if err := ctx.Err(); err != nil {
@@ -576,6 +614,9 @@ func (e *Endpoint) RestartAndroidAfterInterfaceChange() error {
 }
 
 func (e *Endpoint) restartAfterInterfaceChange(rotatePort bool) error {
+	if e.hd != nil {
+		return e.stopDetour()
+	}
 	e.stateAccess.Lock()
 	defer e.stateAccess.Unlock()
 	if e.clientDormantLocked() {

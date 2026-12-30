@@ -15,6 +15,7 @@ import (
 )
 
 type EndpointOptions struct {
+	NFHandshakeDetour *HandshakeDetour
 	NFIdleTeardown time.Duration
 	NFIdleSuspend time.Duration
 	NFManagedClient bool

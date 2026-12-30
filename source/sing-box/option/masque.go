@@ -57,3 +57,9 @@ type MASQUEOutboundTLSOptions struct {
 type MASQUEOutboundTLSOptionsContainer struct {
 	TLS *MASQUEOutboundTLSOptions `json:"tls,omitempty"`
 }
+
+// NFHandshakeCompatible excludes registration, transport fallback and nested detours.
+func (o MASQUEOutboundOptions) NFHandshakeCompatible() bool {
+	return o.Detour == "" && !o.AutoHTTP2 && !o.UseL4Proxy && !o.System &&
+		!o.UseIPv6 && o.Credentials != nil && o.Credentials.IPv4 != "" && (o.TLS == nil || !o.TLS.Insecure)
+}

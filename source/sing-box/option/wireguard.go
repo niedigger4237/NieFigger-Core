@@ -6,7 +6,15 @@ import (
 	"github.com/sagernet/sing/common/json/badoption"
 )
 
+type NFHandshakeDetourOptions struct {
+	Helper    string             `json:"helper"`
+	ProbeDNS  netip.Addr         `json:"probe_dns"`
+	Timeout   badoption.Duration `json:"timeout,omitempty"`
+	OnFailure string             `json:"on_failure,omitempty"`
+}
+
 type WireGuardEndpointOptions struct {
+	NFHandshakeDetour *NFHandshakeDetourOptions `json:"nf_handshake_detour,omitempty"`
 	NFIdleTeardown badoption.Duration `json:"nf_idle_teardown,omitempty"`
 	NFIdleSuspend badoption.Duration `json:"nf_idle_suspend,omitempty"`
 	NFManagedClient bool `json:"nf_managed_client,omitempty"`

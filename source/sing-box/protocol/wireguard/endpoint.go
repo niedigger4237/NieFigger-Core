@@ -53,6 +53,7 @@ type Endpoint struct {
 	nfRootDirty    bool
 	nfVPNRestart   bool
 	nfRootHandover atomic.Bool
+	hdHelper       string
 }
 
 func NewEndpoint(ctx context.Context, router adapter.Router, logger log.ContextLogger, tag string, options option.WireGuardEndpointOptions) (adapter.Endpoint, error) {
@@ -63,6 +64,10 @@ func NewEndpoint(ctx context.Context, router adapter.Router, logger log.ContextL
 		dnsRouter:      service.FromContext[adapter.DNSRouter](ctx),
 		logger:         logger,
 		localAddresses: options.Address,
+	}
+	hd, err := ep.detourOptions(options)
+	if err != nil {
+		return nil, err
 	}
 	if options.Detour != "" && options.ListenPort != 0 {
 		return nil, E.New("`listen_port` is conflict with `detour`")
@@ -141,6 +146,7 @@ func NewEndpoint(ctx context.Context, router adapter.Router, logger log.ContextL
 	}
 	recoveryPolicy := nfHandshakeRecoveryPolicy(len(options.Peers),options.DisablePauses,ep.nfRootRebind,ep.nfVPNRestart,androidSocketControl != nil)
 	wgEndpoint, err := wireguard.NewEndpoint(wireguard.EndpointOptions{
+		NFHandshakeDetour: hd,
 		NFIdleTeardown: time.Duration(options.NFIdleTeardown),
 		NFIdleSuspend: time.Duration(options.NFIdleSuspend),
 		NFManagedClient: options.NFManagedClient,
@@ -230,11 +236,19 @@ func (w *Endpoint) Start(stage adapter.StartStage, scope *adapter.Scope) error {
 	switch stage {
 	case adapter.StartStateInitialize:
 		scope.Add(w.endpoint.Close)
+		if w.hdHelper != "" {
+			_, err := w.resolveHelper()
+			return err
+		}
 	case adapter.StartStateStart:
 		if w.nfRootRebind {
 			w.nfRootNetwork = w.nfCurrentBindNetwork()
 		}
 		return w.endpoint.Start(false)
+	case adapter.StartStateStarted:
+		if w.hdHelper != "" {
+			return w.endpoint.StartDetour(scope.Context())
+		}
 	case adapter.StartStatePostStart:
 		if w.endpoint.ManagedClient() {
 			w.pinChainDependencies()
@@ -272,6 +286,11 @@ func (w *Endpoint) shouldUpdateInterfaceBind(ctx context.Context) bool {
 
 func (w *Endpoint) InterfaceUpdated(ctx context.Context) {
 	if !w.shouldUpdateInterfaceBind(ctx) {
+		return
+	}
+	if w.hdHelper != "" {
+		// Cancel synchronously: no delayed update may cross publication.
+		_ = w.endpoint.Close()
 		return
 	}
 	go w.updateBind(ctx, false)
@@ -501,6 +520,9 @@ func (w *Endpoint) DialContext(ctx context.Context, network string, destination 
 	}
 	defer finish()
 	if destination.IsDomain() {
+		if w.hdHelper != "" {
+			return nil, E.New("handshake detour: resolve via in-tunnel DNS first")
+		}
 		destinationAddresses, err := w.dnsRouter.Lookup(ctx, destination.Fqdn, adapter.DNSQueryOptions{})
 		if err != nil {
 			return nil, err
@@ -520,6 +542,9 @@ func (w *Endpoint) ListenPacketWithDestination(ctx context.Context, destination 
 	}
 	defer finish()
 	if destination.IsDomain() {
+		if w.hdHelper != "" {
+			return nil, netip.Addr{}, E.New("handshake detour: resolve via in-tunnel DNS first")
+		}
 		destinationAddresses, err := w.dnsRouter.Lookup(ctx, destination.Fqdn, adapter.DNSQueryOptions{})
 		if err != nil {
 			return nil, netip.Addr{}, err
