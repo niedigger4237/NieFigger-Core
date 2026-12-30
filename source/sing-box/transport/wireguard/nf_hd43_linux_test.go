@@ -98,6 +98,20 @@ func TestHD43Accounting(t *testing.T) {
 			}
 			e := HDEndpoint(t, o)
 			err := e.StartDetour(t.Context())
+			if !lost && err == nil {
+				// A loopback response may reach the DNS reader before the
+				// sender returns from WriteTo or the stack finishes Write.
+				// FINISH is a snapshot, not a barrier for those goroutines.
+				p := &e.hd.bind.raw
+				deadline := time.Now().Add(time.Second)
+				for p.data.Load() < 2 || p.incoming.Written.Load() < 2 {
+					if time.Now().After(deadline) {
+						t.Fatal("missing completed direct writes")
+					}
+					time.Sleep(time.Millisecond)
+				}
+				e.tracePaths("SETTLED")
+			}
 			r.mu.Lock()
 			lines := strings.Join(r.lines, "\n")
 			r.mu.Unlock()
@@ -126,7 +140,8 @@ func TestHD43Accounting(t *testing.T) {
 			}
 			require("HD43 dns=DIRECT1 op=VALIDATE writes=1 reads=1 check=OK")
 			require("HD43 dns=DIRECT2 op=VALIDATE writes=1 reads=1 check=OK")
-			require("HD43 path=DIRECT phase=FINISH gen=1 sent=[2-9] data=2 recv=[2-9] .* rejected=0 accepted=[2-9] .* allow=2 stack=2 stack_err=0 fault=NONE close=NONE")
+			require("HD43 path=DIRECT phase=FINISH gen=1 .* rejected=0 accepted=[2-9] .* allow=2 .* stack_err=0 fault=NONE close=NONE")
+			require("HD43 path=DIRECT phase=SETTLED gen=1 sent=[2-9] data=2 recv=[2-9] .* rejected=0 accepted=[2-9] .* allow=2 stack=2 stack_err=0 fault=NONE close=NONE")
 			require("HD3 stage=DIRECT_ACTIVE ")
 		})
 	}

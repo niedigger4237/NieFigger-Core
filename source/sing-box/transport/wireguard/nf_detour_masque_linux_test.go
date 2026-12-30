@@ -22,11 +22,15 @@ import (
 	"time"
 
 	connectip "github.com/Diniboy1123/connect-ip-go"
+	"github.com/sagernet/gvisor/pkg/tcpip"
+	"github.com/sagernet/gvisor/pkg/tcpip/adapters/gonet"
+	"github.com/sagernet/gvisor/pkg/tcpip/header"
 	"github.com/sagernet/quic-go/http3"
 	"github.com/sagernet/quic-go/quicvarint"
 	boxTLS "github.com/sagernet/sing-box/common/tls"
 	"github.com/sagernet/sing-box/option"
 	"github.com/sagernet/sing-box/transport/masque"
+	tun "github.com/sagernet/sing-tun"
 	M "github.com/sagernet/sing/common/metadata"
 )
 
@@ -217,9 +221,7 @@ func hdMasque(t *testing.T, h2 bool, o wg.EndpointOptions) (*masque.ManagedClien
 	return m, r
 }
 
-// The AVD supplies its own client. A second, eager test client on the host
-// would own an unrelated CONNECT-IP stream throughout the measurement.
-func hdMasqueServer(t *testing.T, h2 bool, o wg.EndpointOptions) (masque.TunnelOptions, *hdRelay) {
+func hdLocalTLS(t *testing.T) (boxTLS.Config, *tls.Config) {
 	t.Helper()
 	cert := func() tls.Certificate {
 		key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
@@ -238,6 +240,64 @@ func hdMasqueServer(t *testing.T, h2 bool, o wg.EndpointOptions) (masque.TunnelO
 		t.Fatal(err)
 	}
 	st := &tls.Config{Certificates: []tls.Certificate{server}, ClientAuth: tls.RequireAnyClientCert}
+	return conf, st
+}
+
+// Unlike the detour fixture this control puts H2 inside WireGuard.
+// Model the real TCPAddr constructed with net.ParseIP, including its
+// mapped IPv4 representation, and require an authenticated CONNECT-IP.
+func TestHD43H2OverWireGuard(t *testing.T) {
+	o, stack, _ := wg.HDFixture(t)
+	target := o.NFHandshakeDetour.ProbeDNS
+	o.NFHandshakeDetour = nil
+	e, err := wg.NewEndpoint(o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer e.Close()
+	if err = e.Start(false); err != nil {
+		t.Fatal(err)
+	}
+	if err = e.Start(true); err != nil {
+		t.Fatal(err)
+	}
+	addr := tcpip.FullAddress{NIC: tun.DefaultNIC, Addr: tun.AddressFromAddr(target), Port: 8443}
+	listener, err := gonet.ListenTCP(stack.HDStack(), addr, header.IPv4ProtocolNumber)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	conf, st := hdLocalTLS(t)
+	relay := &hdRelay{h2: true}
+	s := httptest.NewUnstartedServer(relay)
+	_ = s.Listener.Close()
+	s.Listener = listener
+	s.EnableHTTP2 = true
+	s.TLS = st
+	s.StartTLS()
+	defer s.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 6*time.Second)
+	defer cancel()
+	ip := net.ParseIP(target.String())
+	if ip.To4() == nil || len(ip) != net.IPv6len {
+		t.Fatal("expected mapped IPv4 test target")
+	}
+	closer, conn, resp, err := masque.ConnectTunnelH2(ctx, e, conf, &net.TCPAddr{IP: ip, Port: int(addr.Port)}, "https://localhost")
+	if err != nil {
+		t.Fatal("H2 over WireGuard failed before CONNECT-IP")
+	}
+	defer closer.Close()
+	defer conn.Close()
+	if resp.StatusCode != 200 || relay.connects.Load() != 1 {
+		t.Fatal("expected one CONNECT-IP over WireGuard")
+	}
+}
+
+// The AVD supplies its own client. A second, eager test client on the host
+// would own an unrelated CONNECT-IP stream throughout the measurement.
+func hdMasqueServer(t *testing.T, h2 bool, o wg.EndpointOptions) (masque.TunnelOptions, *hdRelay) {
+	t.Helper()
+	conf, st := hdLocalTLS(t)
 	relay, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 2)})
 	if err != nil {
 		t.Fatal(err)
@@ -267,7 +327,7 @@ func hdMasqueServer(t *testing.T, h2 bool, o wg.EndpointOptions) (masque.TunnelO
 		opts.Endpoint = socket.LocalAddr()
 	}
 	r.outerPort = M.SocksaddrFromNet(opts.Endpoint).Port
-	r.serverPin, err = x509.MarshalPKIXPublicKey(&server.PrivateKey.(*ecdsa.PrivateKey).PublicKey)
+	r.serverPin, err = x509.MarshalPKIXPublicKey(&st.Certificates[0].PrivateKey.(*ecdsa.PrivateKey).PublicKey)
 	if err != nil {
 		t.Fatal(err)
 	}
