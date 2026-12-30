@@ -5,6 +5,7 @@ package wireguard_test
 import (
 	"encoding/json"
 	"io"
+	"net"
 	"net/netip"
 	"os"
 	"testing"
@@ -27,11 +28,36 @@ func TestHD3Host(t *testing.T) {
 	hdVirtual = netip.MustParseAddr("10.0.2.2")
 	var inputs []map[string]any
 	var verify []func()
-	for _, h2 := range []bool{true, false} {
+	for index, h2 := range []bool{true, false, true} {
 		o, stack, server := wg.HDFixture(t)
 		_, r := hdMasque(t, h2, o)
-		inputs = append(inputs, map[string]any{"H2": h2, "Port": r.outerPort, "Pin": r.serverPin,
-			"Peer": r.target.Port(), "Key": o.PrivateKey, "Public": o.Peers[0].PublicKey})
+		drop := index == 2
+		port := r.target.Port()
+		if drop {
+			// Only the CONNECT-IP path reaches this peer. The direct UDP
+			// endpoint counts the challenge and deliberately sends no reply.
+			sink, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { sink.Close() })
+			port = uint16(sink.LocalAddr().(*net.UDPAddr).Port)
+			r.advertisedPort.Store(uint32(port))
+			verify = append(verify, func() {
+				var b [2048]byte
+				sink.SetReadDeadline(time.Now().Add(time.Second))
+				n, _, err := sink.ReadFrom(b[:])
+				if err != nil || n <= 32 || b[0] != 4 || r.initiations.Load() != 1 || r.data.Load() == 0 || r.active.Load() != 0 {
+					t.Fatal("missing isolated direct challenge or unreleased helper")
+				}
+				t.Log("direct_drop_seen helper_active=0")
+			})
+		}
+		inputs = append(inputs, map[string]any{"Drop": drop, "H2": h2, "Port": r.outerPort, "Pin": r.serverPin,
+			"Peer": port, "Key": o.PrivateKey, "Public": o.Peers[0].PublicKey})
+		if drop {
+			continue
+		}
 		ip := netip.MustParseAddr("10.80.0.2")
 		addr := tcpip.FullAddress{NIC: tun.DefaultNIC, Addr: tun.AddressFromAddr(ip), Port: 18888}
 		listener, err := gonet.ListenTCP(stack.HDStack(), addr, header.IPv4ProtocolNumber)

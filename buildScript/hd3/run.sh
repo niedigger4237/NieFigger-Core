@@ -68,10 +68,15 @@ if ! grep -q 'PASS detached' events; then
  adb logcat -d | grep -E 'AndroidRuntime: (java|Caused)|signal [0-9]|panic:|Fatal signal|linker:.*libhd3' | head -5 |cut -c1-190 |while read -r line; do echo "::error title=AVD::$line";done || true
  exit 1
 fi
+grep -q 'stage=direct_refused' events
+test "$(grep -c 'stage=DIRECT_ACTIVE' events)" = 2
+test "$(grep -c 'stage=DIRECT_PROBE' events)" = 3
+test "$(grep -c 'stage=SESSION_CONFIRMED' events)" = 2
 test "$(grep -c 'stage=generation_one' events)" = 2
 test "$(grep -c 'stage=S49_teardown' events)" = 2
 touch assets/fixture.done
 wait "$host"
 host=
-grep 'peer_generation=' host.log |while read -r line;do echo "::notice title=Peer::$line";done
+grep -q 'direct_drop_seen' host.log
+grep -E 'direct_drop_seen|peer_generation=' host.log |while read -r line;do echo "::notice title=Peer::$line";done
 test "$(grep -c 'peer_generation=1' host.log)" = 2

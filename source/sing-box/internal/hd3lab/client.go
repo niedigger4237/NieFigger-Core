@@ -24,11 +24,29 @@ import (
 	"github.com/sagernet/sing-box/option"
 	"github.com/sagernet/sing-box/transport/masque"
 	wg "github.com/sagernet/sing-box/transport/wireguard"
+	"github.com/sagernet/sing/common/logger"
 	M "github.com/sagernet/sing/common/metadata"
 )
 
+type stages struct {
+	logger.ContextLogger
+	event func(string)
+}
+
+func (s stages) Info(args ...any) {
+	if len(args) < 2 || args[0] != "HD3 stage=" {
+		return
+	}
+	if stage, ok := args[1].(string); ok {
+		switch stage {
+		case "WG_HANDSHAKE", "WG_AUTHENTICATED", "DIRECT_PROBE", "SESSION_CONFIRMED", "HELPER_SOCKET_RELEASED", "DIRECT_ACTIVE", "FAILED", "TIMEOUT", "NETWORK_CHANGED":
+			s.event(stage)
+		}
+	}
+}
+
 type inputs struct {
-	H2          bool
+	Drop, H2    bool
 	Port, Peer  uint16
 	Pin         []byte
 	Key, Public string
@@ -36,7 +54,7 @@ type inputs struct {
 
 func run(data []byte, p hdvpn.Platform, event func(string)) bool {
 	var cases []inputs
-	if json.Unmarshal(data, &cases) != nil || len(cases) != 2 || !cases[0].H2 || cases[1].H2 {
+	if json.Unmarshal(data, &cases) != nil || len(cases) != 3 || !cases[2].Drop || cases[0].Drop || cases[1].Drop || !cases[0].H2 || cases[1].H2 {
 		return false
 	}
 	for _, c := range cases {
@@ -83,7 +101,7 @@ func trial(in inputs, p hdvpn.Platform, event func(string)) bool {
 	if in.H2 {
 		dst = net.TCPAddrFromAddrPort(outer)
 	}
-	logger := log.NewNOPFactory().Logger()
+	logger := stages{log.NewNOPFactory().Logger(), event}
 	event("helper")
 	m, err := masque.NewManagedClient(ctx, logger, masque.TunnelOptions{
 		UseHTTP2: in.H2, Address: []netip.Prefix{netip.MustParsePrefix("192.0.2.2/32")},
@@ -99,6 +117,10 @@ func trial(in inputs, p hdvpn.Platform, event func(string)) bool {
 		Peers:             []wg.PeerOptions{{Endpoint: M.SocksaddrFromNetIP(peer), PublicKey: in.Public, AllowedIPs: []netip.Prefix{netip.PrefixFrom(dnsAddr, 32)}}},
 		NFHandshakeDetour: &wg.HandshakeDetour{Helper: m.ListenPacket, ProbeDNS: dnsAddr, Timeout: 15 * time.Second},
 	}
+	if in.Drop {
+		o.NFHandshakeDetour.Timeout = 5 * time.Second
+		event("no_udp_return")
+	}
 	event("endpoint")
 	e, err := wg.NewEndpoint(o)
 	if err != nil {
@@ -106,7 +128,18 @@ func trial(in inputs, p hdvpn.Platform, event func(string)) bool {
 	}
 	defer e.Close()
 	event("transition")
-	if err = e.StartDetour(ctx); err != nil {
+	err = e.StartDetour(ctx)
+	if in.Drop {
+		if err == nil || e.TransportReady() || m.Usage().UDP != 0 {
+			return false
+		}
+		if _, err = e.DialContext(ctx, "udp", M.SocksaddrFrom(dnsAddr, 53)); err == nil {
+			return false
+		}
+		event("direct_refused")
+		return true
+	}
+	if err != nil {
 		if errors.Is(err, context.DeadlineExceeded) {
 			event("deadline")
 		}

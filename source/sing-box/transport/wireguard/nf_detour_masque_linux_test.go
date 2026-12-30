@@ -45,6 +45,7 @@ func (hdOuter) ListenPacket(context.Context, M.Socksaddr) (net.PacketConn, error
 // Local CONNECT-IP fixture. Terminate only the outer transport. The relay
 // neither knows the WireGuard secrets nor forwards to a packet-supplied IP.
 type hdRelay struct {
+	advertisedPort                      atomic.Uint32 // optional AVD alias to a direct path with no reply
 	outerPort                           uint16
 	serverPin                           []byte
 	socket                              *net.UDPConn
@@ -105,8 +106,12 @@ func (r *hdRelay) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		}
 		dst := netip.AddrPortFrom(netip.AddrFrom4([4]byte(p[16:20])), binary.BigEndian.Uint16(p[22:24]))
 		payload := p[28:]
+		port := r.target.Port()
+		if alias := r.advertisedPort.Load(); alias != 0 {
+			port = uint16(alias)
+		}
 		switch dst {
-		case netip.AddrPortFrom(hdVirtual, r.target.Port()):
+		case netip.AddrPortFrom(hdVirtual, port):
 			switch payload[0] {
 			case 1:
 				r.initiations.Add(1)

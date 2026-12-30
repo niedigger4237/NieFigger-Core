@@ -26,7 +26,8 @@ reliability=(./dns/transport ./protocol/mieru ./protocol/ssh ./protocol/bond ./p
   ./transport/v2raygrpc ./transport/v2raygrpclite ./transport/v2rayxhttp ./transport/v2rayquic)
 case "$1" in
   hd2)
-    check HD2 "${isolated[@]}" -race "${flags[@]}" -count=3 -run '^TestHD2' ./transport/wireguard
+    check HD2 "${isolated[@]}" -race "${flags[@]}" -count=3 -run '^TestHD[23]' ./transport/wireguard
+    test "$(grep -c '^--- PASS: TestHD3AuthenticatedEvents ' "$log")" -eq 3
     for name in ConnectIP Continuity RekeyAfterCommit LateHelper CancelAcquire Stop; do
       test "$(grep -c "^--- PASS: TestHD2$name " "$log")" -eq 3
     done
