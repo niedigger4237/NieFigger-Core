@@ -1,0 +1,24 @@
+// Append to nf_detour_soak_linux_test.go via go test -overlay only.
+func TestHD2ObserveIdle(t *testing.T) {
+ if os.Getenv("NF_HD2_SOAK")!="100" { t.Fatal("set NF_HD2_SOAK=100") }
+ TestHD2Resources(t)
+ start:=time.Now()
+ for _,seconds:=range []int{10,30,60,135} {
+  time.Sleep(time.Until(start.Add(time.Duration(seconds-6)*time.Second)))
+  var m runtime.MemStats
+  runtime.ReadMemStats(&m)
+  stat,err:=os.ReadFile("/proc/self/statm")
+  if err!=nil{t.Fatal(err)}
+  pages,err:=strconv.Atoi(strings.Fields(string(stat))[1])
+  if err!=nil{t.Fatal(err)}
+  fds,err:=os.ReadDir("/proc/self/fd")
+  if err!=nil{t.Fatal(err)}
+  sockets:=0
+  for _,f:=range fds{
+   name,_:=os.Readlink("/proc/self/fd/"+f.Name())
+   if strings.HasPrefix(name,"socket:"){sockets++}
+  }
+  fmt.Printf("HD2IDLE seconds=%d heap=%d inuse=%d idle=%d released=%d rss=%d fd=%d sockets=%d goroutines=%d gc=%d\n",
+    seconds,m.HeapAlloc,m.HeapInuse,m.HeapIdle,m.HeapReleased,pages*os.Getpagesize(),len(fds),sockets,runtime.NumGoroutine(),m.NumGC)
+ }
+}

@@ -1,0 +1,19 @@
+File: wg.test
+Build ID: fb013ef8da05f5c7bbd1e3b9daf121f1ffa9997b
+Type: inuse_space
+Time: 2026-12-30 15:48:25 UTC
+Showing nodes accounting for 1538kB, 100% of 1538kB total
+Showing top 12 nodes out of 21
+      flat  flat%   sum%        cum   cum%
+    1026kB 66.71% 66.71%     1026kB 66.71%  runtime.mallocgc
+     512kB 33.29%   100%      512kB 33.29%  golang.org/x/text/language.(*matchHeader).addIfNew
+         0     0%   100%      512kB 33.29%  github.com/sagernet/sing-box/experimental/locale.init
+         0     0%   100%      512kB 33.29%  golang.org/x/text/language.NewMatcher (inline)
+         0     0%   100%      512kB 33.29%  golang.org/x/text/language.newMatcher
+         0     0%   100%      512kB 33.29%  golang.org/x/text/language.newMatcher.func1
+         0     0%   100%     1026kB 66.71%  runtime.allocm
+         0     0%   100%      512kB 33.29%  runtime.doInit (inline)
+         0     0%   100%      512kB 33.29%  runtime.doInit1
+         0     0%   100%      512kB 33.29%  runtime.main
+         0     0%   100%      513kB 33.35%  runtime.mcall
+         0     0%   100%      513kB 33.35%  runtime.mstart
