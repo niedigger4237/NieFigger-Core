@@ -6,6 +6,26 @@ on:
 permissions:
   contents: read
 jobs:
+  handover:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      GOWORK: 'off'
+      GOTOOLCHAIN: local
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.26.12'
+          cache-dependency-path: source/sing-box/go.sum
+      - name: Handover, late replies, bounded loss and strict DNS
+        working-directory: source/sing-box
+        run: |
+          tags=with_gvisor,with_wireguard,with_quic,with_masque,badlinkname,tfogo_checklinkname0
+          go test -race -count=1 -timeout=4m -mod=readonly -tags "$tags" -run '^TestHD(2|3|43)' ./transport/wireguard
+          go test -count=1 -mod=readonly -tags "$tags" -run '^TestHD42' ./transport/masque
   vpn:
     runs-on: ubuntu-24.04
     timeout-minutes: 22

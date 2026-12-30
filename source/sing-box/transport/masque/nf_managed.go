@@ -158,11 +158,13 @@ func (m *ManagedClient) ResetNetwork() {
 
 func (m *ManagedClient) Close() error {
 	m.closeOnce.Do(func() {
+		started := time.Now()
 		defer m.released.Store(true)
 		m.cancel()
 		m.mu.Lock()
 		m.stopLocked()
 		t := m.tunnel
+		trace := m.hd3
 		m.tunnel = nil
 		sockets := make([]*socketLease, 0, len(m.live))
 		for l := range m.live {
@@ -175,6 +177,12 @@ func (m *ManagedClient) Close() error {
 		m.dials.Wait()
 		if t != nil {
 			m.closeErr = errors.Join(m.closeErr, t.Close())
+			// Client cancellation bypasses the idle teardown timer. Report
+			// completion only after joining dials and closing the tunnel.
+			if trace && t.logger != nil {
+				u := m.Usage()
+				t.logger.Info("HD43 masque=CLIENT ok=", m.closeErr == nil, " pending=", u.TCP+u.UDP+u.Opening, " ms=", time.Since(started).Milliseconds())
+			}
 		}
 	})
 	return m.closeErr

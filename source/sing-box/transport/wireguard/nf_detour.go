@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/netip"
 	"runtime"
@@ -128,7 +129,7 @@ func (e *Endpoint) StartDetour(parent context.Context) error {
 		h.err = e.transition(ctx)
 		if h.err != nil {
 			switch {
-			case errors.Is(ctx.Err(), context.DeadlineExceeded):
+			case errors.Is(ctx.Err(), context.DeadlineExceeded) || errors.Is(h.err, context.DeadlineExceeded):
 				e.detourEvent("TIMEOUT")
 			case parent.Err() != nil:
 				e.detourEvent("CANCELLED")
@@ -166,12 +167,13 @@ func (e *Endpoint) transition(ctx context.Context) error {
 		if !b.isCommitted() {
 			b.shutdown()
 		}
+		e.tracePaths("FINISH")
 	}()
 	e.detourEvent("WG_HANDSHAKE")
 	if err = e.startTransport(); err != nil {
 		return err
 	}
-	if err = e.challenge(ctx); err != nil {
+	if err = e.prove(ctx, "HELPER", &b.via); err != nil {
 		return fmt.Errorf("handshake detour: helper proof: %w", err)
 	}
 	peer := e.allowedIPs.LookupFromPacket(netip.Addr{}, opt.ProbeDNS, nil)
@@ -195,7 +197,7 @@ func (e *Endpoint) transition(ctx context.Context) error {
 			case <-time.After(100 * time.Millisecond):
 			}
 		}
-		if err = e.challenge(ctx); err != nil {
+		if err = e.prove(ctx, [...]string{"DIRECT1", "DIRECT2"}[i], &b.raw); err != nil {
 			return fmt.Errorf("handshake detour: direct proof %d: %w", i+1, err)
 		}
 		if peer.NFSessionGeneration() != 1 {
@@ -233,6 +235,32 @@ func (b *detourBind) isCommitted() bool {
 // question is generated AFTER old-path admission stops, so queued datagrams
 // cannot satisfy a new proof. No system resolver or user name is involved.
 func (e *Endpoint) challenge(ctx context.Context) error {
+	return e.prove(ctx, "", nil)
+}
+
+func (e *Endpoint) prove(ctx context.Context, phase string, path *detourPath) (result error) {
+	started := time.Now()
+	writes, reads := 0, 0
+	op := "OPEN"
+	verdict := "NONE"
+	var baseline uint64
+	if path != nil {
+		baseline = path.data.Load()
+		defer func() {
+			state := proofContext(ctx)
+			e.options.Logger.Info(fmt.Sprintf("HD43 dns=%s op=%s writes=%d reads=%d check=%s io=%s context=%s ms=%d", phase, op, writes, reads, verdict, ioClass(result), state, time.Since(started).Milliseconds()))
+			e.tracePaths(phase)
+			// Report a read interrupted by the overall deadline consistently.
+			// Do not propagate a net.OpError containing inner socket addresses.
+			if state == "DEADLINE" {
+				result = context.DeadlineExceeded
+			} else if ctx.Err() != nil {
+				result = ctx.Err()
+			} else if result != nil {
+				result = fmt.Errorf("inner DNS %s %s %s", op, ioClass(result), verdict)
+			}
+		}()
+	}
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -244,10 +272,12 @@ func (e *Endpoint) challenge(ctx context.Context) error {
 	defer c.Close()
 	stop := context.AfterFunc(ctx, func() { _ = c.Close() })
 	defer stop()
-	deadline, _ := ctx.Deadline()
+	deadline, bounded := ctx.Deadline()
+	op = "DEADLINE"
 	if err = c.SetDeadline(deadline); err != nil {
 		return err
 	}
+	op = "BUILD"
 	var nonce [16]byte
 	if _, err = rand.Read(nonce[:]); err != nil {
 		return err
@@ -257,18 +287,81 @@ func (e *Endpoint) challenge(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if _, err = c.Write(wire); err != nil {
+
+	// One UDP datagram may be lost during initial setup or peer roaming.
+	// Retry the same logical question at most once on this connected socket.
+	// Never carry a nonce, socket or reply over a path/proof boundary.
+	retry := path != nil && bounded && time.Until(deadline) > 3*time.Second
+	if retry {
+		if err = c.SetReadDeadline(time.Now().Add(2 * time.Second)); err != nil {
+			return err
+		}
+	}
+	send := func() error {
+		op = "WRITE"
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		n, err := c.Write(wire)
+		if err != nil {
+			return err
+		}
+		if n != len(wire) {
+			return io.ErrShortWrite
+		}
+		writes++
+		return nil
+	}
+	if err = send(); err != nil {
 		return err
 	}
 	var buf [4096]byte
+	op = "READ"
 	n, err := c.Read(buf[:])
+	if retry && n == 0 && ioClass(err) == "TIMEOUT" && proofContext(ctx) == "LIVE" {
+		if err = c.SetReadDeadline(deadline); err != nil {
+			return err
+		}
+		peer := e.allowedIPs.LookupFromPacket(netip.Addr{}, e.options.NFHandshakeDetour.ProbeDNS, nil)
+		// A slow handshake may still have the original request staged. Keep
+		// waiting without sending anything if no data crossed the chosen path.
+		if peer != nil && peer.NFSessionGeneration() == 1 && path.data.Load() > baseline && pathCode(&path.fault) == "NONE" {
+			e.tracePaths(phase + "_WAIT")
+			if err = send(); err != nil {
+				return err
+			}
+		}
+		op = "READ"
+		n, err = c.Read(buf[:])
+	}
 	if err != nil {
 		return err
 	}
-	var r dns.Msg
-	if r.Unpack(buf[:n]) != nil || !r.Response || r.Id != q.Id || r.Opcode != dns.OpcodeQuery || r.Truncated ||
-		(r.Rcode != dns.RcodeSuccess && r.Rcode != dns.RcodeNameError) || len(r.Question) != 1 || r.Question[0] != q.Question[0] {
+	reads++
+	op = "VALIDATE"
+	verdict = validateInnerDNS(buf[:n], q)
+	if verdict != "OK" {
 		return errors.New("unconfirmed inner DNS exchange")
 	}
 	return ctx.Err()
+}
+
+func validateInnerDNS(data []byte, q *dns.Msg) string {
+	var r dns.Msg
+	switch {
+	case r.Unpack(data) != nil:
+		return "FORMAT"
+	case !r.Response || r.Opcode != dns.OpcodeQuery:
+		return "HEADER"
+	case r.Id != q.Id:
+		return "ID"
+	case r.Truncated:
+		return "TRUNCATED"
+	case r.Rcode != dns.RcodeSuccess && r.Rcode != dns.RcodeNameError:
+		return "RCODE"
+	case len(r.Question) != 1 || r.Question[0] != q.Question[0]:
+		return "QUESTION"
+	default:
+		return "OK"
+	}
 }

@@ -1060,8 +1060,13 @@ func (device *Device) nfBindUpdateWithOwnerLocked(requestedPort *uint16, ownerCt
 	batchSize := netc.bind.BatchSize()
 	generation := device.net.nfBindGeneration.Load()
 	device.nfArmOwnerWindow(ownerCtx, generation)
-	for _, fn := range recvFns {
-		go device.routineReceiveIncoming(batchSize, fn, generation)
+	observer, _ := netc.bind.(nfDetourObserver)
+	for i, fn := range recvFns {
+		var rx *NFDetourRX
+		if observer != nil {
+			rx = observer.NFDetourReceive(i)
+		}
+		go device.routineReceiveIncoming(batchSize, fn, generation, rx)
 	}
 
 	device.log.Verbosef("UDP bind has been updated")

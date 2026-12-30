@@ -17,6 +17,7 @@ import (
 // failure: a replacement needs a new authenticated transition.
 type detourBind struct {
 	retire                     sync.Once
+	via, raw                   detourPath
 	peer                       netip.AddrPort
 	mu                         sync.Mutex
 	opened, stopped, committed bool
@@ -57,6 +58,10 @@ func (b *detourBind) selectDirect(c net.PacketConn) error {
 }
 
 func (b *detourBind) receive(direct bool) conn.ReceiveFunc {
+	p := &b.via
+	if direct {
+		p = &b.raw
+	}
 	return func(packets [][]byte, sizes []int, eps []conn.Endpoint) (int, error) {
 		if direct {
 			select {
@@ -76,15 +81,31 @@ func (b *detourBind) receive(direct bool) conn.ReceiveFunc {
 			b.mu.Lock()
 			live := !b.stopped && direct == (b.direct != nil)
 			b.mu.Unlock()
+			trace := !p.incoming.Done.Load()
+			if trace && err == nil {
+				p.received.Add(1)
+			}
 			if !live {
+				if trace && err == nil {
+					p.late.Add(1)
+				}
 				return 0, net.ErrClosed
 			}
 			if err != nil {
+				if trace {
+					p.failure("READ_" + ioClass(err))
+				}
 				b.fail()
 				return 0, net.ErrClosed
 			}
 			if M.SocksaddrFromNet(addr).Unwrap().AddrPort() != b.peer {
+				if trace {
+					p.wrong.Add(1)
+				}
 				continue
+			}
+			if trace {
+				p.input.Add(1)
 			}
 			eps[0] = remoteEndpoint(b.peer)
 			sizes[0] = n
@@ -103,9 +124,12 @@ func (b *detourBind) Send(bufs [][]byte, ep conn.Endpoint, offset int) error {
 		b.mu.Unlock()
 		return net.ErrClosed
 	}
+	p := &b.raw
+	trace := !b.committed
 	c := b.direct
 	checking := c != nil && !b.committed
 	if c == nil {
+		p = &b.via
 		c = b.helper
 		b.helperWriters.Add(1)
 		defer b.helperWriters.Done()
@@ -116,6 +140,7 @@ func (b *detourBind) Send(bufs [][]byte, ep conn.Endpoint, offset int) error {
 		data := buf[offset:]
 		// A fresh initiation/response would be recovery, never continuity.
 		if checking && (len(data) < 4 || data[0] != byte(device.MessageTransportType)) {
+			p.failure("SESSION")
 			b.fail()
 			return errors.New("handshake detour: session changed during confirmation")
 		}
@@ -124,8 +149,17 @@ func (b *detourBind) Send(bufs [][]byte, ep conn.Endpoint, offset int) error {
 			err = io.ErrShortWrite
 		}
 		if err != nil {
+			if trace {
+				p.failure("WRITE_" + ioClass(err))
+			}
 			b.fail()
 			return err
+		}
+		if trace {
+			p.sent.Add(1)
+			if len(data) > device.MessageTransportSize && data[0] == byte(device.MessageTransportType) {
+				p.data.Add(1)
+			}
 		}
 	}
 	return nil
@@ -139,7 +173,7 @@ func (b *detourBind) releaseHelper() error {
 	if c == nil {
 		return net.ErrClosed
 	}
-	return c.Close()
+	return b.via.close(c)
 }
 
 func (b *detourBind) Close() error {
@@ -162,10 +196,10 @@ func (b *detourBind) shutdown() {
 		b.helper, b.direct = nil, nil
 		b.mu.Unlock()
 		if d != nil {
-			d.Close()
+			b.raw.close(d)
 		}
 		if h != nil {
-			h.Close()
+			b.via.close(h)
 		}
 	})
 }

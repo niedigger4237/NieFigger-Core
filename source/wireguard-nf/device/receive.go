@@ -29,6 +29,7 @@ type QueueHandshakeElement struct {
 }
 
 type QueueInboundElement struct {
+	detourRX   *NFDetourRX
 	generation uint64
 	buffer   *[MaxMessageSize]byte
 	packet   []byte
@@ -57,6 +58,7 @@ func (elem *QueueInboundElement) clearPointers() {
 	elem.packet = nil
 	elem.keypair = nil
 	elem.endpoint = nil
+	elem.detourRX = nil
 }
 
 /* Called when a new authenticated message has been received
@@ -83,13 +85,14 @@ func (device *Device) RoutineReceiveIncoming(
 	maxBatchSize int,
 	recv conn.ReceiveFunc,
 ) {
-	device.routineReceiveIncoming(maxBatchSize, recv, device.net.nfBindGeneration.Load())
+	device.routineReceiveIncoming(maxBatchSize, recv, device.net.nfBindGeneration.Load(), nil)
 }
 
 func (device *Device) routineReceiveIncoming(
 	maxBatchSize int,
 	recv conn.ReceiveFunc,
 	generation uint64,
+	rx *NFDetourRX,
 ) {
 	recvName := recv.PrettyName()
 	defer func() {
@@ -227,6 +230,10 @@ func (device *Device) routineReceiveIncoming(
 				elem.counter = 0
 				elem.padding = padding
 				elem.generation = generation
+				if rx != nil && !rx.Done.Load() {
+					elem.detourRX = rx
+					rx.Queued.Add(1)
+				}
 
 				elemsForPeer, ok := elemsByPeer[peer]
 				if !ok {
@@ -552,12 +559,21 @@ func (peer *Peer) processInboundContainer(elemsContainer *QueueInboundElementsCo
 	rxBytesLen := uint64(0)
 	for i, elem := range elems {
 		if elem.packet == nil {
+			if elem.detourRX != nil {
+				elem.detourRX.Rejected.Add(1)
+			}
 			// decryption failed
 			continue
 		}
 
 		if !elem.keypair.replayFilter.ValidateCounter(elem.counter, RejectAfterMessages) {
+			if elem.detourRX != nil {
+				elem.detourRX.Rejected.Add(1)
+			}
 			continue
+		}
+		if elem.detourRX != nil {
+			elem.detourRX.Accepted.Add(1)
 		}
 
 		validTailPacket = i
@@ -579,6 +595,9 @@ func (peer *Peer) processInboundContainer(elemsContainer *QueueInboundElementsCo
 		}
 
 		if len(elem.packet) == 0 || elem.packet[0] == 0 {
+			if elem.detourRX != nil {
+				elem.detourRX.Keepalive.Add(1)
+			}
 			device.log.Verbosef("%v - Receiving keepalive packet", peer)
 			continue
 		}
@@ -626,6 +645,9 @@ func (peer *Peer) processInboundContainer(elemsContainer *QueueInboundElementsCo
 			continue
 		}
 
+		if elem.detourRX != nil {
+			elem.detourRX.Allowed.Add(1)
+		}
 		scratch = append(scratch, elem.buffer[int(elem.padding):int(elem.padding)+MessageTransportHeaderSize+len(elem.packet)])
 	}
 
@@ -640,7 +662,16 @@ func (peer *Peer) processInboundContainer(elemsContainer *QueueInboundElementsCo
 		peer.timersDataReceived()
 	}
 	if len(scratch) > 0 {
-		_, err := device.tun.device.Write(scratch, MessageTransportOffsetContent)
+		n, err := device.tun.device.Write(scratch, MessageTransportOffsetContent)
+		// A container is produced by one receive loop. HD uses batch size 1.
+		if rx := elems[0].detourRX; rx != nil {
+			if n > 0 {
+				rx.Written.Add(uint64(n))
+			}
+			if err != nil || n != len(scratch) {
+				rx.WriteErrors.Add(1)
+			}
+		}
 		if err != nil && !device.isClosed() {
 			device.log.Errorf("Failed to write packets to TUN device: %v", err)
 		}
