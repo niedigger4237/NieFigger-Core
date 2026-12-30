@@ -60,8 +60,13 @@ public final class Hd extends VpnService {
             int n=Os.read(tun.getFileDescriptor(),b,0,b.length);
             // A new TUN can receive IPv6 router/neighbor discovery even
             // without IPv6 application routes. Only allow multicast ICMPv6.
-            if (n>=48 && b[0]>>4==6 && b[6]==58 && b[24]==(byte)255 &&
-                    (b[40]&255)>=130 && (b[40]&255)<=143 && ++background<=128) continue;
+            if (n>=48 && b[0]>>4==6 && b[24]==(byte)255) {
+                // MLDv2 uses an IPv6 Hop-by-Hop header (Router Alert).
+                boolean mld=n>=56 && b[6]==0 && b[40]==58 && b[41]==0 && b[42]==5 &&
+                    b[43]==2 && b[44]==0 && b[45]==0 && (b[48]&255)==143;
+                boolean nd=b[6]==58 && (b[40]&255)>=130 && (b[40]&255)<=136;
+                if ((mld || nd) && ++background<=128) continue;
+            }
             if (n<20 || (b[0]>>4)!=4) {
                 Log.e("HD3","unexpected_frame n="+n+" version="+(b[0]>>4)+" proto="+b[6]);
                 throw new IOException("frame");

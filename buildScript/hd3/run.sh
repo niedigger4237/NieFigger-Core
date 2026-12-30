@@ -65,7 +65,7 @@ for i in {1..100}; do
 done
 grep 'HD3' events | cut -c1-140 | paste -sd '|' | while read -r line; do echo "::notice title=AVD::$line";done || true
 if ! grep -q 'PASS detached' events; then
- adb logcat -d | grep -E 'AndroidRuntime: (java|Caused)|signal [0-9]|panic:|Fatal signal|linker:.*libhd3' | head -5 |cut -c1-190 |while read -r line; do echo "::error title=AVD::$line";done || true
+ adb logcat -d | grep -E 'AndroidRuntime: (java|Caused)|panic:|Fatal signal|linker:.*libhd3' | head -5 |cut -c1-190 |while read -r line; do echo "::error title=AVD::$line";done || true
  exit 1
 fi
 grep -q 'stage=direct_refused' events
