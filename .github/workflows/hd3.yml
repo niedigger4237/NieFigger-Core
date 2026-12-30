@@ -1,0 +1,34 @@
+name: HD3 protected Android VPN
+on:
+  push:
+    branches: [experiment/wireguard-handshake-detour]
+    paths: ['source/**', 'buildScript/hd3/**', '.github/workflows/hd3.yml']
+permissions:
+  contents: read
+jobs:
+  vpn:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 22
+    env:
+      GOWORK: 'off'
+      GOTOOLCHAIN: local
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.26.12'
+          cache-dependency-path: source/sing-box/go.sum
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: ''
+          log-accepted-android-sdk-licenses: false
+      - name: API 35 VPN, pinned H2/H3, real local WireGuard and S49 teardown
+        shell: bash
+        run: |
+          set -o pipefail
+          bash buildScript/hd3/run.sh 2>&1 | tee "$RUNNER_TEMP/hd3.log" || {
+            grep -E 'error:|\.go:[0-9]+:|^go: |^# github|Exception|No space left' "$RUNNER_TEMP/hd3.log" | grep -vE 'https?://|Signature=' |head -8|cut -c1-220|while read -r line;do echo "::error title=Build::$line";done || true
+            exit 1
+          }

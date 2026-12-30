@@ -8,6 +8,7 @@ import (
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/tls"
+	"crypto/x509"
 	"encoding/binary"
 	"errors"
 	wg "github.com/sagernet/sing-box/transport/wireguard"
@@ -44,6 +45,8 @@ func (hdOuter) ListenPacket(context.Context, M.Socksaddr) (net.PacketConn, error
 // Local CONNECT-IP fixture. Terminate only the outer transport. The relay
 // neither knows the WireGuard secrets nor forwards to a packet-supplied IP.
 type hdRelay struct {
+	outerPort                           uint16
+	serverPin                           []byte
 	socket                              *net.UDPConn
 	target                              netip.AddrPort
 	h2                                  bool
@@ -244,6 +247,11 @@ func hdMasque(t *testing.T, h2 bool, o wg.EndpointOptions) (*masque.ManagedClien
 		go func() { defer close(done); _ = s.Serve(socket) }()
 		t.Cleanup(func() { s.Close(); socket.Close(); <-done })
 		opts.Endpoint = socket.LocalAddr()
+	}
+	r.outerPort = M.SocksaddrFromNet(opts.Endpoint).Port
+	r.serverPin, err = x509.MarshalPKIXPublicKey(&server.PrivateKey.(*ecdsa.PrivateKey).PublicKey)
+	if err != nil {
+		t.Fatal(err)
 	}
 	m, err := masque.NewManagedClient(t.Context(), o.Logger, opts, time.Hour, time.Hour, 0)
 	if err != nil {

@@ -16,11 +16,14 @@ import (
 	"github.com/sagernet/gvisor/pkg/tcpip"
 	"github.com/sagernet/gvisor/pkg/tcpip/adapters/gonet"
 	"github.com/sagernet/gvisor/pkg/tcpip/header"
+	"github.com/sagernet/gvisor/pkg/tcpip/stack"
 	"github.com/sagernet/sing-tun"
 	M "github.com/sagernet/sing/common/metadata"
 	"github.com/sagernet/wireguard-go/conn"
 	"github.com/sagernet/wireguard-go/device"
 )
+
+func (w *stackDevice) HDStack() *stack.Stack { return w.stack }
 
 func hdTarget(port uint16) tcpip.FullAddress {
 	return tcpip.FullAddress{NIC: tun.DefaultNIC, Addr: tun.AddressFromAddr(clientTarget.Addr), Port: port}
