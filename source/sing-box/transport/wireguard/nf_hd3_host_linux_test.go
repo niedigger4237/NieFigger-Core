@@ -47,8 +47,13 @@ func TestHD3Host(t *testing.T) {
 				var b [2048]byte
 				sink.SetReadDeadline(time.Now().Add(time.Second))
 				n, _, err := sink.ReadFrom(b[:])
+				// Empty transport keepalives are not proof of a challenge.
+				for err == nil && n == 32 && b[0] == 4 {
+					n, _, err = sink.ReadFrom(b[:])
+				}
 				if err != nil || n <= 32 || b[0] != 4 || r.initiations.Load() != 1 || r.data.Load() == 0 || r.active.Load() != 0 {
-					t.Fatal("missing isolated direct challenge or unreleased helper")
+					t.Errorf("HD3_CHECK drop seen=%t init=%d data=%d active=%d", err == nil && n > 32 && b[0] == 4, r.initiations.Load(), r.data.Load(), r.active.Load())
+					return
 				}
 				t.Log("direct_drop_seen helper_active=0")
 			})
@@ -81,14 +86,19 @@ func TestHD3Host(t *testing.T) {
 			select {
 			case err := <-done:
 				if err != nil {
-					t.Fatal("TCP exchange")
+					t.Fatal("HD3_CHECK TCP exchange")
 				}
 			case <-time.After(time.Second):
-				t.Fatal("missing exchange")
+				t.Fatal("HD3_CHECK missing exchange")
 			}
 			peer := server.AllowedIPs().LookupFromPacket(netip.Addr{}, o.Address[0].Addr(), nil)
 			if peer == nil || peer.NFSessionGeneration() != 1 || r.initiations.Load() != 1 || r.data.Load() < 1 || r.active.Load() != 0 {
-				t.Fatalf("h2=%v init=%d data=%d active=%d", h2, r.initiations.Load(), r.data.Load(), r.active.Load())
+				var generation uint64
+				if peer != nil {
+					generation = peer.NFSessionGeneration()
+				}
+				t.Errorf("HD3_CHECK h2=%v generation=%d init=%d data=%d active=%d", h2, generation, r.initiations.Load(), r.data.Load(), r.active.Load())
+				return
 			}
 			t.Logf("H2=%v peer_generation=1 initiations=1 tcp=1024 helper_active=0", h2)
 		})

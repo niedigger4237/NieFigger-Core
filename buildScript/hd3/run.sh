@@ -93,7 +93,11 @@ test "$(grep -c 'stage=SESSION_CONFIRMED' events)" = 2
 test "$(grep -c 'stage=generation_one' events)" = 2
 test "$(grep -c 'stage=S49_teardown' events)" = 2
 touch assets/fixture.done
-wait "$host"
+if ! wait "$host"; then
+  host=
+  grep -E 'HD3_CHECK|peer_generation=|direct_drop_seen|^--- FAIL:|^panic:' host.log | cut -c1-180 | head -10 |while read -r line; do echo "::error title=Peer::$line";done || true
+  exit 1
+fi
 host=
 grep -q 'direct_drop_seen' host.log
 grep -E 'direct_drop_seen|peer_generation=' host.log |while read -r line;do echo "::notice title=Peer::$line";done
