@@ -1,7 +1,7 @@
 name: NF Core LX isolated regressions
 on:
   push:
-    branches: [experiment/final-integration, experiment/lxbox-core-improvements]
+    branches: [experiment/final-integration, experiment/lxbox-core-improvements, experiment/wireguard-handshake-detour]
     paths:
       - 'source/**'
       - 'buildScript/lx/**'
@@ -14,7 +14,7 @@ env:
   NF_TAGS: with_gvisor,with_quic,with_dhcp,with_wireguard,with_utls,with_clash_api,badlinkname,tfogo_checklinkname0,with_masque
 jobs:
   local:
-    if: github.ref == 'refs/heads/experiment/final-integration' || (github.ref == 'refs/heads/experiment/lxbox-core-improvements')
+    if: github.ref == 'refs/heads/experiment/final-integration' || github.ref == 'refs/heads/experiment/lxbox-core-improvements' || github.ref == 'refs/heads/experiment/wireguard-handshake-detour'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -35,11 +35,15 @@ jobs:
           python3 "$GITHUB_WORKSPACE/buildScript/lx/check-client.py" "$RUNNER_TEMP/nf"
           go vet -mod=readonly -tags "$NF_TAGS" . ./common/wgbudget ./transport/masque ./protocol/masque ./protocol/group ./route github.com/sagernet/sing-tun ./protocol/wireguard ./transport/wireguard
           go mod verify
+      - name: Confirm same-session WireGuard roaming via CONNECT-IP on loopback
+        if: github.ref == 'refs/heads/experiment/wireguard-handshake-detour'
+        working-directory: source/sing-box
+        run: bash ../../buildScript/lx/suite.sh hd2
       - name: Run S38 through S50 three times under the race detector
         working-directory: source/sing-box
         run: bash ../../buildScript/lx/suite.sh repeat
   audit:
-    if: github.ref == 'refs/heads/experiment/final-integration' || (github.ref == 'refs/heads/experiment/lxbox-core-improvements')
+    if: github.ref == 'refs/heads/experiment/final-integration' || github.ref == 'refs/heads/experiment/lxbox-core-improvements' || github.ref == 'refs/heads/experiment/wireguard-handshake-detour'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
@@ -73,7 +77,7 @@ jobs:
         if: ${{ !cancelled() && matrix.suite == 'optional' }}
         run: bash ../../buildScript/lx/suite.sh cronet
   cross:
-    if: github.ref == 'refs/heads/experiment/final-integration' || (github.ref == 'refs/heads/experiment/lxbox-core-improvements')
+    if: github.ref == 'refs/heads/experiment/final-integration' || github.ref == 'refs/heads/experiment/lxbox-core-improvements' || github.ref == 'refs/heads/experiment/wireguard-handshake-detour'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:

@@ -25,6 +25,17 @@ isolated=(go test -count=1 -v -timeout=5m -exec "$scripts/isolated.sh")
 reliability=(./dns/transport ./protocol/mieru ./protocol/ssh ./protocol/bond ./protocol/failover
   ./transport/v2raygrpc ./transport/v2raygrpclite ./transport/v2rayxhttp ./transport/v2rayquic)
 case "$1" in
+  hd2)
+    check HD2 "${isolated[@]}" -race "${flags[@]}" -count=3 -run '^TestHD2' ./transport/wireguard
+    for name in ConnectIP Continuity RekeyAfterCommit LateHelper CancelAcquire Stop; do
+      test "$(grep -c "^--- PASS: TestHD2$name " "$log")" -eq 3
+    done
+    grep -m2 'CONNECT-IP h[23]: helper initiations' "$log" | while read -r line; do echo "::notice title=HD2::$line"; done
+    go test -c "${flags[@]}" -o "$RUNNER_TEMP/hd2.test" ./transport/wireguard
+    check HD2Resources "$scripts/isolated.sh" env NF_HD2_SOAK=100 "$RUNNER_TEMP/hd2.test" -test.v -test.timeout=4m -test.run '^TestHD2Resources$'
+    grep -q '^HD2RES cycles=100 phase=settled ' "$log"
+    grep '^HD2RES ' "$log" | while read -r line; do echo "::notice title=HD2::$line"; done
+    ;;
   core)
     go list -mod=readonly -tags "$NF_TAGS" ./... "${deps[@]}" > "$RUNNER_TEMP/packages"
     mapfile -t packages < <(grep -vxE 'github.com/sagernet/(sing-box/common/netns|sing-tun/ping)' "$RUNNER_TEMP/packages")
