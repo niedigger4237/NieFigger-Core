@@ -166,7 +166,7 @@ func (t *Tunnel) hd5Attempt(ctx context.Context, tr *hd5Trace) (io.Closer, IpCon
 	if err != nil {
 		return fail("DIRECT_SOCKET")
 	}
-	direct := &hd5Direct{PacketConn: bufio.NewUnbindPacketConn(raw), stats: &tr.raw, peer: peer}
+	direct := &hd5Direct{PacketConn: bufio.NewUnbindPacketConn(raw), stats: &tr.raw, peer: peer, switched: make(chan struct{})}
 	tr.event("DIRECT_SOCKET_READY", "OK")
 	old.forward = direct
 	via := &quic.Transport{Conn: old, ConnectionIDLength: 8}
@@ -223,8 +223,18 @@ func (t *Tunnel) hd5Attempt(ctx context.Context, tr *hd5Trace) (io.Closer, IpCon
 		tr.event("H3_CONNECT_IP", "OK")
 		return true
 	}
-	if !h.Early && !connect() {
-		return fail("H3_CONNECT")
+	if !h.Early {
+		if !connect() {
+			return fail("H3_CONNECT")
+		}
+		// ReceivedSettings closes BEFORE the HTTP/3 reader calls ConnectionState.
+		// The first delivered datagram synchronizes with the end of that call.
+		// Do not race the outgoing path change against the SETTINGS reader.
+		q, err := hd5Query(local, false)
+		if err != nil || !hd5Verify(ctx, pipe, q, closeAll) {
+			return fail("BOOTSTRAP_PROBE")
+		}
+		tr.event("BOOTSTRAP_PROBE_OK", "OK")
 	}
 	if h.Warmup {
 		tr.event("WARMUP_BEGIN", "OK")
@@ -263,6 +273,29 @@ func (t *Tunnel) hd5Attempt(ctx context.Context, tr *hd5Trace) (io.Closer, IpCon
 	}
 	// Do not admit a late answer from the old route as direct proof.
 	old.muted.Store(true)
+	if h.Early {
+		// Switch is queued on the QUIC event loop. Wake it using an HTTP/3
+		// reserved unidirectional stream (0x21). Wait for the new sender
+		// before HTTP/3 can inspect ConnectionState. No application data.
+		direct.pending.Store(true)
+		wake, err := main.OpenUniStream()
+		if err != nil {
+			return fail("SWITCH")
+		}
+		_ = wake.SetWriteDeadline(time.Now().Add(time.Second))
+		if _, err = wake.Write([]byte{0x21}); err != nil || wake.Close() != nil {
+			return fail("SWITCH")
+		}
+		select {
+		case <-ctx.Done():
+			return fail("CANCELLED")
+		case <-main.Context().Done():
+			return fail("SWITCH")
+		case <-time.After(time.Second):
+			return fail("SWITCH")
+		case <-direct.switched:
+		}
+	}
 	tr.event("MIGRATION_CONFIRMED", "OK")
 	if h.Early && !connect() {
 		return fail("H3_EARLY_CONNECT")

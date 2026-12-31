@@ -237,7 +237,7 @@ func (l *hd5Lab) handle(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			i := l.queries.Add(1)
-			if l.mode == "loss" && i == 1 || l.mode == "no-data" || l.mode == "narrow" && n > 1000 {
+			if l.mode == "loss" && i == 2 || l.mode == "no-data" && i > 1 || l.mode == "bootstrap-fail" || l.mode == "narrow" && n > 1000 {
 				continue
 			}
 			if l.mode == "delay" {
@@ -245,7 +245,7 @@ func (l *hd5Lab) handle(w http.ResponseWriter, r *http.Request) {
 			}
 			reply := new(dns.Msg).SetReply(&msg)
 			reply.Rcode = dns.RcodeNameError
-			if l.mode == "wrong" {
+			if l.mode == "wrong" && i > 1 {
 				reply.Id++
 			}
 			packet, _ := reply.Pack()
@@ -396,10 +396,10 @@ func TestHD5Migrate(t *testing.T) {
 }
 
 func TestHD5Failure(t *testing.T) {
-	for _, mode := range []string{"refuse", "early-close", "silent", "cancel", "wrong", "narrow", "no-data"} {
+	for _, mode := range []string{"refuse", "early-close", "silent", "cancel", "bootstrap-fail", "wrong", "narrow", "no-data"} {
 		t.Run(mode, func(t *testing.T) {
 			l := hd5Fixture(t, mode)
-			if mode == "wrong" || mode == "narrow" || mode == "no-data" {
+			if mode == "bootstrap-fail" || mode == "wrong" || mode == "narrow" || mode == "no-data" {
 				l.opt.HandshakeTimeout = 1800 * time.Millisecond
 			}
 			m := l.open(t)
@@ -416,6 +416,9 @@ func TestHD5Failure(t *testing.T) {
 			}
 			if strings.Contains(l.logger.trace(), "DIRECT_ACTIVE") {
 				t.Fatal("unverified connection")
+			}
+			if mode == "bootstrap-fail" && !strings.Contains(l.logger.trace(), "BOOTSTRAP_PROBE") {
+				t.Fatal("missing setup barrier")
 			}
 			if mode == "narrow" && !strings.Contains(l.logger.trace(), "PADDED_PROBE") {
 				t.Fatalf("wrong failure: %s", l.logger.trace())

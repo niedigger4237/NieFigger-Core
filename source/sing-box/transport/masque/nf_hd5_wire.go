@@ -107,7 +107,7 @@ func (c *hd5Carrier) WriteTo(b []byte, a net.Addr) (int, error) {
 		if c.forward == nil {
 			return 0, net.ErrClosed
 		}
-		return c.forward.WriteTo(b, a)
+		return c.forward.write(b, a)
 	} // route a queued path response over the validated line
 	if len(b) > connectIPMTU-28 {
 		// The private carrier cannot fragment PMTU probes. Model an MTU
@@ -164,11 +164,20 @@ func (*hd5Carrier) SetWriteDeadline(time.Time) error { return os.ErrInvalid }
 
 type hd5Direct struct {
 	net.PacketConn
-	stats *hd5Counts
-	peer  netip.AddrPort
+	stats    *hd5Counts
+	peer     netip.AddrPort
+	pending  atomic.Bool
+	switched chan struct{}
 }
 
 func (c *hd5Direct) WriteTo(p []byte, addr net.Addr) (int, error) {
+	n, err := c.write(p, addr)
+	if err == nil && n == len(p) && c.pending.CompareAndSwap(true, false) {
+		close(c.switched)
+	}
+	return n, err
+}
+func (c *hd5Direct) write(p []byte, addr net.Addr) (int, error) {
 	a, ok := addr.(*net.UDPAddr)
 	if !ok || a.AddrPort().Addr().Unmap() != c.peer.Addr() || a.Port != int(c.peer.Port()) {
 		return 0, errors.New("HD5 destination")
