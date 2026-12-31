@@ -12,6 +12,7 @@ import (
 )
 
 type TunnelOptions struct {
+	Handshake            *HandshakeOptions
 	System               bool
 	Name                 string
 	CreateDialer         func(interfaceName string) N.Dialer

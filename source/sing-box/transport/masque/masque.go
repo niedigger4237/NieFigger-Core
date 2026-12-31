@@ -145,6 +145,14 @@ func connectTunnel(ctx context.Context, dialer N.Dialer, tlsConfig aTLS.Config, 
 		report("quic_failed")
 		return nil, nil, nil, err
 	}
+	return completeH3(ctx, udpConn, conn, connectUri, exchange, report)
+}
+
+// Both ordinary H3 and HD5 use exactly the same SETTINGS, CONNECT and
+// route advertisement checks on an already authenticated QUIC session.
+func completeH3(ctx context.Context, udpConn net.PacketConn, conn *quic.Conn, connectUri string, exchange h3ExchangeOptions, report func(string)) (io.Closer, IpConn, *http.Response, error) {
+	var err error
+	m := exchange.measure
 	m.mark("http_init")
 	report("quic_ready")
 	// Start the exchange budget only after authenticated QUIC is available.

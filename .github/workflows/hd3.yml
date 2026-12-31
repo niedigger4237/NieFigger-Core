@@ -1,7 +1,7 @@
 name: HD3 protected Android VPN
 on:
   push:
-    branches: [experiment/wireguard-handshake-detour]
+    branches: [experiment/wireguard-handshake-detour, experiment/masque-handshake-detour]
     paths: ['source/**', 'buildScript/hd3/**', '.github/workflows/hd3.yml']
 permissions:
   contents: read
@@ -26,6 +26,8 @@ jobs:
           tags=with_gvisor,with_wireguard,with_quic,with_masque,badlinkname,tfogo_checklinkname0
           go test -race -count=1 -timeout=4m -mod=readonly -tags "$tags" -run '^TestHD(2|3|43)' ./transport/wireguard
           go test -count=1 -mod=readonly -tags "$tags" -run '^TestHD(42|43)' ./transport/masque
+          go test -race -timeout=4m -count=1 -mod=readonly -tags "$tags" -run '^TestHD5' -v ./transport/masque .
+          go test -mod=readonly -tags "$tags" -run '^TestHD5' ./protocol/masque
   vpn:
     runs-on: ubuntu-24.04
     timeout-minutes: 22

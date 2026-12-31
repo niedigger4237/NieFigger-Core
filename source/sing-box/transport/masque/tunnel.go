@@ -57,6 +57,8 @@ type Tunnel struct {
 	paused        chan struct{} // stateMu, closed on resume
 	stateMu       sync.Mutex
 	diagnostics   sessionDiagnostics
+	hd5Wait       chan struct{}
+	hd5Err        error
 	session       *tunnelSession
 	nextAttempt   time.Time
 	setupFailures uint8           // protected by stateMu
@@ -111,6 +113,15 @@ func NewTunnel(ctx context.Context, logger logger.ContextLogger, options TunnelO
 		}
 	}
 	t.connect = dial(options.Endpoint, options.UseHTTP2)
+	if options.Handshake != nil {
+		if options.HTTP2Fallback != nil || options.UseHTTP2 || options.System {
+			cancel()
+			_ = device.Close()
+			return nil, errors.New("HD5 requires fixed userspace H3")
+		}
+		t.connect = t.hd5Connect
+		t.hd5Wait = make(chan struct{})
+	}
 	if options.HTTP2Fallback != nil {
 		if options.UseHTTP2 {
 			cancel()
@@ -156,6 +167,9 @@ func (e *Tunnel) DialContext(ctx context.Context, network string, destination M.
 	if !destination.Addr.IsValid() {
 		return nil, E.Cause(os.ErrInvalid, "invalid non-IP destination")
 	}
+	if err := e.waitHD5(ctx); err != nil {
+		return nil, err
+	}
 	return e.device.DialContext(ctx, network, destination)
 }
 
@@ -165,6 +179,9 @@ func (e *Tunnel) ListenPacket(ctx context.Context, destination M.Socksaddr) (net
 	}
 	if !destination.Addr.IsValid() {
 		return nil, E.Cause(os.ErrInvalid, "invalid non-IP destination")
+	}
+	if err := e.waitHD5(ctx); err != nil {
+		return nil, err
 	}
 	return e.device.ListenPacket(ctx, destination)
 }
@@ -193,6 +210,9 @@ func (e *Tunnel) Close() error {
 func (e *Tunnel) ResetNetwork() {
 	if e.ctx.Err() != nil {
 		return
+	}
+	if e.options.Handshake != nil {
+		e.hd5Signal("NETWORK_CHANGED", "RESET")
 	}
 	_ = e.retire(false)
 	e.logger.DebugContext(e.ctx, "MASQUE outer session reset for network change")
@@ -348,6 +368,18 @@ func (e *Tunnel) getSession() (*tunnelSession, error) {
 			e.connectMu.Lock()
 			continue
 		}
+		if e.hd5Err != nil {
+			network := e.networkCtx
+			e.stateMu.Unlock()
+			e.retireMu.Unlock()
+			e.connectMu.Unlock()
+			select {
+			case <-network.Done():
+			case <-e.ctx.Done():
+			}
+			e.connectMu.Lock()
+			continue
+		}
 		if e.networkCtx == nil {
 			e.networkCtx, e.networkCancel = context.WithCancel(e.ctx)
 		}
@@ -396,6 +428,10 @@ func (e *Tunnel) getSession() (*tunnelSession, error) {
 			if e.ctx.Err() == nil && networkCtx.Err() == nil {
 				e.session = s
 				e.diagnostics.publish(rsp)
+				if hd, ok := closer.(*hd5Published); ok {
+					hd.trace.event("DIRECT_ACTIVE", "OK")
+					close(e.hd5Wait)
+				}
 				e.setupFailures = 0
 				e.nextAttempt = time.Time{}
 				e.stateMu.Unlock()
@@ -429,6 +465,12 @@ func (e *Tunnel) getSession() (*tunnelSession, error) {
 			e.diagnostics.value.LastError = category
 			e.diagnostics.value.LastErrorStage = "setup"
 		}
+		if e.options.Handshake != nil {
+			e.hd5Err = err
+			close(e.hd5Wait)
+			e.stateMu.Unlock()
+			continue
+		}
 		if e.setupFailures < 8 {
 			e.setupFailures++
 		}
@@ -449,12 +491,16 @@ func (e *Tunnel) invalidate(session *tunnelSession, cause error) {
 		return
 	}
 	e.session = nil
+	e.resetHD5Locked()
 	e.diagnostics.detached()
 	e.diagnostics.value.LastError = category
 	e.diagnostics.value.LastErrorStage = "data"
 	e.nextAttempt = time.Now().Add(e.retryDelay())
 	e.stateMu.Unlock()
 	_ = session.close()
+	if e.options.Handshake != nil {
+		e.hd5Signal("RECONNECT", "DATA_LOSS")
+	}
 	if e.ctx.Err() == nil {
 		e.logger.ErrorContext(e.ctx, "MASQUE session failed: ", category)
 	}

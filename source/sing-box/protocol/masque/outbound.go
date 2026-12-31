@@ -95,6 +95,12 @@ func NewOutbound(ctx context.Context, router adapter.Router, logger log.ContextL
 		static:    static,
 		await:     make(chan struct{}),
 	}
+	if hd := options.NFMasqueHandshake; hd != nil {
+		if !hdvpn.Enabled || hd.Helper == "" || hd.Helper == tag || static == nil || !options.NFManagedClient || options.UseHTTP2 || options.AutoHTTP2 || options.Detour != "" {
+			return nil, E.New("HD5 requires embedded VPN and an independent TCP helper")
+		}
+		outbound.Adapter = outboundpkg.NewAdapter(C.TypeMASQUE, tag, networks, []string{hd.Helper})
+	}
 	outbound.startHandler = func(ctx context.Context) {
 		defer close(outbound.await)
 		appConfig, err := outbound.loadConfig(ctx)
@@ -230,6 +236,18 @@ func NewOutbound(ctx context.Context, router adapter.Router, logger log.ContextL
 			HandshakeTimeout:     time.Duration(options.HandshakeTimeout),
 			CongestionControl:    congestionControl,
 		}
+		if hd := options.NFMasqueHandshake; hd != nil {
+			p, ok := service.FromContext[adapter.PlatformInterface](ctx).(hdvpn.Platform)
+			manager := service.FromContext[adapter.OutboundManager](ctx)
+			if !ok || manager == nil {
+				logger.ErrorContext(ctx, "HD5 VPN owner unavailable")
+				return
+			}
+			tunnelOptions.Dialer = &hd5VPN{platform: p, endpoint: netip.AddrPortFrom(netip.MustParseAddr(options.Address), options.Port)}
+			tunnelOptions.Handshake = &masque.HandshakeOptions{
+				Helper: dialer.NewDetour(manager, hd.Helper, false), Bootstrap: &net.TCPAddr{IP: net.ParseIP(hd.H2Address), Port: int(hd.H2Port)}, Early: hd.Early, Warmup: hd.Warmup,
+			}
+		}
 		if options.NFManagedClient {
 			outbound.client, err = masque.NewManagedClient(ctx, logger, tunnelOptions,
 				time.Duration(options.NFIdleSuspend), time.Duration(options.NFIdleTeardown),
@@ -249,6 +267,12 @@ func NewOutbound(ctx context.Context, router adapter.Router, logger log.ContextL
 }
 
 func (w *Outbound) Start(stage adapter.StartStage, scope *adapter.Scope) error {
+	if stage == adapter.StartStateStarted && w.options.NFMasqueHandshake != nil {
+		if err := w.isTunnelInitialized(scope.Context()); err != nil {
+			return err
+		}
+		return w.client.(*masque.ManagedClient).WaitHandshake(scope.Context())
+	}
 	if stage != adapter.StartStatePostStart {
 		return nil
 	}

@@ -122,6 +122,9 @@ func Context(
 }
 
 func New(options Options) (instance *Box, resultErr error) {
+	if err := validateMasqueHandshake(options.Options); err != nil {
+		return nil, err
+	}
 	if err := validateHandshakePolicy(options.Options); err != nil {
 		return nil, err
 	}

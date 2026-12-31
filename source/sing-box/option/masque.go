@@ -6,7 +6,17 @@ import (
 	"github.com/sagernet/sing/common/json/badoption"
 )
 
+// NFMasqueHandshake is independent of the WireGuard endpoint extension.
+type NFMasqueHandshake struct {
+	Helper    string `json:"helper"`
+	H2Address string `json:"h2_address"`
+	H2Port    uint16 `json:"h2_port"`
+	Warmup    bool   `json:"warmup,omitempty"`
+	Early     bool   `json:"early,omitempty"`
+}
+
 type MASQUEOutboundOptions struct {
+	NFMasqueHandshake *NFMasqueHandshake `json:"nf_masque_handshake_detour,omitempty"`
 	DialerOptions
 	NFManagedClient      bool                             `json:"nf_managed_client,omitempty"`
 	NFIdleSuspend        badoption.Duration               `json:"nf_idle_suspend,omitempty"`
@@ -60,6 +70,6 @@ type MASQUEOutboundTLSOptionsContainer struct {
 
 // NFHandshakeCompatible excludes registration, transport fallback and nested detours.
 func (o MASQUEOutboundOptions) NFHandshakeCompatible() bool {
-	return o.Detour == "" && !o.AutoHTTP2 && !o.UseL4Proxy && !o.System &&
+	return o.NFMasqueHandshake == nil && o.Detour == "" && !o.AutoHTTP2 && !o.UseL4Proxy && !o.System &&
 		!o.UseIPv6 && o.Credentials != nil && o.Credentials.IPv4 != "" && (o.TLS == nil || !o.TLS.Insecure)
 }

@@ -16,6 +16,7 @@ func (e *Tunnel) retire(pause bool) error {
 	}
 	e.networkCtx, e.networkCancel = nil, nil
 	s := e.session
+	e.resetHD5Locked()
 	e.session = nil
 	if e.diagnostics.running {
 		e.diagnostics.value.LastError = "cancelled"
