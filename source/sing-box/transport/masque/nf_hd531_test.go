@@ -9,11 +9,55 @@ import (
 	"net/netip"
 	"os"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/sagernet/quic-go"
 	"github.com/sagernet/quic-go/qlog"
+	M "github.com/sagernet/sing/common/metadata"
 )
+
+// UDP can deliver a response on a different CPU before Write returns
+// from the kernel. Delay only completion of writes, never the datagram.
+type hd531DelayedDialer struct{ nfConnectedUDPDialer }
+type hd531DelayedWrite struct {
+	net.Conn
+	count atomic.Int32
+}
+
+func (d hd531DelayedDialer) DialContext(ctx context.Context, network string, dst M.Socksaddr) (net.Conn, error) {
+	c, err := d.nfConnectedUDPDialer.DialContext(ctx, network, dst)
+	if err != nil {
+		return nil, err
+	}
+	return &hd531DelayedWrite{Conn: c}, nil
+}
+func (c *hd531DelayedWrite) Write(p []byte) (int, error) {
+	n, err := c.Conn.Write(p)
+	if err == nil && c.count.Add(1) > 1 {
+		time.Sleep(25 * time.Millisecond)
+	}
+	return n, err
+}
+
+func TestHD531ReplyBeforeWriteCompletion(t *testing.T) {
+	l := hd5Fixture(t, "normal")
+	l.opt.Dialer = hd531DelayedDialer{}
+	m := l.open(t)
+	if err := m.WaitHandshake(t.Context()); err != nil || l.opens.Load() != 1 || !strings.Contains(l.logger.trace(), "stage=DIRECT_ACTIVE") {
+		t.Fatal("premature snapshot", err, l.logger.trace())
+	}
+}
+
+func TestHD531NoWriteCreditOnCancel(t *testing.T) {
+	c := hd5Direct{stats: &hd5Counts{}}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if c.sentSince(ctx, 0) || c.txWaiter.Load() != nil {
+		t.Fatal("unconfirmed write or stale waiter")
+	}
+}
 
 func TestHD531Parameters(t *testing.T) {
 	var p hd5Params

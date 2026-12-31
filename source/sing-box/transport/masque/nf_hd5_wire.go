@@ -1,6 +1,7 @@
 package masque
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/binary"
 	"encoding/hex"
@@ -174,6 +175,7 @@ type hd5Direct struct {
 	stats    *hd5Counts
 	peer     netip.AddrPort
 	pending  atomic.Bool
+	txWaiter atomic.Pointer[chan struct{}]
 	switched chan struct{}
 }
 
@@ -192,9 +194,34 @@ func (c *hd5Direct) write(p []byte, addr net.Addr) (int, error) {
 	n, err := c.PacketConn.WriteTo(p, addr)
 	if err == nil && n == len(p) {
 		c.stats.tx.Add(1)
+		if w := c.txWaiter.Load(); w != nil && c.txWaiter.CompareAndSwap(w, nil) {
+			close(*w)
+		}
 	}
 	return n, err
 }
+
+// The read goroutine can deliver a correlated answer before the UDP write
+// returns to the sender. Wait for an actual successful completion under
+// the original proof deadline. There is exactly one setup reader.
+func (c *hd5Direct) sentSince(ctx context.Context, tx uint64) bool {
+	if c.stats.tx.Load() > tx {
+		return true
+	}
+	done := make(chan struct{})
+	c.txWaiter.Store(&done)
+	defer c.txWaiter.CompareAndSwap(&done, nil)
+	if c.stats.tx.Load() > tx {
+		return true
+	} // covers a write racing registration
+	select {
+	case <-ctx.Done():
+		return false
+	case <-done:
+		return c.stats.tx.Load() > tx
+	}
+}
+
 func (c *hd5Direct) ReadFrom(p []byte) (int, net.Addr, error) {
 	n, addr, err := c.PacketConn.ReadFrom(p)
 	if err == nil && n > 0 {

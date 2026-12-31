@@ -261,7 +261,7 @@ func (t *Tunnel) hd5Attempt(ctx context.Context, tr *hd5Trace) (io.Closer, IpCon
 		// The first delivered datagram synchronizes with the end of that call.
 		// Do not race the outgoing path change against the SETTINGS reader.
 		q, err := hd5Query(local, false)
-		if err != nil || !hd5Verify(ctx, pipe, q, closeAll) {
+		if err != nil || !hd5Verify(ctx, pipe, q, closeAll, nil) {
 			return fail("BOOTSTRAP_PROBE")
 		}
 		tr.event("BOOTSTRAP_PROBE_OK", "OK")
@@ -376,8 +376,7 @@ func (t *Tunnel) hd5Attempt(ctx context.Context, tr *hd5Trace) (io.Closer, IpCon
 		if err != nil {
 			return fail("DNS_BUILD")
 		}
-		tx, rx := tr.raw.tx.Load(), tr.raw.rx.Load()
-		if !hd5Verify(ctx, pipe, question, closeAll) || tr.raw.tx.Load() <= tx || tr.raw.rx.Load() <= rx {
+		if !hd5Verify(ctx, pipe, question, closeAll, direct) {
 			if large {
 				return fail("PADDED_PROBE")
 			}
@@ -408,7 +407,11 @@ func (t *Tunnel) hd5Attempt(ctx context.Context, tr *hd5Trace) (io.Closer, IpCon
 
 // No reader survives publication. Retry a lost question once on the same
 // connection. Closing the transport on expiry wakes blocked reads and writes.
-func hd5Verify(parent context.Context, p IpConn, q hd5Question, closeAll func() error) bool {
+func hd5Verify(parent context.Context, p IpConn, q hd5Question, closeAll func() error, direct *hd5Direct) bool {
+	var tx, rx uint64
+	if direct != nil {
+		tx, rx = direct.stats.tx.Load(), direct.stats.rx.Load()
+	}
 	ctx, cancel := context.WithTimeout(parent, 2500*time.Millisecond)
 	defer cancel()
 	stop := context.AfterFunc(ctx, func() { _ = closeAll() })
@@ -448,5 +451,11 @@ func hd5Verify(parent context.Context, p IpConn, q hd5Question, closeAll func() 
 		}
 	}
 	close(done)
-	return <-sent && valid && stop() && ctx.Err() == nil
+	if !<-sent || !valid {
+		return false
+	}
+	if direct != nil && (direct.stats.rx.Load() <= rx || !direct.sentSince(ctx, tx)) {
+		return false
+	}
+	return stop() && ctx.Err() == nil
 }
