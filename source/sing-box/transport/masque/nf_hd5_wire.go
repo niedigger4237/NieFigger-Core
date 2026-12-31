@@ -91,10 +91,10 @@ type hd5Carrier struct {
 	stream   IpConn
 	stats    *hd5Counts
 	muted    atomic.Bool
-	forward  *hd5Direct
+	forward  atomic.Pointer[hd5Direct]
 	done     chan struct{}
 	wake     sync.Once
-	release  func() error
+	release  func(verified bool) error
 }
 
 func (c *hd5Carrier) LocalAddr() net.Addr { return net.UDPAddrFromAddrPort(c.src) }
@@ -104,11 +104,18 @@ func (c *hd5Carrier) WriteTo(b []byte, a net.Addr) (int, error) {
 		return 0, errors.New("HD5 destination")
 	}
 	if c.muted.Load() {
-		if c.forward == nil {
+		// Muting also happens during teardown. Only a successful Switch
+		// authorizes forwarding a queued write, never a failed AddPath.
+		select {
+		case <-c.done:
 			return 0, net.ErrClosed
+		default:
 		}
-		return c.forward.write(b, a)
-	} // route a queued path response over the validated line
+		if next := c.forward.Load(); next != nil {
+			return next.write(b, a)
+		}
+		return 0, net.ErrClosed
+	}
 	if len(b) > connectIPMTU-28 {
 		// The private carrier cannot fragment PMTU probes. Model an MTU
 		// black hole for the probe only; QUIC resets discovery on migration.
@@ -147,7 +154,7 @@ func (c *hd5Carrier) ReadFrom(b []byte) (int, net.Addr, error) {
 func (c *hd5Carrier) Close() error {
 	c.muted.Store(true)
 	c.wake.Do(func() { close(c.done) })
-	return c.release()
+	return c.release(false)
 }
 func (c *hd5Carrier) SetDeadline(t time.Time) error { return c.SetReadDeadline(t) }
 func (c *hd5Carrier) SetReadDeadline(t time.Time) error {

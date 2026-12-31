@@ -369,6 +369,14 @@ func TestHD5Migrate(t *testing.T) {
 			if !strings.Contains(l.logger.trace(), "DIRECT_ACTIVE") || l.logger.leaked.Load() {
 				t.Fatal("trace")
 			}
+			for _, s := range []string{"disable_active_migration=false", "stage=ADD_PATH_OK", "transport=READY", "stage=TEMPORARY_H2_RELEASED"} {
+				if !strings.Contains(l.logger.trace(), s) {
+					t.Fatal(s, l.logger.trace())
+				}
+			}
+			if mode != "retry" && strings.Contains(l.logger.trace(), "TEMPORARY_H2_CLEANUP") {
+				t.Fatal("cleanup on success")
+			}
 			if mode == "normal" {
 				m.ResetNetwork()
 				if err := m.WaitHandshake(t.Context()); err != nil {
@@ -422,6 +430,9 @@ func TestHD5Failure(t *testing.T) {
 			}
 			if mode == "narrow" && !strings.Contains(l.logger.trace(), "PADDED_PROBE") {
 				t.Fatalf("wrong failure: %s", l.logger.trace())
+			}
+			if strings.Contains(l.logger.trace(), "TEMPORARY_H2_RELEASED") {
+				t.Fatal("release on unsuccessful transfer")
 			}
 			if mode == "silent" && !strings.Contains(l.logger.trace(), "PATH_RESPONSE") {
 				t.Fatal("missing path failure")

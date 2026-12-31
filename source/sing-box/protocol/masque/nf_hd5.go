@@ -2,10 +2,11 @@ package masque
 
 import (
 	"context"
-	"github.com/sagernet/sing-box/common/hdvpn"
-	M "github.com/sagernet/sing/common/metadata"
 	"net"
 	"net/netip"
+
+	"github.com/sagernet/sing-box/common/hdvpn"
+	M "github.com/sagernet/sing/common/metadata"
 )
 
 // A fresh socket owner per reconnect. ResetNetwork cancels the old setup
@@ -13,6 +14,15 @@ import (
 type hd5VPN struct {
 	platform hdvpn.Platform
 	endpoint netip.AddrPort
+}
+
+// Only host fixtures may omit the Android owner. Legacy or missing
+// implementations must fail closed before an HD5 attempt.
+func (v *hd5VPN) HandshakeNetworkGeneration() int64 {
+	if p, ok := v.platform.(interface{ HandshakeNetworkGeneration() int64 }); ok {
+		return p.HandshakeNetworkGeneration()
+	}
+	return 0
 }
 
 func (v *hd5VPN) DialContext(ctx context.Context, network string, dst M.Socksaddr) (net.Conn, error) {

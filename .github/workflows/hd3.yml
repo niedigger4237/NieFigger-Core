@@ -28,6 +28,7 @@ jobs:
           go test -count=1 -mod=readonly -tags "$tags" -run '^TestHD(42|43)' ./transport/masque
           go test -race -timeout=4m -count=1 -mod=readonly -tags "$tags" -run '^TestHD5' -v ./transport/masque .
           go test -mod=readonly -tags "$tags" -run '^TestHD5' ./protocol/masque
+          python3 ../../buildScript/hd3/hd531_policy.py "$tags" --race
   vpn:
     runs-on: ubuntu-24.04
     timeout-minutes: 22

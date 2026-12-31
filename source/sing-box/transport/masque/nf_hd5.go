@@ -36,7 +36,9 @@ type hd5Trace struct {
 	helper, primary string
 }
 
-func (t *hd5Trace) event(stage, reason string) {
+func (t *hd5Trace) event(stage, reason string) { t.detail(stage, reason, "") }
+
+func (t *hd5Trace) detail(stage, reason, suffix string) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	now := time.Now()
@@ -54,12 +56,12 @@ func (t *hd5Trace) event(stage, reason string) {
 		t.primary = "MOVED"
 	case "DATA_PLANE_VERIFIED":
 		t.primary = "VERIFIED"
-	case "TEMPORARY_H2_RELEASED":
+	case "TEMPORARY_H2_RELEASED", "TEMPORARY_H2_CLEANUP":
 		t.helper = "RELEASED"
 	case "CLOSED":
 		t.primary = "CLOSED"
 	}
-	t.emit(fmt.Sprintf("HD5 stage=%s ms=%d total_ms=%d attempt=%d reason=%s helper=%s main=%s via_tx=%d via_rx=%d direct_tx=%d direct_rx=%d max_rx=%d", stage, now.Sub(t.last).Milliseconds(), now.Sub(t.start).Milliseconds(), t.attempt, reason, t.helper, t.primary, t.via.tx.Load(), t.via.rx.Load(), t.raw.tx.Load(), t.raw.rx.Load(), t.raw.largest.Load()))
+	t.emit(fmt.Sprintf("HD5 stage=%s ms=%d total_ms=%d attempt=%d reason=%s helper=%s main=%s via_tx=%d via_rx=%d direct_tx=%d direct_rx=%d max_rx=%d", stage, now.Sub(t.last).Milliseconds(), now.Sub(t.start).Milliseconds(), t.attempt, reason, t.helper, t.primary, t.via.tx.Load(), t.via.rx.Load(), t.raw.tx.Load(), t.raw.rx.Load(), t.raw.largest.Load()) + suffix)
 	t.last = now
 }
 
@@ -107,7 +109,7 @@ func (t *Tunnel) hd5Connect(ctx context.Context) (io.Closer, IpConn, *http.Respo
 		trace.event(terminal, reason)
 		trace.event("CLOSED", reason)
 		deadline, bounded := ctx.Deadline()
-		if ctx.Err() != nil || attempt == 2 || reason == "POLICY" || reason == "TLS" || reason == "RELEASE" || (bounded && time.Until(deadline) < 3*time.Second) {
+		if ctx.Err() != nil || attempt == 2 || reason == "POLICY" || reason == "PEER_MIGRATION_DISABLED" || reason == "ADD_PATH_ROLE" || reason == "UNDERLAY_CHANGED" || reason == "TLS" || reason == "RELEASE" || (bounded && time.Until(deadline) < 3*time.Second) {
 			return nil, nil, nil, hd5Failure(reason)
 		}
 		select {
@@ -134,6 +136,10 @@ func (t *Tunnel) hd5Attempt(ctx context.Context, tr *hd5Trace) (io.Closer, IpCon
 		return fail("POLICY")
 	}
 	peer := netip.AddrPortFrom(target.AddrPort().Addr().Unmap(), uint16(target.Port))
+	network := hd5Watch(o.Dialer)
+	if network() == "CHANGED" {
+		return fail("UNDERLAY_CHANGED")
+	}
 	tr.event("HELPER_CONNECT", "OK")
 	closeH2, h2, response, err := ConnectTunnelH2(ctx, hd5Helper{h.Helper, tr}, o.TLSConfig, h.Bootstrap, hd5URI)
 	if err != nil || response == nil || response.StatusCode != 200 {
@@ -144,15 +150,22 @@ func (t *Tunnel) hd5Attempt(ctx context.Context, tr *hd5Trace) (io.Closer, IpCon
 	}
 	tr.event("TEMPORARY_H2_READY", "OK")
 	old := &hd5Carrier{src: netip.AddrPortFrom(local, hd5Port()), dst: peer, stream: h2, stats: &tr.via, done: make(chan struct{})}
-	old.release = sync.OnceValue(func() error {
-		err := closeH2.Close()
-		if err == nil {
-			tr.event("TEMPORARY_H2_RELEASED", "OK")
-		} else {
-			tr.event("RELEASE_FAILED", "RELEASE")
-		}
-		return err
-	})
+	var release sync.Once
+	var releaseErr error
+	old.release = func(verified bool) error {
+		release.Do(func() {
+			releaseErr = closeH2.Close()
+			switch {
+			case releaseErr != nil:
+				tr.event("RELEASE_FAILED", "RELEASE")
+			case verified:
+				tr.event("TEMPORARY_H2_RELEASED", "OK")
+			default:
+				tr.event("TEMPORARY_H2_CLEANUP", "ABORTED")
+			}
+		})
+		return releaseErr
+	}
 	keep := false
 	defer func() {
 		if !keep {
@@ -167,24 +180,39 @@ func (t *Tunnel) hd5Attempt(ctx context.Context, tr *hd5Trace) (io.Closer, IpCon
 		return fail("DIRECT_SOCKET")
 	}
 	direct := &hd5Direct{PacketConn: bufio.NewUnbindPacketConn(raw), stats: &tr.raw, peer: peer, switched: make(chan struct{})}
-	tr.event("DIRECT_SOCKET_READY", "OK")
-	old.forward = direct
+	socket := hd5Socket(raw, peer)
+	netState := network()
+	socketInfo := " socket=" + socket + " network=" + netState
+	if socket != "CONNECTED" || netState == "CHANGED" {
+		_ = direct.Close()
+		reason := "DIRECT_SOCKET"
+		if netState == "CHANGED" {
+			reason = "UNDERLAY_CHANGED"
+		}
+		tr.detail("DIRECT_SOCKET_FAILED", reason, socketInfo)
+		return fail(reason)
+	}
+	tr.detail("DIRECT_SOCKET_READY", "OK", socketInfo)
 	via := &quic.Transport{Conn: old, ConnectionIDLength: 8}
 	line := &quic.Transport{Conn: direct, ConnectionIDLength: 8}
+	// Transport.Close calls init even on an unused transport.
+	var lineUsed bool
 	var main *quic.Conn
 	var end io.Closer
 	closeAll := sync.OnceValue(func() error {
 		// Unblock any pending bootstrap write before joining QUIC.
-		_ = old.Close()
+		releaseErr := old.Close()
 		if end != nil {
 			_ = end.Close()
 		} else if main != nil {
 			_ = main.CloseWithError(0, "done")
 		}
 		_ = via.Close()
-		_ = line.Close()
+		if lineUsed {
+			_ = line.Close()
+		}
 		_ = direct.Close()
-		return old.release()
+		return releaseErr
 	})
 	defer func() {
 		if !keep {
@@ -203,13 +231,15 @@ func (t *Tunnel) hd5Attempt(ctx context.Context, tr *hd5Trace) (io.Closer, IpCon
 	config.MinVersion = tls.VersionTLS13
 	qconf := tunnelQUICConfig(o.UDPKeepalivePeriod, 0)
 	qconf.InitialPacketSize = 1200
+	var params hd5Params
+	qconf.Tracer = params.tracer
 	dst := net.UDPAddrFromAddrPort(peer)
 	tr.event("H3_HANDSHAKE", "OK")
 	main, err = via.Dial(ctx, dst, config, qconf)
 	if err != nil || !main.ConnectionState().TLS.HandshakeComplete || main.ConnectionState().TLS.NegotiatedProtocol != http3.NextProtoH3 {
 		return fail("H3_HANDSHAKE")
 	}
-	tr.event("H3_AUTHENTICATED", "OK")
+	tr.detail("H3_AUTHENTICATED", "OK", params.summary(main.ConnectionState()))
 	if o.CongestionControl != nil {
 		main.SetCongestionControl(o.CongestionControl(main))
 	}
@@ -236,10 +266,30 @@ func (t *Tunnel) hd5Attempt(ctx context.Context, tr *hd5Trace) (io.Closer, IpCon
 		}
 		tr.event("BOOTSTRAP_PROBE_OK", "OK")
 	}
-	if h.Warmup {
+	socket, netState = hd5Socket(raw, peer), network()
+	socketInfo = " socket=" + socket + " network=" + netState
+	if netState == "CHANGED" {
+		tr.detail("MIGRATION_BLOCKED", "UNDERLAY_CHANGED", socketInfo)
+		return fail("UNDERLAY_CHANGED")
+	}
+	if socket != "CONNECTED" {
+		tr.detail("MIGRATION_BLOCKED", "DIRECT_SOCKET", socketInfo)
+		return fail("DIRECT_SOCKET")
+	}
+	if ctx.Err() != nil || main.Context().Err() != nil {
+		return fail("SESSION_CLOSED")
+	}
+	remote := params.peer.Load()
+	// Never warm a forbidden (or unknown) path. AddPath itself enforces
+	// the peer restriction before initializing the supplied transport.
+	transport := "NEW"
+	if h.Warmup && remote != nil && !remote.disabled {
 		tr.event("WARMUP_BEGIN", "OK")
 		warmCtx, cancel := context.WithTimeout(ctx, time.Second)
-		warm, err := line.Dial(warmCtx, dst, config.Clone(), qconf.Clone())
+		warmConf := qconf.Clone()
+		warmConf.Tracer = nil
+		lineUsed = true
+		warm, err := line.Dial(warmCtx, dst, config.Clone(), warmConf)
 		cancel()
 		if err != nil {
 			return fail("WARMUP")
@@ -249,13 +299,30 @@ func (t *Tunnel) hd5Attempt(ctx context.Context, tr *hd5Trace) (io.Closer, IpCon
 		if !auth.HandshakeComplete || auth.NegotiatedProtocol != http3.NextProtoH3 {
 			return fail("TLS")
 		}
+		transport = "WARM"
 		tr.event("WARMUP_COMPLETE", "OK")
+		if network() == "CHANGED" {
+			return fail("UNDERLAY_CHANGED")
+		}
 	}
-	tr.event("MIGRATION_BEGIN", "OK")
+	tr.detail("MIGRATION_BEGIN", "OK", socketInfo+" transport="+transport)
 	before := tr.raw.rx.Load()
 	path, err := main.AddPath(line)
 	if err != nil {
-		return fail("PATH_UNAVAILABLE")
+		reason := hd5AddReason(err)
+		if reason != "PEER_MIGRATION_DISABLED" && reason != "ADD_PATH_ROLE" {
+			transport = "INIT_FAILED"
+		}
+		tr.detail("ADD_PATH_FAILED", reason, " transport="+transport)
+		return fail(reason)
+	}
+	lineUsed = true
+	tr.detail("ADD_PATH_OK", "OK", " transport=READY")
+	if remote != nil && remote.disabled {
+		return fail("PEER_MIGRATION_DISABLED")
+	}
+	if network() == "CHANGED" {
+		return fail("UNDERLAY_CHANGED")
 	}
 	probeCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
 	stop := context.AfterFunc(main.Context(), cancel)
@@ -268,10 +335,14 @@ func (t *Tunnel) hd5Attempt(ctx context.Context, tr *hd5Trace) (io.Closer, IpCon
 		return fail("PATH_RESPONSE")
 	}
 	tr.event("DIRECT_RX_CONFIRMED", "OK")
+	if network() == "CHANGED" {
+		return fail("UNDERLAY_CHANGED")
+	}
 	if err = path.Switch(); err != nil {
 		return fail("SWITCH")
 	}
 	// Do not admit a late answer from the old route as direct proof.
+	old.forward.Store(direct)
 	old.muted.Store(true)
 	if h.Early {
 		// Switch is queued on the QUIC event loop. Wake it using an HTTP/3
@@ -318,11 +389,17 @@ func (t *Tunnel) hd5Attempt(ctx context.Context, tr *hd5Trace) (io.Closer, IpCon
 			tr.event("DIRECT_PROBE_OK", "OK")
 		}
 	}
-	tr.event("DATA_PLANE_VERIFIED", "OK")
-	if err = old.release(); err != nil {
-		return fail("RELEASE")
+	if network() == "CHANGED" {
+		return fail("UNDERLAY_CHANGED")
 	}
 	if !stopOld() || ctx.Err() != nil || main.Context().Err() != nil {
+		return fail("CANCELLED")
+	}
+	tr.event("DATA_PLANE_VERIFIED", "OK")
+	if err = old.release(true); err != nil {
+		return fail("RELEASE")
+	}
+	if ctx.Err() != nil || main.Context().Err() != nil {
 		return fail("CANCELLED")
 	}
 	keep = true

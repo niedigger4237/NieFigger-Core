@@ -9,6 +9,29 @@ import (
 	"github.com/sagernet/sing-box/option"
 )
 
+type hd531Platform struct {
+	hdvpn.Platform
+	generation int64
+}
+
+func (p *hd531Platform) HandshakeNetworkGeneration() int64 { return p.generation }
+
+func TestHD531Generation(t *testing.T) {
+	d := &hd5VPN{}
+	if d.HandshakeNetworkGeneration() != 0 {
+		t.Fatal("missing VPN owner")
+	}
+	p := &hd531Platform{generation: 3}
+	d.platform = p
+	if d.HandshakeNetworkGeneration() != 3 {
+		t.Fatal("missing current epoch")
+	}
+	p.generation = 0
+	if d.HandshakeNetworkGeneration() != 0 {
+		t.Fatal("retained invalid owner")
+	}
+}
+
 func TestHD5EmbeddedOnly(t *testing.T) {
 	if hdvpn.Enabled {
 		t.Skip("host guard")
