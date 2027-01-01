@@ -175,26 +175,9 @@ func (t *Tunnel) hd5Attempt(ctx context.Context, tr *hd5Trace) (io.Closer, IpCon
 	// Closing the private stream unblocks both H2 capsule IO directions.
 	stopOld := context.AfterFunc(ctx, func() { _ = old.Close() })
 	defer stopOld()
-	raw, err := o.Dialer.DialContext(ctx, "udp", M.SocksaddrFromNetIP(peer))
-	if err != nil {
-		return fail("DIRECT_SOCKET")
-	}
-	direct := &hd5Direct{PacketConn: bufio.NewUnbindPacketConn(raw), stats: &tr.raw, peer: peer, switched: make(chan struct{})}
-	socket := hd5Socket(raw, peer)
-	netState := network()
-	socketInfo := " socket=" + socket + " network=" + netState
-	if socket != "CONNECTED" || netState == "CHANGED" {
-		_ = direct.Close()
-		reason := "DIRECT_SOCKET"
-		if netState == "CHANGED" {
-			reason = "UNDERLAY_CHANGED"
-		}
-		tr.detail("DIRECT_SOCKET_FAILED", reason, socketInfo)
-		return fail(reason)
-	}
-	tr.detail("DIRECT_SOCKET_READY", "OK", socketInfo)
 	via := &quic.Transport{Conn: old, ConnectionIDLength: 8}
-	line := &quic.Transport{Conn: direct, ConnectionIDLength: 8}
+	var line *quic.Transport
+	var direct *hd5Direct
 	// Transport.Close calls init even on an unused transport.
 	var lineUsed bool
 	var main *quic.Conn
@@ -211,7 +194,9 @@ func (t *Tunnel) hd5Attempt(ctx context.Context, tr *hd5Trace) (io.Closer, IpCon
 		if lineUsed {
 			_ = line.Close()
 		}
-		_ = direct.Close()
+		if direct != nil {
+			_ = direct.Close()
+		}
 		return releaseErr
 	})
 	defer func() {
@@ -240,6 +225,34 @@ func (t *Tunnel) hd5Attempt(ctx context.Context, tr *hd5Trace) (io.Closer, IpCon
 		return fail("H3_HANDSHAKE")
 	}
 	tr.detail("H3_AUTHENTICATED", "OK", params.summary(main.ConnectionState()))
+	// Only the authenticated peer of this connection can prohibit the move.
+	// HD5 keeps the original server address. Merely receiving a preferred
+	// address does not mean we have acted on it (RFC 9000 sections 9, 18.2).
+	remote := params.peer.Load()
+	if remote != nil && remote.disabled {
+		tr.event("MIGRATION_BLOCKED", "PEER_MIGRATION_DISABLED")
+		return fail("PEER_MIGRATION_DISABLED")
+	}
+	// No direct socket, H3 CONNECT-IP, warm-up or probe on policy refusal.
+	// If telemetry is unavailable, AddPath still enforces peer policy.
+	raw, err := o.Dialer.DialContext(ctx, "udp", M.SocksaddrFromNetIP(peer))
+	if err != nil {
+		return fail("DIRECT_SOCKET")
+	}
+	direct = &hd5Direct{PacketConn: bufio.NewUnbindPacketConn(raw), stats: &tr.raw, peer: peer, switched: make(chan struct{})}
+	socket := hd5Socket(raw, peer)
+	netState := network()
+	socketInfo := " socket=" + socket + " network=" + netState
+	if socket != "CONNECTED" || netState == "CHANGED" {
+		reason := "DIRECT_SOCKET"
+		if netState == "CHANGED" {
+			reason = "UNDERLAY_CHANGED"
+		}
+		tr.detail("DIRECT_SOCKET_FAILED", reason, socketInfo)
+		return fail(reason)
+	}
+	tr.detail("DIRECT_SOCKET_READY", "OK", socketInfo)
+	line = &quic.Transport{Conn: direct, ConnectionIDLength: 8}
 	if o.CongestionControl != nil {
 		main.SetCongestionControl(o.CongestionControl(main))
 	}
@@ -279,9 +292,6 @@ func (t *Tunnel) hd5Attempt(ctx context.Context, tr *hd5Trace) (io.Closer, IpCon
 	if ctx.Err() != nil || main.Context().Err() != nil {
 		return fail("SESSION_CLOSED")
 	}
-	remote := params.peer.Load()
-	// Never warm a forbidden (or unknown) path. AddPath itself enforces
-	// the peer restriction before initializing the supplied transport.
 	transport := "NEW"
 	if h.Warmup && remote != nil && !remote.disabled {
 		tr.event("WARMUP_BEGIN", "OK")
@@ -318,9 +328,6 @@ func (t *Tunnel) hd5Attempt(ctx context.Context, tr *hd5Trace) (io.Closer, IpCon
 	}
 	lineUsed = true
 	tr.detail("ADD_PATH_OK", "OK", " transport=READY")
-	if remote != nil && remote.disabled {
-		return fail("PEER_MIGRATION_DISABLED")
-	}
 	if network() == "CHANGED" {
 		return fail("UNDERLAY_CHANGED")
 	}

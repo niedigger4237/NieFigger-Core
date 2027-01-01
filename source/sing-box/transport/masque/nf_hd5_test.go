@@ -12,6 +12,7 @@ import (
 	"github.com/sagernet/gvisor/pkg/tcpip"
 	"github.com/sagernet/gvisor/pkg/tcpip/adapters/gonet"
 	"github.com/sagernet/gvisor/pkg/tcpip/header"
+	"github.com/sagernet/quic-go"
 	"github.com/sagernet/quic-go/http3"
 	"github.com/sagernet/sing-box/log"
 	tun "github.com/sagernet/sing-tun"
@@ -56,6 +57,11 @@ type hd5Lab struct {
 
 func hd5Fixture(t *testing.T, mode string) *hd5Lab {
 	t.Helper()
+	return hd5FixtureVersion(t, mode)
+}
+
+func hd5FixtureVersion(t *testing.T, mode string, versions ...quic.Version) *hd5Lab {
+	t.Helper()
 	lab := &hd5Lab{mode: mode, logger: &hd5Recorder{diagnosticLogger: &diagnosticLogger{ContextLogger: log.NewNOPFactory().Logger()}}}
 	conf, cert := nfTLS(t)
 	tlsCfg := func() *tls.Config {
@@ -67,6 +73,9 @@ func hd5Fixture(t *testing.T, mode string) *hd5Lab {
 	}
 	peer := socket.LocalAddr().(*net.UDPAddr).AddrPort()
 	server := &http3.Server{TLSConfig: tlsCfg(), EnableDatagrams: true, Handler: http.HandlerFunc(lab.handle)}
+	if len(versions) > 0 {
+		server.QUICConfig = &quic.Config{Versions: versions}
+	}
 	go func() { _ = server.Serve(socket) }()
 	t.Cleanup(func() { _ = server.Close(); _ = socket.Close() })
 	helper := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

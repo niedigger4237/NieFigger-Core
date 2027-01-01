@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/netip"
 	"os"
+	"strconv"
 	"sync/atomic"
 	"time"
 
@@ -18,9 +19,9 @@ import (
 // Keep only scalar transport limits from the live peer. Never serialize a
 // qlog event: it can carry tokens, addresses, CIDs and frame contents.
 type hd5Peer struct {
-	disabled         bool
-	cid              uint64
-	udp, dgram, idle int64
+	disabled, preferred bool
+	cid                 uint64
+	udp, dgram, idle    int64
 }
 
 type hd5Params struct{ peer atomic.Pointer[hd5Peer] }
@@ -34,22 +35,26 @@ func (p *hd5Params) RecordEvent(ev qlogwriter.Event) {
 	if !ok || v.Restore || v.Initiator != qlog.InitiatorRemote {
 		return
 	}
-	p.peer.Store(&hd5Peer{v.DisableActiveMigration, v.ActiveConnectionIDLimit,
-		max(0, int64(v.MaxUDPPayloadSize)), max(0, int64(v.MaxDatagramFrameSize)), max(0, v.MaxIdleTimeout.Milliseconds())})
+	p.peer.Store(&hd5Peer{
+		disabled:  v.DisableActiveMigration,
+		preferred: v.PreferredAddress != nil,
+		cid:       v.ActiveConnectionIDLimit,
+		udp:       max(0, int64(v.MaxUDPPayloadSize)),
+		dgram:     max(0, int64(v.MaxDatagramFrameSize)),
+		idle:      max(0, v.MaxIdleTimeout.Milliseconds()),
+	})
 }
 
 func (p *hd5Params) summary(state quic.ConnectionState) string {
-	flag := "UNKNOWN"
+	flag, preferred := "UNKNOWN", "UNKNOWN"
 	var peer hd5Peer
 	if v := p.peer.Load(); v != nil {
 		peer = *v
-		flag = "false"
-		if peer.disabled {
-			flag = "true"
-		}
+		flag = strconv.FormatBool(peer.disabled)
+		preferred = strconv.FormatBool(peer.preferred)
 	}
-	return fmt.Sprintf(" disable_active_migration=%s cid_limit=%d max_udp=%d max_dgram=%d idle_ms=%d version=%d datagrams=%t",
-		flag, peer.cid, peer.udp, peer.dgram, peer.idle, uint32(state.Version), state.SupportsDatagrams.Local && state.SupportsDatagrams.Remote)
+	return fmt.Sprintf(" disable_active_migration=%s cid_limit=%d max_udp=%d max_dgram=%d idle_ms=%d version=%d datagrams=%t preferred_address=%s",
+		flag, peer.cid, peer.udp, peer.dgram, peer.idle, uint32(state.Version), state.SupportsDatagrams.Local && state.SupportsDatagrams.Remote, preferred)
 }
 
 // v0.61.0-sing-box-mod.15 returns two unexported errors.New values
